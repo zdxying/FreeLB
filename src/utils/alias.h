@@ -65,8 +65,13 @@ using PopStorage = typename PopStorageTrait<T>::type;
 
 // std::array
 #include <array>
-// size_t, uint8_t
+// std::size_t, std::uint8_t
+#include <cstddef>
 #include <cstdint>
+// std::conditional_t
+#include <type_traits>
+// std::vector (buffer_type)
+#include <vector>
 
 #include "head.h"
 #include "xcore/src/memory/poolAllocator.h"

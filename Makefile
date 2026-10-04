@@ -14,9 +14,4 @@ libclean:
 tools-clean:
 	cd tools/cse/ && make clean
 
-# generate the .ur.h specializations and copy them into src/lbm/, replacing
-# the hand-written versions (run tools/cse verify first)
-install-ur:
-	cd tools/cse/ && make install
-
-.PHONY: all lib tools libclean tools-clean install-ur
+.PHONY: all lib tools libclean tools-clean

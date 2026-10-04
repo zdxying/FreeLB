@@ -23,12 +23,27 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
-// #include "data_struct/field_struct.h"
-#include "data_struct/field_statistics.h"
+// NOTE: do NOT add any lbm/ header here.  This header used to include
+// "lbm/equilibrium.ur.h" only as a relay for other files; files that use
+// equilibrium:: must include it themselves.  data_struct must not depend on
+// lbm.
+//
+// This header needs only the field *aliases* (POP, ...), Vector and (for the
+// CUDA cell) GetCuDevFieldType: it used to pull them in through
+// data_struct/field_statistics.h -> field_struct.h (a 16-header relay with
+// zero symbol usage here).  Users that need the field machinery
+// (field.h / field_struct.h) must include it themselves.
+#include "data_struct/Vector.h"
+#include "utils/alias.h"
+// GetCuDevFieldType, used by cudev::Cell::get() below under __CUDACC__
+// (previously reached through the field_statistics.h relay that this header
+// no longer includes)
+#include "utils/tmp.h"
 #include "data_struct/pop_policy.h"
-#include "lbm/equilibrium.ur.h"
 
 
 template <typename T, typename LatSet>
@@ -348,7 +363,7 @@ struct PopRef {
 };
 
 // No default argument for POPPOLICY here: it is given on the forward
-// declaration in lbm/equilibrium.h, and C++ allows it in only one place.
+// declaration in data_struct/pop_policy.h, and C++ allows it in only one place.
 template <typename T, typename LatSet, typename TypePack, typename POPPOLICY>
 class Cell : private PopCache<T, LatSet::q, POPPOLICY> {
  protected:

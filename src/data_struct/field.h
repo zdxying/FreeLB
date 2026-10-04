@@ -22,9 +22,13 @@
 
 #pragma once
 
+#include <array>
 #include <cstddef>
+#include <vector>
 
 #include "data_struct/Vector.h"
+// getIntpWeight / getInterpolation / getAverage (shared with parallel/communicator.h)
+#include "data_struct/interpolation.h"
 #include "utils/alias.h"
 #include "utils/util.h"
 
@@ -1566,21 +1570,8 @@ void FieldCopy2D(const FIELD& FromField, FIELD& ToField,
   }
 }
 
-template <typename FloatType, unsigned int Dim, typename ArrayType>
-typename ArrayType::value_type getAverage(const ArrayType& Arr,
-                                          const IntpSource<Dim>& src) {
-  using datatype = typename ArrayType::value_type;
-  datatype Aver = datatype{};
-  if constexpr (Dim == 2) {
-    Aver = (Arr[src[0]] + Arr[src[1]] + Arr[src[2]] + Arr[src[3]]) * FloatType(0.25);
-  } else if constexpr (Dim == 3) {
-    Aver = (Arr[src[0]] + Arr[src[1]] + Arr[src[2]] + Arr[src[3]] + Arr[src[4]] +
-            Arr[src[5]] + Arr[src[6]] + Arr[src[7]]) *
-           FloatType(0.125);
-  }
-  return Aver;
-}
-
+// average / interpolation kernels + weight tables live in
+// data_struct/interpolation.h (shared with parallel/communicator.h).
 
 template <typename FloatType, unsigned int Dim, typename ArrayType>
 void Interpolation(const ArrayType& Arr, const std::vector<IntpSource<Dim>>& srcs,

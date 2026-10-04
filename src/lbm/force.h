@@ -21,8 +21,13 @@
 // force.h
 #pragma once
 
-#include "lbm/moment.ur.h"
-#include "utils/util.h"
+#include <array>
+
+#include "data_struct/Vector.h"
+// latset::w / latset::c
+#include "lbm/lattice_set.h"
+// VELOCITY / FORCE field aliases
+#include "utils/alias.h"
 
 namespace force {
 

@@ -18,12 +18,19 @@
  *
  */
 
-// collisionMRT.h
+// collisionMRT_unroll.h
+//
+// Hand-written unrolled MRT specialization (no cse-generated counterpart
+// exists); compiled only under -D_UNROLLFOR via lbm.h (_FLB_UR_CSE).
 
 #pragma once
 
 
-#include "lbm/moment.ur.h"
+// moment::rhoU primary template is all this file needs; the unrolled
+// moment specializations are supplied by lbm.h (they are included there,
+// earlier in the same TU).  Never spell "*.ur.h" here: those files only
+// resolve when make.mk puts $(GEN_DIR) on the include path.
+#include "lbm/moment.h"
 #include "lbm/collisionMRT.h"
 
 #ifdef _UNROLLFOR

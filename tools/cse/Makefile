@@ -9,17 +9,42 @@
 #   make gen      regenerate generated/lbm/*.ur.h from ../../src/lbm/*.h (@cse marked)
 #   make verify   numerically compare generated .ur.h against the pinned
 #                 hand-written references in reference/
-#   make install  gen + copy generated .ur.h into src/lbm/ (after verify)
 #   make cost     FLOP cost analysis via csegen (same pipeline as the emitted
 #                 .ur.h); override lattice sets with LATTICES="D2Q9 D3Q19"
 #
 # All three marked headers (moment, equilibrium, force) are ported.
+#
+# The hand-written copies in src/ur_fallback/lbm/ are a FROZEN comparison
+# reference: they are never overwritten by generated output and are never on
+# the include path (see make.mk).
+#
+# ---------------------------------------------------------------------------
+# NOT cse-covered: collision / collisionMRT (negative result, 2026-10-01).
+#
+# Tried and deliberately dropped.  The engine front-end rejects the primary
+# templates as written -- C array declarations (`T InvM_S[Q][Q]{}`) and
+# `unsigned int` types -- and it does not unroll the stride-2 bounce-back loop
+# anyway.  Both are also poor cse targets: MRT_Feq_RhoU has zero real users
+# (only the include smoke test instantiates it) and its hand-written unroll
+# covers D2Q9 only, while BounceBack is a pure swap (0 FLOP) that -O3 already
+# handles.  Their hand-written unrolled forms therefore stay as ordinary
+# headers (src/lbm/collision_unroll.h, collisionMRT_unroll.h), gated by
+# _FLB_UR_CSE.
+#
+# If coverage is ever wanted, the engine gaps are: C array declarations and
+# initialisers, IR modelling of local arrays, 2-D counter_prop expansion,
+# constant folding for mrt::M/InvM/s, `cell[i] -=` compound assignment, and the
+# ur_emit input/dependency wiring (MRT depends on moment.ur).  A submodule
+# engine project (~3-5 days); the need does not currently exist.
+# ---------------------------------------------------------------------------
 
 CSE_ROOT   := ../../third_party/cse
 ENGINE_BIN := $(CSE_ROOT)/bin/csegen
 CSEGEN     := csegen
 
 LBM_HDR := ../../src/lbm
+# hand-written .ur.h fallback (moved out of src/lbm/; see make.mk)
+LBM_UR  := ../../src/ur_fallback/lbm
 REFS    := reference
 INPUTS  := moment equilibrium force
 
@@ -58,22 +83,17 @@ verify_moment: gen
 verify: verify_equilibrium verify_force verify_moment
 	@echo "=== verification passed ==="
 
-# Snapshot the current src/lbm/*.ur.h as the verification reference. Only
-# needed when the hand-written references change.
+# Snapshot the current src/ur_fallback/lbm/*.ur.h as the verification
+# reference. Only needed when the hand-written references change.
 gen-refs:
 	@mkdir -p $(REFS)
-	@for f in $(INPUTS); do cp $(LBM_HDR)/$$f.ur.h $(REFS)/$$f.ur.h; done
-
-install: verify
-	@for f in $(INPUTS); do \
-		cp $(GEN_DIR)/$$f.ur.h $(LBM_HDR)/$$f.ur.h; \
-	done
+	@for f in $(INPUTS); do cp $(LBM_UR)/$$f.ur.h $(REFS)/$$f.ur.h; done
 
 clean:
 	rm -f $(CSEGEN)
 	rm -rf out
 
-.PHONY: all engine gen gen-refs verify verify_equilibrium verify_force verify_moment install cost clean
+.PHONY: all engine gen gen-refs verify verify_equilibrium verify_force verify_moment cost clean
 
 # Cost is measured by csegen itself (same pipeline that emits the .ur.h), so it
 # always matches the generated code (vector lowering / counter-prop / recombine

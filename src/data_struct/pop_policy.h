@@ -1,17 +1,23 @@
 #pragma once
 // ---------------------------------------------------------------------------
-// POP storage strategy tags for cudev::Cell.
+// POP storage strategy tags for cudev::Cell, and the cell's forward
+// declaration carrying the default strategy.
 //
-// Kept in their own header because two unrelated files need them:
-//   * lbm/equilibrium.h  forward declares cudev::Cell and must supply the
-//     default argument, and a default argument may only be given on the FIRST
-//     declaration -- cell.h includes the generated .ur.h files, which include
-//     equilibrium.h, so equilibrium.h is always seen first.
-//   * data_struct/cell.h defines the class.
+// The declaration lives here, next to the tags, because it is the shared
+// contract between two unrelated layers:
+//   * data_struct/cell.h defines the class (with no default of its own: a
+//     default argument may be given only once);
+//   * lbm headers that name cudev::Cell<T, LatSet, TypePack> get the default
+//     from here, so they never have to depend on an include order where
+//     lbm/equilibrium.h happens to come first.
 //
-// They live outside __CUDACC__ deliberately: they are empty tag structs, so a
-// host build seeing them costs nothing, and keeping the declaration and the
-// default argument on the same side of the preprocessor boundary means a
+// Keeping the declaration here also means data_struct/cuda_block_lattice.h
+// (which names the 3-argument form) is satisfied by cell.h -> pop_policy.h
+// alone, with no data_struct -> lbm edge.
+//
+// The tags live outside __CUDACC__ deliberately: they are empty tag structs,
+// so a host build seeing them costs nothing, and keeping the declaration and
+// the default argument on the same side of the preprocessor boundary means a
 // CPU-visible mention of cudev::Cell<T, LatSet, TypePack> resolves to the same
 // type in a host build as in a device build.
 //
@@ -36,6 +42,13 @@ struct DirectPop {
 struct RegPop {
   static constexpr unsigned int block_size = 128;
 };
+
+// Forward declaration of the GPU cell with its default storage policy.  The
+// definition is in data_struct/cell.h (under __CUDACC__), which must not
+// re-state the default.  Declared after DirectPop because the default names it.
+template <typename T, typename LatSet, typename TypePack,
+          typename POPPOLICY = DirectPop>
+class Cell;
 
 // ---------------------------------------------------------------------------
 // A third strategy is expected to be needed, and this design is what makes it

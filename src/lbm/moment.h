@@ -21,6 +21,8 @@
 #pragma once
 
 #include "data_struct/cell.h"
+// latset::c / latset::w / latset::opp
+#include "lbm/lattice_set.h"
 
 namespace moment {
 

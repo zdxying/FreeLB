@@ -20,11 +20,13 @@
 
 #pragma once
 
+#include <cstdint>
 #include <type_traits>
 #include <tuple>
 #include <utility>
 
-// #include "head.h"
+// __any__ host/device annotation macro
+#include "head.h"
 
 // template meta-programming library
 namespace util {
@@ -582,54 +584,9 @@ ValuePack<Params1..., Params2..., Params3...> mergeValuePack(ValuePack<Params1..
 }
 
 
-template <typename T, typename Pack>
-struct GetGenericRhoType {
-  using type = std::conditional_t<
-    isTypeInTuple<RHO<T>, Pack>::value, RHO<T>,
-    std::conditional_t<
-      isTypeInTuple<TEMP<T>, Pack>::value, TEMP<T>,
-      std::conditional_t<isTypeInTuple<CONC<T>, Pack>::value, CONC<T>, void>>>;
-};
-
-template <typename T, typename Pack>
-struct FindGenericRhoType;
-
-template <typename T, typename First, typename... Rest>
-struct FindGenericRhoType<T, TypePack<First, Rest...>> {
-  using type =
-    std::conditional_t<isOneOf<First, RHO<T>, TEMP<T>, CONC<T>>::value, First,
-                       typename FindGenericRhoType<T, TypePack<Rest...>>::type>;
-};
-
-template <typename T, typename First>
-struct FindGenericRhoType<T, TypePack<First>> {
-  using type =
-    std::conditional_t<isOneOf<First, RHO<T>, TEMP<T>, CONC<T>>::value, First, void>;
-};
-
-namespace cudev{
-
-#ifdef __CUDACC__
-
-template <typename T, typename Pack>
-struct FindGenericRhoType;
-
-template <typename T, typename First, typename... Rest>
-struct FindGenericRhoType<T, TypePack<First, Rest...>> {
-  using type =
-    std::conditional_t<isOneOf<First, RHO<T>, TEMP<T>, CONC<T>>::value, First,
-                       typename FindGenericRhoType<T, TypePack<Rest...>>::type>;
-};
-
-template <typename T, typename First>
-struct FindGenericRhoType<T, TypePack<First>> {
-  using type =
-    std::conditional_t<isOneOf<First, RHO<T>, TEMP<T>, CONC<T>>::value, First, void>;
-};
-
-#endif
-
-}  // namespace cudev
+// GetGenericRhoType / FindGenericRhoType (host + cudev) live in
+// data_struct/block_lattice_base.h -- they need RHO/TEMP/CONC from
+// utils/alias.h, which does not belong in this generic TMP header.
 
 #ifdef __CUDACC__
 

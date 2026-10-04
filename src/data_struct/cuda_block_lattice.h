@@ -24,6 +24,8 @@
 
 // Cell
 #include "data_struct/cell.h"
+// FindGenericRhoType (cudev set)
+#include "data_struct/generic_rho.h"
 // Block and BlockGeometry
 #include "utils/alias.h"
 

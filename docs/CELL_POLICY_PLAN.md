@@ -441,16 +441,21 @@ C++ 规定默认参数只能出现在**第一个**声明上,而 `cell.h` 会 inc
 
 ## 13. 相关待办
 
-include 图的清理（`cell.h` 不使用 equilibrium 却 include 它、4 个文件靠传递 include
-拿到 `equilibrium.ur.h`、其中 3 个当前构建验证不到）已单独记录在
-`docs/INCLUDE_GRAPH_TODO.md`，本文件不再重复。
+include 图的清理（`cell.h` 不再中继 `equilibrium.ur.h`、各文件改为直连自己使用的
+符号、`data_struct` 不再反向依赖 `lbm`）已完成：umbrella 契约见 README，
+cse / `.ur.h` 门控语义见 `make.mk` 与 `tools/cse/Makefile`。
 
 ## 14. 遗留的不对称
 
-`src/lbm/collision.ur.h` 与 `collisionMRT.ur.h` 是手写的、不在 `UR_CSE_BASES`
-里,未重新生成,仍是 3 参数 `cudev::Cell<...>` → 绑定到 `DirectPop`。
+`src/lbm/collision_unroll.h` 与 `collisionMRT_unroll.h`（原 `*.ur.h`，已转正为
+常驻头）是手写的、不在 `UR_CSE_BASES` 里,未重新生成,仍是 3 参数
+`cudev::Cell<...>` → 绑定到 `DirectPop`。
 因此 `collision::BounceBack<RegCell>` / `BounceBackMovingWall<RegCell>`
 拿不到展开特化,退回循环版。这对改动前的 `RegCell` 同样如此,**不是回退**;
 影响也有限(反弹壁只占壁面格点)。但确实留下了 `moment`/`equilibrium`
-有 CSE、`collision` 没有的不对称,可作为后续把 collision 纳入
-`UR_CSE_BASES` 的动机。
+有 CSE、`collision` 没有的不对称。
+
+把 collision/MRT 纳入 CSE 已实测评估过,**暂不实施**:引擎前端不支持其主模板
+写法(C 数组声明、`unsigned int`),也不展开 stride-2 循环,且两者要么零真实使用者
+(MRT)、要么是 0 FLOP 的纯 swap(BounceBack)。负结果与引擎缺口清单见
+`tools/cse/Makefile`。

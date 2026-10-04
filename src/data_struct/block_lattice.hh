@@ -23,6 +23,8 @@
 #pragma once
 
 #include "data_struct/block_lattice.h"
+// Equilibrium / equilibrium::SecondOrder used below (MPI refinement path)
+#include "lbm/equilibrium.h"
 
 #ifdef MPI_ENABLED
 template <typename T, typename LatSet, typename TypePack>

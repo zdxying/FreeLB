@@ -117,16 +117,17 @@ int main() {
 	BaseConverter<T> BaseConv(LatSet::cs2);
 	BaseConv.SimplifiedConverterFromRT(Ni, T{1}, T{1});
 
-	using FIELDS = TypePack<TESTFIELD1, TESTFIELD2>;
+	using FIELDS = TypePack<TESTFIELD, TESTFIELD1, TESTFIELD2>;
 	using CELL = Cell<T, LatSet, FIELDS>;
-	ValuePack InitValues(T{2}, T{3});
+	ValuePack InitValues(T{1}, T{2}, T{3});
 
 	BFMCollection<T, LatSet, FIELDS> NSLattice(Geo, InitValues.values);
 
-	// get compiler error
+	// scalar field: get(0) == get<0>(0)
 	auto fvar0 = NSLattice.template getField<TESTFIELD>().getBlockField(0).get(0);
-	// correct
+	// vector field: component 1
 	auto fvar1 = NSLattice.template getField<TESTFIELD1>().getBlockField(0).template get<1>(0);
+	// population field: direction 3
 	auto fvar2 = NSLattice.template getField<TESTFIELD2>().getBlockField(0).template get<3>(0);
 
 	std::cout << fvar0 << std::endl;
