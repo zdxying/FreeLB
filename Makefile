@@ -14,4 +14,13 @@ libclean:
 tools-clean:
 	cd tools/cse/ && make clean
 
-.PHONY: all lib tools libclean tools-clean
+# build + run every tests/<category>/<name> target, checking exit codes.
+# CUDA targets are skipped automatically when nvcc is unavailable.
+test:
+	bash tests/run_tests.sh
+
+# CPU + MPI only (safe on machines without a CUDA toolchain / GPU).
+test-cpu:
+	bash tests/run_tests.sh --no-cuda
+
+.PHONY: all lib tools libclean tools-clean test test-cpu

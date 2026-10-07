@@ -108,6 +108,27 @@ make tools        # build csegen tool only
 | `make tools` | Build csegen tool only |
 | `make libclean` | Clean xcore build artifacts |
 | `make tools-clean` | Clean csegen build artifacts |
+| `make test` | Build + run the `tests/` suite (CUDA targets auto-skipped if no `nvcc`) |
+| `make test-cpu` | Same, CPU + MPI only (no CUDA toolchain / GPU required) |
+
+
+## Test
+
+`tests/` holds small, self-contained targets grouped by area
+(`block/`, `cuda/`, `feature/`, `io/`, `regression/`).  Run them all with:
+
+```bash
+make test          # everything available (skips CUDA when nvcc is missing)
+make test-cpu      # CPU + MPI only
+tests/run_tests.sh --no-cuda --no-mpi   # finer control
+```
+
+`tests/run_tests.sh` builds and runs every `tests/<category>/<name>/` target and
+checks its exit status, so a test that only prints is not enough -- it must
+`return flbtest::summary(...)` (see `tests/test_util.h`) or otherwise exit
+non-zero on failure.  `tests/regression/cavity2d` pins the solver's
+distribution-function checksum against a baseline; changing the LBM scheme,
+equilibrium or boundary treatment will (intentionally) fail it.
 
 
 ## Benchmark

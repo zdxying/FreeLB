@@ -21,6 +21,8 @@
 #include "freelb.h"
 #include "freelb.hh"
 
+#include "../../test_util.h"
+
 using T = FLOAT;
 
 using LatSet = D2Q9<T>;
@@ -134,7 +136,13 @@ int main() {
 	std::cout << fvar1 << std::endl;
 	std::cout << fvar2 << std::endl;
 
+	// InitValues(T{1}, T{2}, T{3}) must land in the three field kinds:
+	// scalar, vector component 1, and population direction 3.
+	CHECK_NEAR(fvar0, T(1), 0.0);
+	CHECK_NEAR(fvar1, T(2), 0.0);
+	CHECK_NEAR(fvar2, T(3), 0.0);
+
+	return flbtest::summary("feature/fieldtemp");
 
 	// BlockLatticeManager<T, LatSet, FIELDS> NSLattice(Geo, InitValues, BaseConv);
-
 }

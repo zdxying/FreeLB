@@ -344,8 +344,8 @@ return Cell<T, LatSet, TypePack>(Id + direction * Lat->getProjection());  // 缺
 
 ## 10. 仍然待办
 
-- `tests/feature/fieldtemp` 编译失败(`std::get<T>` 要求 T 在 tuple 中恰好出现一次)。
-  改动前后错误数相同(均 2 个),是既有缺陷,与本次无关。
+- `tests/feature/fieldtemp` 曾编译失败(`std::get<T>` 要求 T 在 tuple 中恰好出现一次),
+  现已修复:该 target 正常编译、运行,并加上了字段初值断言。
 - CSE 生成的浮点字面量仍是裸 double(`formatConst` 用 `setprecision(17)`),
   例如 `0.33333333333333331 * rho`。实测 nvcc 会折掉,动力学 kernel 里 0 条 FP64,
   但这是白捡的健壮性,尚未处理。
