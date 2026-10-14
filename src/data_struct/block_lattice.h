@@ -128,9 +128,23 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
   void ApplyCellDynamics(const Genericvector<std::size_t>& Idx);
 
 #ifdef MPI_ENABLED
+  // Hidden communication is split in two halves so that the manager can run the
+  // shared-memory (same-rank neighbour) halo exchange in between: it has to
+  // happen after EVERY block has collided the cells adjacent to the overlap,
+  // otherwise the values copied would be pre-collision.
+  //
+  // First half: apply the dynamics to the cells adjacent to the overlap and post
+  // the non-blocking MPI sends/receives for this block's distributed neighbours.
   template <typename CELLDYNAMICS, typename ArrayType, typename buffer_type>
-  void ApplyCellDynamicsWithHiddenComm(const ArrayType& flagarr, std::vector<MPI_Request>& SendRequests,
-    std::vector<MPI_Request>& RecvRequests, std::vector<buffer_type>& SendBuffers);
+  void ApplyCellDynamicsWithHiddenCommFirst(const ArrayType& flagarr,
+    std::vector<MPI_Request>& SendRequests, std::vector<MPI_Request>& RecvRequests,
+    std::vector<buffer_type>& RecvBuffers);
+
+  // Second half: apply the dynamics to the remaining interior cells.  The halo
+  // itself is refreshed afterwards by the manager (shared-memory copy, then the
+  // MPI receives), which is the same order a normal communicate uses.
+  template <typename CELLDYNAMICS, typename ArrayType>
+  void ApplyCellDynamicsWithHiddenCommLast(const ArrayType& flagarr);
 #endif
 
   template <typename DYNAMICS, typename elementType>

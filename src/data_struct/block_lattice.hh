@@ -30,7 +30,7 @@
 template <typename T, typename LatSet, typename TypePack>
 void BlockLattice<T, LatSet, TypePack>::initHiddenCommunication() {
     if constexpr (LatSet::d == 2) {
-      // add to firstSends
+      // add to firstSends: the inner ring adjacent to the overlap
       std::array<int, 2> bdj{this->getOverlap(), this->getNy() - this->getOverlap()-1};
       std::array<int, 2> bdi{this->getOverlap(), this->getNx() - this->getOverlap()-1};
       for (int j = this->getOverlap(); j < this->getNy() - this->getOverlap(); ++j) {
@@ -41,14 +41,8 @@ void BlockLattice<T, LatSet, TypePack>::initHiddenCommunication() {
           }
         }
       }
-      // add to lastSends
-      for (int j = this->getOverlap()+1; j < this->getNy() - this->getOverlap()-1; ++j) {
-        for (int i = this->getOverlap()+1; i < this->getNx() - this->getOverlap()-1; ++i) {
-          _lastSends.push_back(j * this->getNx() + i);
-        }
-      }
   } else if constexpr (LatSet::d == 3) {
-    // add to firstSends
+    // add to firstSends: the inner ring adjacent to the overlap
     std::array<int, 2> bdk{this->getOverlap(), this->getNz() - this->getOverlap()-1};
     std::array<int, 2> bdj{this->getOverlap(), this->getNy() - this->getOverlap()-1};
     std::array<int, 2> bdi{this->getOverlap(), this->getNx() - this->getOverlap()-1};
@@ -62,14 +56,24 @@ void BlockLattice<T, LatSet, TypePack>::initHiddenCommunication() {
         }
       }
     }
-    // add to lastSends
-    for (int k = this->getOverlap()+1; k < this->getNz() - this->getOverlap()-1; ++k) {
-      for (int j = this->getOverlap()+1; j < this->getNy() - this->getOverlap()-1; ++j) {
-        for (int i = this->getOverlap()+1; i < this->getNx() - this->getOverlap()-1; ++i) {
-          _lastSends.push_back(k * this->getProjection()[2] + j * this->getProjection()[1] + i);
-        }
-      }
-    }
+  }
+
+  // add to lastSends: every cell that is not in the inner ring (the overlap
+  // included).
+  //
+  // The overlap cells next to a neighbour are refreshed by the communicate
+  // below, but the communicate only writes the directions the neighbour needs;
+  // the other directions keep whatever is in the cell.  The plain path has just
+  // collided them (it collides every cell), so these must be collided here too,
+  // otherwise the two paths differ in the overlap, and that difference reaches
+  // the fluid through the array rotation and the boundary conditions'
+  // getPrevious() (which reads a neighbour cell).  In other words: both paths
+  // must collide exactly the same set of cells; the only difference may be
+  // whether the collision or the halo refresh comes first.
+  std::vector<bool> isFirst(this->getN(), false);
+  for (std::size_t id : _firstSends) isFirst[id] = true;
+  for (std::size_t id = 0; id < this->getN(); ++id) {
+    if (!isFirst[id]) _lastSends.push_back(id);
   }
 }
 #endif
@@ -177,10 +181,17 @@ void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamics(const Genericvector<st
 }
 
 #ifdef MPI_ENABLED
+// First half of the hidden communication: collide the cells adjacent to the
+// overlap, then post this block's non-blocking MPI sends and receives.
+//
+// Only the cells adjacent to the overlap are collided here, and only the
+// population directions the neighbour actually needs are exchanged -- that is
+// what hides the MPI latency behind the collision of the interior cells.
 template <typename T, typename LatSet, typename TypePack>
 template <typename CELLDYNAMICS, typename ArrayType, typename buffer_type>
-void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(const ArrayType& flagarr,
-  std::vector<MPI_Request>& SendRequests, std::vector<MPI_Request>& RecvRequests, std::vector<buffer_type>& RecvBuffers) {
+void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommFirst(
+  const ArrayType& flagarr, std::vector<MPI_Request>& SendRequests,
+  std::vector<MPI_Request>& RecvRequests, std::vector<buffer_type>& RecvBuffers) {
   Cell<T, LatSet, TypePack> cell(0, *this);
   // apply first cell dynamics
   for (std::size_t id : _firstSends) {
@@ -189,17 +200,25 @@ void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(const Ar
   }
 
   // send data
-  // std::vector<MPI_Request> SendRequests;
   const std::vector<DistributedComm>& Sends = this->getBlock().getCommunicator().DirSends;
   std::vector<buffer_type> SendBuffers(Sends.size(), buffer_type{});
   this->mpiNormalSend(SendRequests, SendBuffers, Sends);
 
   // recv data
-  std::vector<DistributedComm>& Recvs = this->getBlock().getCommunicator().DirRecvs;
+  const std::vector<DistributedComm>& Recvs = this->getBlock().getCommunicator().DirRecvs;
   RecvBuffers.resize(Recvs.size(), buffer_type{});
   this->mpiNormalRecv(RecvRequests, RecvBuffers, Recvs);
+}
 
-  // apply last cell dynamics
+// Second half: collide the remaining interior cells.  The overlap is still
+// stale here -- exactly as in a normal communicate, where every cell is collided
+// before the halos are refreshed -- so the result does not depend on where the
+// halo refresh happens inside the step.
+template <typename T, typename LatSet, typename TypePack>
+template <typename CELLDYNAMICS, typename ArrayType>
+void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommLast(
+  const ArrayType& flagarr) {
+  Cell<T, LatSet, TypePack> cell(0, *this);
   for (std::size_t id : _lastSends) {
     cell.setId(id);
     CELLDYNAMICS::Execute(flagarr[id], cell);
@@ -1504,21 +1523,44 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
   const BlockFieldManager<FieldType, T, LatSet::d>& BFM) {
 
   #ifdef MPI_ENABLED
-  // std::vector<std::vector<buffer_type>> SendBuffers(
-    // BlockLats.size(), std::vector<buffer_type>{});
   std::vector<std::vector<buffer_type>> RecvBuffers(
     BlockLats.size(), std::vector<buffer_type>{});
 
-  // --- apply, send and recv data ---
+  // --- 1. collide the cells adjacent to the overlap, post the MPI traffic ---
+  // Every block does this before any halo is touched, so the values exchanged
+  // below are always post-collision values of the neighbour's inner cells.
   std::vector<MPI_Request> SendRequests;
   std::vector<MPI_Request> RecvRequests;
   for (std::size_t i = 0; i < BlockLats.size(); ++i) {
-    BlockLats[i].template ApplyCellDynamicsWithHiddenComm<CELLDYNAMICS, typename FieldType::array_type>(
-      BFM.getBlockField(i).getField(0), SendRequests, RecvRequests, RecvBuffers[i]);
+    BlockLats[i].template ApplyCellDynamicsWithHiddenCommFirst<CELLDYNAMICS,
+      typename FieldType::array_type>(
+        BFM.getBlockField(i).getField(0), SendRequests, RecvRequests, RecvBuffers[i]);
   }
-  
+
+  // --- 2. collide the remaining interior cells ---
+  // The overlap is still stale at this point, exactly as with a normal
+  // communicate (all cells are collided before the halos are refreshed).
+  for (std::size_t i = 0; i < BlockLats.size(); ++i) {
+    BlockLats[i].template ApplyCellDynamicsWithHiddenCommLast<CELLDYNAMICS,
+      typename FieldType::array_type>(BFM.getBlockField(i).getField(0));
+  }
+
   MPI_Waitall(SendRequests.size(), SendRequests.data(), MPI_STATUSES_IGNORE);
-  // --- wait and set field data ---
+
+  // --- 3. refresh the halos ---
+  // 3a. neighbours on THIS rank: shared-memory copy.  This was missing before,
+  //     which silently dropped every same-rank halo: a block whose neighbour
+  //     lives on the same rank never had its overlap refreshed, and the error
+  //     spread inward from there.  It went unnoticed because the configurations
+  //     exercised so far had exactly one block per rank.
+#ifndef SingleBlock_OMP
+#pragma omp parallel for num_threads(Thread_Num)
+#endif
+  for (int i = 0; i < static_cast<int>(BlockLats.size()); ++i) {
+    normalCommunicate(BlockLats[i]);
+  }
+
+  // 3b. neighbours on other ranks: wait for the MPI data and set it
   std::size_t iblock{};
   int reqidx{};
   for (BLOCKLATTICE& blat : BlockLats) {
