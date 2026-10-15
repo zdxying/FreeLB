@@ -52,8 +52,8 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
   std::vector<std::vector<unsigned int>> RecvDirection;
   std::vector<std::vector<unsigned int>> SendDirection;
 
-  std::vector<std::size_t> _firstSends;
-  std::vector<std::size_t> _lastSends;
+  std::vector<std::size_t> _collideFirst;
+  std::vector<std::size_t> _collideLast;
 
   void initHiddenCommunication();
 #endif

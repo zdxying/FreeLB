@@ -30,19 +30,19 @@
 template <typename T, typename LatSet, typename TypePack>
 void BlockLattice<T, LatSet, TypePack>::initHiddenCommunication() {
     if constexpr (LatSet::d == 2) {
-      // add to firstSends: the inner ring adjacent to the overlap
+      // add to _collideFirst: the inner ring adjacent to the overlap
       std::array<int, 2> bdj{this->getOverlap(), this->getNy() - this->getOverlap()-1};
       std::array<int, 2> bdi{this->getOverlap(), this->getNx() - this->getOverlap()-1};
       for (int j = this->getOverlap(); j < this->getNy() - this->getOverlap(); ++j) {
         for (int i = this->getOverlap(); i < this->getNx() - this->getOverlap(); ++i) {
           std::size_t id = j * this->getNx() + i;
           if (j == bdj[0] || j == bdj[1] || i == bdi[0] || i == bdi[1]) {
-            _firstSends.push_back(id);
+            _collideFirst.push_back(id);
           }
         }
       }
   } else if constexpr (LatSet::d == 3) {
-    // add to firstSends: the inner ring adjacent to the overlap
+    // add to _collideFirst: the inner ring adjacent to the overlap
     std::array<int, 2> bdk{this->getOverlap(), this->getNz() - this->getOverlap()-1};
     std::array<int, 2> bdj{this->getOverlap(), this->getNy() - this->getOverlap()-1};
     std::array<int, 2> bdi{this->getOverlap(), this->getNx() - this->getOverlap()-1};
@@ -51,14 +51,14 @@ void BlockLattice<T, LatSet, TypePack>::initHiddenCommunication() {
         for (int i = this->getOverlap(); i < this->getNx() - this->getOverlap(); ++i) {
           std::size_t id = k * this->getProjection()[2] + j * this->getProjection()[1] + i;
           if (k == bdk[0] || k == bdk[1] || j == bdj[0] || j == bdj[1] || i == bdi[0] || i == bdi[1]) {
-            _firstSends.push_back(id);
+            _collideFirst.push_back(id);
           }
         }
       }
     }
   }
 
-  // add to lastSends: every cell that is not in the inner ring (the overlap
+  // add to _collideLast: every cell that is not in the inner ring (the overlap
   // included).
   //
   // The overlap cells next to a neighbour are refreshed by the communicate
@@ -71,9 +71,9 @@ void BlockLattice<T, LatSet, TypePack>::initHiddenCommunication() {
   // must collide exactly the same set of cells; the only difference may be
   // whether the collision or the halo refresh comes first.
   std::vector<bool> isFirst(this->getN(), false);
-  for (std::size_t id : _firstSends) isFirst[id] = true;
+  for (std::size_t id : _collideFirst) isFirst[id] = true;
   for (std::size_t id = 0; id < this->getN(); ++id) {
-    if (!isFirst[id]) _lastSends.push_back(id);
+    if (!isFirst[id]) _collideLast.push_back(id);
   }
 }
 #endif
@@ -195,7 +195,7 @@ void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommFirst(
   std::vector<buffer_type>& RecvBuffers) {
   Cell<T, LatSet, TypePack> cell(0, *this);
   // apply first cell dynamics
-  for (std::size_t id : _firstSends) {
+  for (std::size_t id : _collideFirst) {
     cell.setId(id);
     CELLDYNAMICS::Execute(flagarr[id], cell);
   }
@@ -222,7 +222,7 @@ template <typename CELLDYNAMICS, typename ArrayType>
 void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommLast(
   const ArrayType& flagarr) {
   Cell<T, LatSet, TypePack> cell(0, *this);
-  for (std::size_t id : _lastSends) {
+  for (std::size_t id : _collideLast) {
     cell.setId(id);
     CELLDYNAMICS::Execute(flagarr[id], cell);
   }
