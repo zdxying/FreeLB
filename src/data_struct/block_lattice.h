@@ -135,10 +135,12 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
   //
   // First half: apply the dynamics to the cells adjacent to the overlap and post
   // the non-blocking MPI sends/receives for this block's distributed neighbours.
+  // SendBuffers/RecvBuffers are owned by the manager: the non-blocking sends
+  // reference them until MPI_Waitall, so they must outlive this call.
   template <typename CELLDYNAMICS, typename ArrayType, typename buffer_type>
   void ApplyCellDynamicsWithHiddenCommFirst(const ArrayType& flagarr,
     std::vector<MPI_Request>& SendRequests, std::vector<MPI_Request>& RecvRequests,
-    std::vector<buffer_type>& RecvBuffers);
+    std::vector<buffer_type>& SendBuffers, std::vector<buffer_type>& RecvBuffers);
 
   // Second half: apply the dynamics to the remaining interior cells.  The halo
   // itself is refreshed afterwards by the manager (shared-memory copy, then the

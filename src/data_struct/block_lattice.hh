@@ -191,7 +191,8 @@ template <typename T, typename LatSet, typename TypePack>
 template <typename CELLDYNAMICS, typename ArrayType, typename buffer_type>
 void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommFirst(
   const ArrayType& flagarr, std::vector<MPI_Request>& SendRequests,
-  std::vector<MPI_Request>& RecvRequests, std::vector<buffer_type>& RecvBuffers) {
+  std::vector<MPI_Request>& RecvRequests, std::vector<buffer_type>& SendBuffers,
+  std::vector<buffer_type>& RecvBuffers) {
   Cell<T, LatSet, TypePack> cell(0, *this);
   // apply first cell dynamics
   for (std::size_t id : _firstSends) {
@@ -200,8 +201,10 @@ void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommFirst(
   }
 
   // send data
+  // SendBuffers lives in the manager: the iSend below only registers the buffer,
+  // so it must stay alive until the manager's MPI_Waitall.
   const std::vector<DistributedComm>& Sends = this->getBlock().getCommunicator().DirSends;
-  std::vector<buffer_type> SendBuffers(Sends.size(), buffer_type{});
+  SendBuffers.resize(Sends.size(), buffer_type{});
   this->mpiNormalSend(SendRequests, SendBuffers, Sends);
 
   // recv data
@@ -1523,6 +1526,11 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
   const BlockFieldManager<FieldType, T, LatSet::d>& BFM) {
 
   #ifdef MPI_ENABLED
+  // SendBuffers/RecvBuffers must live until MPI_Waitall below: the non-blocking
+  // sends/recvs reference them.  (A local buffer inside the block routine would
+  // be freed while the send is still in flight.)
+  std::vector<std::vector<buffer_type>> SendBuffers(
+    BlockLats.size(), std::vector<buffer_type>{});
   std::vector<std::vector<buffer_type>> RecvBuffers(
     BlockLats.size(), std::vector<buffer_type>{});
 
@@ -1534,7 +1542,8 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
   for (std::size_t i = 0; i < BlockLats.size(); ++i) {
     BlockLats[i].template ApplyCellDynamicsWithHiddenCommFirst<CELLDYNAMICS,
       typename FieldType::array_type>(
-        BFM.getBlockField(i).getField(0), SendRequests, RecvRequests, RecvBuffers[i]);
+        BFM.getBlockField(i).getField(0), SendRequests, RecvRequests,
+        SendBuffers[i], RecvBuffers[i]);
   }
 
   // --- 2. collide the remaining interior cells ---
