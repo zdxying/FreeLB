@@ -133,8 +133,9 @@ struct Sim {
 // nesting mechanism and gives the children a normal MPI_COMM_WORLD.
 static void spawnWriters(int count) {
   char* cmd = (char*)"./hidden_comm.exe";
-  char* arg = (char*)"write";
-  char** argv = &arg;
+  // MPI_Comm_spawn expects a NULL-terminated argv (like execv), otherwise it
+  // reads past the end -- which segfaults intermittently under mpirun.
+  char* argv[] = {(char*)"write", nullptr};
   MPI_Comm inter;
   std::vector<int> errcodes(static_cast<std::size_t>(count), 0);
   const int rc = MPI_Comm_spawn(cmd, argv, count, MPI_INFO_NULL, 0, MPI_COMM_SELF,
