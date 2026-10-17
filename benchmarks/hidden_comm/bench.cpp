@@ -101,26 +101,31 @@ int main(int argc, char** argv) {
 
   Sim sim(Ni, Ni, bx, bx);
 
-  // Message layout: how many MPI messages per step, and how many of them carry
-  // a single cell (the corner communicators).
+  // Message layout: the communicators the geometry produces, and how they are
+  // coalesced into one message per target rank.  Most of the raw communicators
+  // carry a single cell (the corner ones).
   std::map<std::size_t, std::size_t> hist;
+  std::map<int, std::size_t> perRank;
   std::size_t entries = 0, cells = 0, blocks = 0;
   for (auto& bl : sim.Lattice->getBlockLats()) {
     ++blocks;
     for (auto& comm : bl.getBlock().getCommunicator().DirSends) {
       ++entries;
       cells += comm.Cells.size();
+      perRank[comm.TargetRank] += comm.Cells.size();
       ++hist[comm.Cells.size()];
     }
   }
   if (mpi().getRank() == 0) {
     std::printf("[config] Ni=%d blocks=%dx%d ranks=%d steps=%d\n", Ni, bx, bx, mpi().getSize(),
                 steps);
-    std::printf("[layout] local blocks=%zu  send messages/step=%zu  cells/message=%.1f\n", blocks,
+    std::printf("[layout] local blocks=%zu  communicators/step=%zu  cells/comm=%.1f\n", blocks,
                 entries, entries ? double(cells) / entries : 0.0);
-    std::printf("[layout] message size histogram (cells x count):");
+    std::printf("[layout] comm size histogram (cells x count):");
     for (auto& kv : hist) std::printf(" %zux%zu", kv.first, kv.second);
     std::printf("\n");
+    std::printf("[layout] coalesced messages/step=%zu  cells/message=%.1f\n", perRank.size(),
+                perRank.empty() ? 0.0 : double(cells) / perRank.size());
   }
 
   for (int i = 0; i < 100; ++i) sim.step();  // warmup

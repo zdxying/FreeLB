@@ -22,6 +22,8 @@
 
 #pragma once
 
+#include <algorithm>
+
 #include "data_struct/block_lattice.h"
 // Equilibrium / equilibrium::SecondOrder used below (MPI refinement path)
 #include "lbm/equilibrium.h"
@@ -188,11 +190,9 @@ void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamics(const Genericvector<st
 // population directions the neighbour actually needs are exchanged -- that is
 // what hides the MPI latency behind the collision of the interior cells.
 template <typename T, typename LatSet, typename TypePack>
-template <typename CELLDYNAMICS, typename ArrayType, typename buffer_type>
+template <typename CELLDYNAMICS, typename ArrayType>
 void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommFirst(
-  const ArrayType& flagarr, std::vector<MPI_Request>& SendRequests,
-  std::vector<MPI_Request>& RecvRequests, std::vector<buffer_type>& SendBuffers,
-  std::vector<buffer_type>& RecvBuffers) {
+  const ArrayType& flagarr) {
   Cell<T, LatSet, TypePack> cell(0, *this);
 #ifdef _HIDDEN_PROFILE
   const double _t0 = MPI_Wtime();
@@ -203,29 +203,41 @@ void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommFirst(
     CELLDYNAMICS::Execute(flagarr[id], cell);
   }
 #ifdef _HIDDEN_PROFILE
-  const double _t1 = MPI_Wtime();
+  g_hiddenCommProfile.collideFirst += MPI_Wtime() - _t0;
 #endif
+}
 
-  // send data
-  // SendBuffers lives in the manager: the iSend below only registers the buffer,
-  // so it must stay alive until the manager's MPI_Waitall.
-  const std::vector<DistributedComm>& Sends = this->getBlock().getCommunicator().DirSends;
-  SendBuffers.resize(Sends.size(), buffer_type{});
-  this->mpiNormalSend(SendRequests, SendBuffers, Sends);
-#ifdef _HIDDEN_PROFILE
-  const double _t2 = MPI_Wtime();
-#endif
+// Pack one communicator into the manager's per-rank send buffer.  The manager
+// computes the offset and guarantees the buffer outlives the MPI_Isend.
+template <typename T, typename LatSet, typename TypePack>
+template <typename buffer_type>
+void BlockLattice<T, LatSet, TypePack>::packNormalSend(
+  std::size_t commIdx, buffer_type& buffer, std::size_t offset) {
+  const std::vector<DistributedComm>& sends = this->getBlock().getCommunicator().DirSends;
+  const std::vector<std::size_t>& cells = sends[commIdx].Cells;
+  for (unsigned int iArr : SendDirection[commIdx]) {
+    const auto& Array = this->template getField<POP<T, LatSet::q>>().getField(iArr);
+    for (std::size_t id : cells) {
+      buffer[offset] = Array[id];
+      ++offset;
+    }
+  }
+}
 
-  // recv data
-  const std::vector<DistributedComm>& Recvs = this->getBlock().getCommunicator().DirRecvs;
-  RecvBuffers.resize(Recvs.size(), buffer_type{});
-  this->mpiNormalRecv(RecvRequests, RecvBuffers, Recvs);
-#ifdef _HIDDEN_PROFILE
-  const double _t3 = MPI_Wtime();
-  g_hiddenCommProfile.collideFirst += _t1 - _t0;
-  g_hiddenCommProfile.send += _t2 - _t1;
-  g_hiddenCommProfile.recv += _t3 - _t2;
-#endif
+// Unpack one communicator from the manager's per-rank receive buffer.
+template <typename T, typename LatSet, typename TypePack>
+template <typename buffer_type>
+void BlockLattice<T, LatSet, TypePack>::unpackNormalRecv(
+  std::size_t commIdx, const buffer_type& buffer, std::size_t offset) {
+  const std::vector<DistributedComm>& recvs = this->getBlock().getCommunicator().DirRecvs;
+  const std::vector<std::size_t>& cells = recvs[commIdx].Cells;
+  for (unsigned int iArr : RecvDirection[commIdx]) {
+    auto& Array = this->template getField<POP<T, LatSet::q>>().getField(iArr);
+    for (std::size_t id : cells) {
+      Array[id] = buffer[offset];
+      ++offset;
+    }
+  }
 }
 
 // Second half: collide the remaining interior cells.  The overlap is still
@@ -815,6 +827,11 @@ BlockLatticeManager<T, LatSet, TypePack>::BlockLatticeManager(
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::Init() {
   BlockLats.clear();
+#ifdef MPI_ENABLED
+  // The coalesced-communication plan refers to blocks and communicators that
+  // are about to be rebuilt.
+  _normalCommGroupsReady = false;
+#endif
   for (std::size_t i = 0; i < this->BlockGeo.getBlocks().size(); ++i) {
     BlockLats.emplace_back(this->BlockGeo.getBlock(i), Conv,
                            ExtractFieldPtrs<T, LatSet, TypePack>::getFieldPtrTuple(
@@ -849,6 +866,9 @@ void BlockLatticeManager<T, LatSet, TypePack>::Init(
       }
     });
   BlockLats.clear();
+#ifdef MPI_ENABLED
+  _normalCommGroupsReady = false;
+#endif
   for (std::size_t i = 0; i < this->BlockGeo.getBlocks().size(); ++i) {
     BlockLats.emplace_back(this->BlockGeo.getBlock(i), Conv,
                            ExtractFieldPtrs<T, LatSet, TypePack>::getFieldPtrTuple(
@@ -1541,31 +1561,98 @@ void BlockLatticeManager<T, LatSet, TypePack>::MPIInterpolateCommunicate(std::in
 
 #endif
 
+#ifdef MPI_ENABLED
+// Build the coalesced communication plan: one message per target rank, with the
+// refs sorted by tag so both sides agree on the layout.  Called lazily because
+// the manager has several construction/Init paths.
+template <typename T, typename LatSet, typename TypePack>
+void BlockLatticeManager<T, LatSet, TypePack>::initNormalCommGroups() {
+  auto build = [&](bool send, std::vector<NormalCommGroup>& groups) {
+    groups.clear();
+    for (std::size_t bi = 0; bi < BlockLats.size(); ++bi) {
+      const std::vector<DistributedComm>& comms =
+        send ? BlockLats[bi].getBlock().getCommunicator().DirSends
+             : BlockLats[bi].getBlock().getCommunicator().DirRecvs;
+      for (std::size_t ci = 0; ci < comms.size(); ++ci) {
+        auto it = std::find_if(groups.begin(), groups.end(), [&](const NormalCommGroup& g) {
+          return g.TargetRank == comms[ci].TargetRank;
+        });
+        if (it == groups.end()) {
+          groups.push_back(NormalCommGroup{comms[ci].TargetRank, 0, {}, {}});
+          it = groups.end() - 1;
+        }
+        it->Refs.push_back(NormalCommRef{bi, ci, 0});
+      }
+    }
+    auto tag_of = [&](const NormalCommRef& r) {
+      return send ? BlockLats[r.Block].getBlock().getCommunicator().DirSends[r.Comm].Tag
+                  : BlockLats[r.Block].getBlock().getCommunicator().DirRecvs[r.Comm].Tag;
+    };
+    for (NormalCommGroup& g : groups) {
+      std::sort(g.Refs.begin(), g.Refs.end(),
+                [&](const NormalCommRef& a, const NormalCommRef& b) {
+                  return tag_of(a) < tag_of(b);
+                });
+      g.Tag = tag_of(g.Refs.front());
+      std::size_t offset = 0;
+      for (NormalCommRef& r : g.Refs) {
+        r.Offset = offset;
+        offset += send ? BlockLats[r.Block].normalSendSize(r.Comm)
+                       : BlockLats[r.Block].normalRecvSize(r.Comm);
+      }
+      g.Buffer.resize(offset);
+    }
+  };
+  build(true, _normalSendGroups);
+  build(false, _normalRecvGroups);
+  _normalCommGroupsReady = true;
+}
+#endif
+
 template <typename T, typename LatSet, typename TypePack>
 template <typename CELLDYNAMICS, typename FieldType>
 void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
   const BlockFieldManager<FieldType, T, LatSet::d>& BFM) {
 
   #ifdef MPI_ENABLED
-  // SendBuffers/RecvBuffers must live until MPI_Waitall below: the non-blocking
-  // sends/recvs reference them.  (A local buffer inside the block routine would
-  // be freed while the send is still in flight.)
-  std::vector<std::vector<buffer_type>> SendBuffers(
-    BlockLats.size(), std::vector<buffer_type>{});
-  std::vector<std::vector<buffer_type>> RecvBuffers(
-    BlockLats.size(), std::vector<buffer_type>{});
+  if (!_normalCommGroupsReady) initNormalCommGroups();
 
-  // --- 1. collide the cells adjacent to the overlap, post the MPI traffic ---
-  // Every block does this before any halo is touched, so the values exchanged
+  // --- 1. collide the cells adjacent to the overlap ---
+  // Every block does this before any halo is touched, so the values packed
   // below are always post-collision values of the neighbour's inner cells.
-  std::vector<MPI_Request> SendRequests;
-  std::vector<MPI_Request> RecvRequests;
   for (std::size_t i = 0; i < BlockLats.size(); ++i) {
     BlockLats[i].template ApplyCellDynamicsWithHiddenCommFirst<CELLDYNAMICS,
-      typename FieldType::array_type>(
-        BFM.getBlockField(i).getField(0), SendRequests, RecvRequests,
-        SendBuffers[i], RecvBuffers[i]);
+      typename FieldType::array_type>(BFM.getBlockField(i).getField(0));
   }
+
+  // --- 1b. pack every block's outgoing values, post one message per rank ---
+  // The buffers live in the manager (and are reused), so they outlive the
+  // non-blocking sends until the MPI_Waitall below.
+  std::vector<MPI_Request> SendRequests(_normalSendGroups.size());
+  std::vector<MPI_Request> RecvRequests(_normalRecvGroups.size());
+#ifdef _HIDDEN_PROFILE
+  const double _p0 = MPI_Wtime();
+#endif
+  for (std::size_t g = 0; g < _normalSendGroups.size(); ++g) {
+    NormalCommGroup& group = _normalSendGroups[g];
+    for (const NormalCommRef& r : group.Refs) {
+      BlockLats[r.Block].packNormalSend(r.Comm, group.Buffer, r.Offset);
+    }
+    mpi().iSend(group.Buffer.data(), group.Buffer.size(), group.TargetRank, &SendRequests[g],
+                group.Tag);
+  }
+#ifdef _HIDDEN_PROFILE
+  g_hiddenCommProfile.send += MPI_Wtime() - _p0;
+  const double _r0 = MPI_Wtime();
+#endif
+  for (std::size_t g = 0; g < _normalRecvGroups.size(); ++g) {
+    NormalCommGroup& group = _normalRecvGroups[g];
+    mpi().iRecv(group.Buffer.data(), group.Buffer.size(), group.TargetRank, &RecvRequests[g],
+                group.Tag);
+  }
+#ifdef _HIDDEN_PROFILE
+  g_hiddenCommProfile.recv += MPI_Wtime() - _r0;
+#endif
 
   // --- 2. collide the remaining interior cells ---
   // The overlap is still stale at this point, exactly as with a normal
@@ -1603,15 +1690,13 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
   const double _s0 = MPI_Wtime();
 #endif
 
-  // 3b. neighbours on other ranks: wait for the MPI data and set it
-  std::size_t iblock{};
-  int reqidx{};
-  for (BLOCKLATTICE& blat : BlockLats) {
-    if (blat.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Recvs = blat.getBlock().getCommunicator().DirRecvs;
-      blat.mpiNormalSet(reqidx, RecvRequests, RecvBuffers[iblock], Recvs);
+  // 3b. neighbours on other ranks: wait for the coalesced messages and unpack
+  for (std::size_t g = 0; g < _normalRecvGroups.size(); ++g) {
+    MPI_Wait(&RecvRequests[g], MPI_STATUS_IGNORE);
+    const NormalCommGroup& group = _normalRecvGroups[g];
+    for (const NormalCommRef& r : group.Refs) {
+      BlockLats[r.Block].unpackNormalRecv(r.Comm, group.Buffer, r.Offset);
     }
-    ++iblock;
   }
 #ifdef _HIDDEN_PROFILE
   g_hiddenCommProfile.set += MPI_Wtime() - _s0;

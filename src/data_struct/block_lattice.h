@@ -150,20 +150,32 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
   // happen after EVERY block has collided the cells adjacent to the overlap,
   // otherwise the values copied would be pre-collision.
   //
-  // First half: apply the dynamics to the cells adjacent to the overlap and post
-  // the non-blocking MPI sends/receives for this block's distributed neighbours.
-  // SendBuffers/RecvBuffers are owned by the manager: the non-blocking sends
-  // reference them until MPI_Waitall, so they must outlive this call.
-  template <typename CELLDYNAMICS, typename ArrayType, typename buffer_type>
-  void ApplyCellDynamicsWithHiddenCommFirst(const ArrayType& flagarr,
-    std::vector<MPI_Request>& SendRequests, std::vector<MPI_Request>& RecvRequests,
-    std::vector<buffer_type>& SendBuffers, std::vector<buffer_type>& RecvBuffers);
+  // First half: apply the dynamics to the cells adjacent to the overlap.  The
+  // manager then packs every block's outgoing values and posts one message per
+  // target rank.
+  template <typename CELLDYNAMICS, typename ArrayType>
+  void ApplyCellDynamicsWithHiddenCommFirst(const ArrayType& flagarr);
 
   // Second half: apply the dynamics to the remaining interior cells.  The halo
   // itself is refreshed afterwards by the manager (shared-memory copy, then the
   // MPI receives), which is the same order a normal communicate uses.
   template <typename CELLDYNAMICS, typename ArrayType>
   void ApplyCellDynamicsWithHiddenCommLast(const ArrayType& flagarr);
+
+  // Packing helpers for the manager-level coalesced messages: the manager owns
+  // one buffer per target rank and asks each block to fill its slice.
+  std::size_t normalSendSize(std::size_t commIdx) const {
+    return this->getBlock().getCommunicator().DirSends[commIdx].Cells.size() *
+           SendDirection[commIdx].size();
+  }
+  std::size_t normalRecvSize(std::size_t commIdx) const {
+    return this->getBlock().getCommunicator().DirRecvs[commIdx].Cells.size() *
+           RecvDirection[commIdx].size();
+  }
+  template <typename buffer_type>
+  void packNormalSend(std::size_t commIdx, buffer_type& buffer, std::size_t offset);
+  template <typename buffer_type>
+  void unpackNormalRecv(std::size_t commIdx, const buffer_type& buffer, std::size_t offset);
 #endif
 
   template <typename DYNAMICS, typename elementType>
@@ -312,6 +324,27 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   AbstractConverter<T>& Conv;
 
   using buffer_type = ::buffer_type<T>;
+
+#ifdef MPI_ENABLED
+  // One coalesced message per target rank.  Refs are sorted by MPI tag, and Tag
+  // is the smallest tag in the group, so the sender and the receiver derive the
+  // same packing order from the same HelperBlockGeometry tags.
+  struct NormalCommRef {
+    std::size_t Block{};
+    std::size_t Comm{};
+    std::size_t Offset{};
+  };
+  struct NormalCommGroup {
+    int TargetRank{};
+    int Tag{};
+    std::vector<NormalCommRef> Refs;
+    buffer_type Buffer;
+  };
+  std::vector<NormalCommGroup> _normalSendGroups;
+  std::vector<NormalCommGroup> _normalRecvGroups;
+  bool _normalCommGroupsReady = false;
+  void initNormalCommGroups();
+#endif
 
  public:
   template <typename... FIELDPTRTYPES>
