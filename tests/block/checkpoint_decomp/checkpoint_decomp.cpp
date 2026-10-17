@@ -159,7 +159,7 @@ struct Sim {
 static void spawnWriters(int count) {
   char* cmd = (char*)"./checkpoint_decomp.exe";
   char* arg = (char*)"write";
-  char** argv = &arg;
+  char* argv[] = {arg, nullptr};
   MPI_Comm inter;
   std::vector<int> errcodes(static_cast<std::size_t>(count), 0);
   const int rc = MPI_Comm_spawn(cmd, argv, count, MPI_INFO_NULL, 0, MPI_COMM_SELF,
