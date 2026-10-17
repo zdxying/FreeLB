@@ -326,13 +326,16 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   using buffer_type = ::buffer_type<T>;
 
 #ifdef MPI_ENABLED
-  // One coalesced message per target rank.  Refs are sorted by MPI tag, and Tag
-  // is the smallest tag in the group, so the sender and the receiver derive the
-  // same packing order from the same HelperBlockGeometry tags.
+  // One coalesced message per target rank.  The refs are ordered by (rank, MPI
+  // tag); the tag is unique per message, so the sender and the receiver derive
+  // the same packing order from the same HelperBlockGeometry tags.  Tag of a
+  // group is the smallest tag in it.
   struct NormalCommRef {
     std::size_t Block{};
     std::size_t Comm{};
     std::size_t Offset{};
+    int Rank{};  // target rank for sends, source rank for receives
+    int Tag{};
   };
   struct NormalCommGroup {
     int TargetRank{};

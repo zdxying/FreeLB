@@ -23,6 +23,7 @@
 #pragma once
 
 #include <algorithm>
+#include <utility>
 
 #include "data_struct/block_lattice.h"
 // Equilibrium / equilibrium::SecondOrder used below (MPI refinement path)
@@ -1562,45 +1563,45 @@ void BlockLatticeManager<T, LatSet, TypePack>::MPIInterpolateCommunicate(std::in
 #endif
 
 #ifdef MPI_ENABLED
-// Build the coalesced communication plan: one message per target rank, with the
-// refs sorted by tag so both sides agree on the layout.  Called lazily because
-// the manager has several construction/Init paths.
+// Build the coalesced communication plan: one message per target rank.  Every
+// communicator of this rank is sorted by (target rank, MPI tag); the tag is
+// unique per message, so the sender and the receiver derive the same packing
+// order independently.  Called lazily because the manager has several
+// construction/Init paths.
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::initNormalCommGroups() {
   auto build = [&](bool send, std::vector<NormalCommGroup>& groups) {
-    groups.clear();
+    std::vector<NormalCommRef> refs;
     for (std::size_t bi = 0; bi < BlockLats.size(); ++bi) {
       const std::vector<DistributedComm>& comms =
         send ? BlockLats[bi].getBlock().getCommunicator().DirSends
              : BlockLats[bi].getBlock().getCommunicator().DirRecvs;
       for (std::size_t ci = 0; ci < comms.size(); ++ci) {
-        auto it = std::find_if(groups.begin(), groups.end(), [&](const NormalCommGroup& g) {
-          return g.TargetRank == comms[ci].TargetRank;
-        });
-        if (it == groups.end()) {
-          groups.push_back(NormalCommGroup{comms[ci].TargetRank, 0, {}, {}});
-          it = groups.end() - 1;
-        }
-        it->Refs.push_back(NormalCommRef{bi, ci, 0});
+        refs.push_back(NormalCommRef{bi, ci, 0, comms[ci].TargetRank, comms[ci].Tag});
       }
     }
-    auto tag_of = [&](const NormalCommRef& r) {
-      return send ? BlockLats[r.Block].getBlock().getCommunicator().DirSends[r.Comm].Tag
-                  : BlockLats[r.Block].getBlock().getCommunicator().DirRecvs[r.Comm].Tag;
-    };
-    for (NormalCommGroup& g : groups) {
-      std::sort(g.Refs.begin(), g.Refs.end(),
-                [&](const NormalCommRef& a, const NormalCommRef& b) {
-                  return tag_of(a) < tag_of(b);
-                });
-      g.Tag = tag_of(g.Refs.front());
+    std::sort(refs.begin(), refs.end(), [](const NormalCommRef& a, const NormalCommRef& b) {
+      return a.Rank != b.Rank ? a.Rank < b.Rank : a.Tag < b.Tag;
+    });
+    // Consecutive refs with the same rank form one message.
+    groups.clear();
+    for (std::size_t i = 0; i < refs.size();) {
+      std::size_t j = i + 1;
+      while (j < refs.size() && refs[j].Rank == refs[i].Rank) ++j;
+      NormalCommGroup group;
+      group.TargetRank = refs[i].Rank;
+      group.Tag = refs[i].Tag;  // smallest tag of the group
+      group.Refs.reserve(j - i);
       std::size_t offset = 0;
-      for (NormalCommRef& r : g.Refs) {
-        r.Offset = offset;
-        offset += send ? BlockLats[r.Block].normalSendSize(r.Comm)
-                       : BlockLats[r.Block].normalRecvSize(r.Comm);
+      for (std::size_t k = i; k < j; ++k) {
+        refs[k].Offset = offset;
+        offset += send ? BlockLats[refs[k].Block].normalSendSize(refs[k].Comm)
+                       : BlockLats[refs[k].Block].normalRecvSize(refs[k].Comm);
+        group.Refs.push_back(refs[k]);
       }
-      g.Buffer.resize(offset);
+      group.Buffer.resize(offset);
+      groups.push_back(std::move(group));
+      i = j;
     }
   };
   build(true, _normalSendGroups);
