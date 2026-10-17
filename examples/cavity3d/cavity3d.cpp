@@ -233,8 +233,9 @@ int main(int argc, char* argv[]) {
     // Re-seed the tolerance history: UOld/RhoOld are not part of the snapshot
     // (they are overwritten after every evaluation and do not affect the physics)
     NSLattice.EnableToleranceU();
-    MPI_RANK(0)
-    std::cout << "[Restart] resumed at step " << MainLoopTimer() << std::endl;
+    IF_MPI_RANK(0) {
+      std::cout << "[Restart] resumed at step " << MainLoopTimer() << std::endl;
+    }
   }
 
   // count and timer

@@ -229,8 +229,9 @@ int main(int argc, char* argv[]) {
     // physics); otherwise the first res after a resume is a meaningless
     // initial value.
     NSLattice.EnableToleranceU();
-    MPI_RANK(0)
-    std::cout << "[Restart] resumed at step " << MainLoopTimer() << std::endl;
+    IF_MPI_RANK(0) {
+      std::cout << "[Restart] resumed at step " << MainLoopTimer() << std::endl;
+    }
   }
 
   // count and timer
