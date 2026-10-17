@@ -38,8 +38,11 @@
 
 #include "io/checkpoint.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+// POSIX directory listing (used to discover rank*.ck files)
+#include <dirent.h>
 #include <cstring>
 #include <fstream>
 #include <functional>
@@ -248,63 +251,78 @@ void dumpField(std::ostream& os, const BlockFieldManager<FieldType, T, Dim>& fm)
 }
 
 template <typename FieldType, typename T, unsigned int Dim>
-void loadField(std::istream& is, BlockFieldManager<FieldType, T, Dim>& fm,
-               const FieldRecord& rec) {
+// payload size of **one block** in one field (used to skip blocks owned by
+// another rank)
+inline std::uint64_t blockPayloadSize(const FieldRecord& rec, std::size_t b) {
+  if (rec.array_dim == 0) return static_cast<std::uint64_t>(elemSizeOf(rec));
+  std::uint64_t sz = 0;
+  for (std::uint64_t v : rec.counts[b])
+    sz += static_cast<std::uint64_t>(sizeof(std::uint64_t)) + v * elemSizeOf(rec);
+  return sz;
+}
+
+// read the payload of **one block** (all arrays of the field, or the Data<>
+// scalar)
+template <typename FieldType, typename T, unsigned int Dim>
+void loadOneBlock(std::istream& is, BlockField<FieldType, T, Dim>& bf,
+                  const FieldRecord& rec) {
   using Value = typename FieldType::value_type;
-  for (auto& bf : fm.getBlockFields()) {
-    if constexpr (FieldType::isField) {
-      for (unsigned int j = 0; j < FieldType::array_dim; ++j) {
-        auto& arr = bf.getField(j);
-        std::uint64_t n = 0;
-        rVal(is, n);
-        if (n != static_cast<std::uint64_t>(arr.size())) {
-          std::ostringstream os;
-          os << "field '" << rec.name << "' array " << j << ": file has " << n
-             << " elements, the live lattice has " << arr.size()
-             << " (incompatible geometry?)";
-          die(os.str());
-        }
-        // Reset the rotation to the unrotated view first, then read through the
-        // logical view.  The order matters:
-        // reading first and normalizing afterwards writes the data at the logical
-        // positions of the old rotation, and normalize() then redefines the
-        // logical view as the physical order -- the data gets permuted.
-        // After normalization the evolution depends only on the logical view and
-        // Offset (Offset is reset by the example's Init() and does not change
-        // inside the loop), so it is equivalent to an uninterrupted run.
-        if constexpr (HasNormalize<std::decay_t<decltype(arr)>>::value) {
-          arr.normalize();
-#ifdef __CUDACC__
-          // The device object caches start[] inside the object and copyToDevice()
-          // does not push it, so it has to be re-uploaded after normalize(),
-          // otherwise the device side reads a shifted window.
-          if constexpr (HasRefreshDeviceObject<std::decay_t<decltype(arr)>>::value) {
-            arr.refreshDeviceObject();
-          }
-#endif
-        }
-        readLogical<Value>(is, arr, static_cast<std::size_t>(n));
+  if constexpr (FieldType::isField) {
+    for (unsigned int j = 0; j < FieldType::array_dim; ++j) {
+      auto& arr = bf.getField(j);
+      std::uint64_t n = 0;
+      rVal(is, n);
+      if (n != static_cast<std::uint64_t>(arr.size())) {
+        std::ostringstream os;
+        os << "field '" << rec.name << "' array " << j << ": file has " << n
+           << " elements, the live lattice has " << arr.size()
+           << " (incompatible geometry?)";
+        die(os.str());
       }
-    } else {
-      Value& v = bf.get();
-      is.read(reinterpret_cast<char*>(&v), static_cast<std::streamsize>(sizeof(Value)));
+      // Reset the rotation to the unrotated view first, then read through the
+      // logical view.  The order matters:
+      // reading first and normalizing afterwards writes the data at the logical
+      // positions of the old rotation, and normalize() then redefines the
+      // logical view as the physical order -- the data gets permuted.
+      // After normalization the evolution depends only on the logical view and
+      // Offset (Offset is reset by the example's Init() and does not change
+      // inside the loop), so it is equivalent to an uninterrupted run.
+      if constexpr (HasNormalize<std::decay_t<decltype(arr)>>::value) {
+        arr.normalize();
+#ifdef __CUDACC__
+        // The device object caches start[] inside the object and copyToDevice()
+        // does not push it, so it has to be re-uploaded after normalize(),
+        // otherwise the device side reads a shifted window.
+        if constexpr (HasRefreshDeviceObject<std::decay_t<decltype(arr)>>::value) {
+          arr.refreshDeviceObject();
+        }
+#endif
+      }
+      readLogical<Value>(is, arr, static_cast<std::size_t>(n));
     }
+  } else {
+    Value& v = bf.get();
+    is.read(reinterpret_cast<char*>(&v), static_cast<std::streamsize>(sizeof(Value)));
   }
 }
 
-// skip the payload of a field that exists in the file but not in this build
-inline void skipField(std::istream& is, const FieldRecord& rec) {
-  const std::size_t es = elemSizeOf(rec);
-  for (std::size_t b = 0; b < rec.counts.size(); ++b) {
-    if (rec.array_dim == 0) {
-      // Data<> scalar field: one element per block, no count prefix
-      is.seekg(static_cast<std::streamoff>(es), std::ios::cur);
-    } else {
-      for (std::uint64_t v : rec.counts[b])
-        is.seekg(static_cast<std::streamoff>(sizeof(std::uint64_t) + v * es),
-                 std::ios::cur);
-    }
+// skip the payload of **one block** in one field
+inline void skipOneBlock(std::istream& is, const FieldRecord& rec, std::size_t b) {
+  if (rec.array_dim == 0) {
+    // Data<> scalar field: one value per block, no count prefix
+    is.seekg(static_cast<std::streamoff>(elemSizeOf(rec)), std::ios::cur);
+    return;
   }
+  for (std::uint64_t v : rec.counts[b])
+    is.seekg(
+      static_cast<std::streamoff>(sizeof(std::uint64_t) + v * elemSizeOf(rec)),
+      std::ios::cur);
+}
+
+// skip the payload of every block of one field (used when this build does not
+// have the field)
+inline void skipField(std::istream& is, const FieldRecord& rec) {
+  for (std::size_t b = 0; b < rec.counts.size(); ++b) skipOneBlock(is, rec, b);
 }
 
 // ---------------------------------------------------------------------------
@@ -366,10 +384,13 @@ struct MetaCollector {
   Mode mode = Mode::Write;
   std::uint32_t fieldIndex = 0;
   bool haveBlocks = false;
+  // the write side still writes a whole manager in order; the read side works
+  // block by block, because a cross-rank restore picks only its own blocks
+  // out of every rank's file (the others are skipped with seek)
   using PayloadWriter = std::function<void(std::ostream&)>;
-  using PayloadReader = std::function<void(std::istream&, const FieldRecord&)>;
+  using BlockReader = std::function<void(std::istream&, std::size_t, const FieldRecord&)>;
   std::vector<std::pair<std::uint32_t, PayloadWriter>> writers;
-  std::vector<std::pair<std::uint32_t, PayloadReader>> readers;
+  std::vector<std::pair<std::uint32_t, BlockReader>> readers;
   // read path: push the data back to the device after the payload is loaded
   std::vector<std::function<void()>> postRead;
 
@@ -423,8 +444,8 @@ struct MetaCollector {
 
     writers.emplace_back(fieldIndex, [&fm](std::ostream& os) { dumpField(os, fm); });
     readers.emplace_back(fieldIndex,
-                         [&fm](std::istream& is, const FieldRecord& r) {
-                           loadField(is, fm, r);
+                         [&fm](std::istream& is, std::size_t b, const FieldRecord& r) {
+                           loadOneBlock(is, fm.getBlockFields()[b], r);
                          });
     ++fieldIndex;
   }
@@ -518,6 +539,130 @@ void readHeaderFrom(std::istream& is, CheckpointHeader& h) {
       for (auto& v : c) rVal<std::uint64_t>(is, v);
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// cross-rank restore: find every rank file of this step and build a mapping by
+// blockid
+//
+// blockid is a global id assigned when the blocks are created; LoadBalancing
+// only changes ownership, not the id, so it can be used to match blocks
+// across different decompositions.
+// ---------------------------------------------------------------------------
+// NB: no user-declared destructor -- it would suppress the implicit move
+// constructor, and std::ifstream is not copyable, so returning this by value
+// would then try to copy.  The streams close themselves on destruction.
+struct RankFileSet {
+  std::vector<std::string> paths;
+  std::vector<std::ifstream> streams;
+  std::vector<CheckpointHeader> headers;
+  std::int64_t step = 0;
+  std::int32_t nranks = 0;
+};
+
+inline RankFileSet openRankFiles(const std::string& dir, std::int64_t step,
+                                 bool needPayload = true) {
+  RankFileSet set;
+  set.step = step;
+  const std::string stepdir = dir + "/step_" + std::to_string(step);
+  // list rank*.ck under stepdir
+  std::vector<std::string> paths;
+  if (DIR* d = opendir(stepdir.c_str())) {
+    while (dirent* e = readdir(d)) {
+      const std::string name = e->d_name;
+      if (name.size() > 3 && name.compare(0, 4, "rank") == 0 &&
+          name.compare(name.size() - 3, 3, ".ck") == 0)
+        paths.push_back(stepdir + "/" + name);
+    }
+    closedir(d);
+  }
+  if (paths.empty()) die("no rank*.ck checkpoint files in " + stepdir);
+  std::sort(paths.begin(), paths.end());
+  const std::size_t nf = paths.size();
+  set.paths = paths;
+  set.streams.reserve(nf);
+  set.headers.resize(nf);
+  set.nranks = static_cast<std::int32_t>(nf);
+  for (std::size_t i = 0; i < nf; ++i) {
+    std::ifstream is(paths[i], std::ios::binary);
+    if (!is) die("cannot open " + paths[i]);
+    readHeaderFrom(is, set.headers[i]);
+    if (set.headers[i].step != step)
+      die(paths[i] + " holds step " + std::to_string(set.headers[i].step) +
+          ", expected " + std::to_string(step));
+    set.streams.push_back(std::move(is));
+  }
+  return set;
+}
+
+// compare two block records for the same block (geometric identity)
+inline bool sameBlock(const BlockRecord& a, const BlockRecord& b) {
+  return a.blockid == b.blockid && a.level == b.level && a.overlap == b.overlap &&
+         a.dim == b.dim && a.mesh == b.mesh && a.n == b.n;
+}
+
+// merge the block tables of all rank files and align them with the current
+// geometry by blockid:
+//   - every local block must appear exactly once, in exactly one file, with an
+//     identical geometric record
+//   - the total block count must equal the local one (same domain, different
+//     decomposition -- not a different domain)
+// outputs fileToLive[fileIdx][blockIdx] = local block index (-1 if not ours)
+std::string buildBlockMapping(const RankFileSet& files, const CheckpointHeader& live,
+                              std::vector<std::vector<int>>& fileToLive) {
+  // collect the blocks of every file
+  std::vector<std::pair<std::size_t, std::size_t>> where;  // local block -> (fileIdx, blockIdx)
+  std::vector<char> found(live.blocks.size(), 0);
+  std::size_t totalFileBlocks = 0;
+  fileToLive.assign(files.headers.size(), std::vector<int>{});
+  for (std::size_t f = 0; f < files.headers.size(); ++f) {
+    const auto& hdr = files.headers[f];
+    fileToLive[f].assign(hdr.blocks.size(), -1);
+    for (std::size_t b = 0; b < hdr.blocks.size(); ++b) {
+      ++totalFileBlocks;
+      for (std::size_t l = 0; l < live.blocks.size(); ++l) {
+        if (sameBlock(hdr.blocks[b], live.blocks[l])) {
+          if (found[l])
+            return "block " + std::to_string(live.blocks[l].blockid) +
+                   " appears in more than one rank's checkpoint file";
+          found[l] = 1;
+          fileToLive[f][b] = static_cast<int>(l);
+          where.emplace_back(f, b);
+          break;
+        }
+      }
+    }
+  }
+  if (totalFileBlocks != live.blocks.size())
+    return "the checkpoint holds " + std::to_string(totalFileBlocks) +
+           " blocks in total, this run has " + std::to_string(live.blocks.size()) +
+           " (a block cannot be split, so only a coarser-to-same decomposition "
+           "can be resumed)";
+  for (std::size_t l = 0; l < live.blocks.size(); ++l) {
+    if (!found[l])
+      return "block " + std::to_string(live.blocks[l].blockid) +
+             " (mesh " + meshToString(live.blocks[l].mesh) + ") is missing from the " +
+             "checkpoint; the decomposition or the geometry changed";
+  }
+  // the field metadata must match too (per field, matched by index)
+  for (const auto& ff : files.headers[0].fields) {
+    const FieldRecord* lf = nullptr;
+    for (const auto& l : live.fields)
+      if (l.index == ff.index) lf = &l;
+    if (lf == nullptr) continue;  // extra field in the file: skip the payload, not an incompatibility
+    if (lf->tag != ff.tag)
+      return "field '" + ff.name + "' element type mismatch: file " +
+             std::string(tagName(ff.tag)) + ", live " + std::string(tagName(lf->tag)) +
+             " (rebuilt with different precision flags?)";
+    if (lf->elem_dim != ff.elem_dim)
+      return "field '" + ff.name + "' element dimension mismatch: file " +
+             std::to_string(ff.elem_dim) + ", live " + std::to_string(lf->elem_dim);
+    if (lf->name != ff.name)
+      return "field " + std::to_string(ff.index) + " type mismatch: file '" + ff.name +
+             "', live '" + lf->name + "'";
+  }
+  (void)where;
+  return "";
 }
 
 // compare the file header with the current geometry item by item and return
@@ -650,74 +795,79 @@ void write(const std::string& dir, std::int64_t step, FMs&... fms) {
 
 template <typename... FMs>
 std::int64_t read(const std::string& dir, std::int64_t step, FMs&... fms) {
-  const int rank = mpi().getRank();
   if (step < 0) step = latestStep(dir);
   if (step < 0) detail::die("no checkpoint found in " + dir);
 
-  const std::string path =
-    dir + "/step_" + std::to_string(step) + "/rank" + std::to_string(rank) + ".ck";
-  std::ifstream is(path, std::ios::binary);
-  if (!is) detail::die("cannot open " + path);
-
-  CheckpointHeader hdr;
-  detail::readHeaderFrom(is, hdr);
+  // ---- open **every** rank file of this step ----
+  // difference from P1: P1 read only this rank's file (same rank count); here we
+  // pick our blocks out of every rank file by blockid, so a different rank
+  // count or a different decomposition can resume.
+  detail::RankFileSet files = detail::openRankFiles(dir, step);
 
   detail::MetaCollector mc;
   mc.mode = detail::MetaCollector::Mode::Read;
   int dummy[] = {0, (mc.run(fms), 0)...};
   (void)dummy;
 
-  const std::string why = detail::explainMismatch(hdr, mc.live);
-  if (!why.empty()) detail::die("checkpoint " + path + " does not match this run: " + why);
+  // ---- validate and build the "file block -> local block" mapping ----
+  std::vector<std::vector<int>> fileToLive;  // [fileIdx][blockIdx] = local block, -1 = not ours
+  const std::string why = detail::buildBlockMapping(files, mc.live, fileToLive);
+  if (!why.empty())
+    detail::die("checkpoint " + dir + "/step_" + std::to_string(step) +
+                " does not match this run: " + why);
 
-  // restore in the file's field order; fields missing from this build are skipped
-  for (const auto& ff : hdr.fields) {
-    detail::MetaCollector::PayloadReader reader = nullptr;
-    for (auto& r : mc.readers)
-      if (r.first == ff.index) reader = r.second;
-    if (reader) {
-      reader(is, ff);
-    } else {
-      IF_MPI_RANK(0) {
-        std::cerr << "[flbckpt] warning: checkpoint field '" << ff.name
-                  << "' is not present in this build; keeping its initial value"
-                  << std::endl;
+  // ---- read the payload file by file, field by field, block by block ----
+  for (std::size_t f = 0; f < files.streams.size(); ++f) {
+    for (const auto& ff : files.headers[f].fields) {
+      detail::MetaCollector::BlockReader reader = nullptr;
+      for (auto& r : mc.readers)
+        if (r.first == ff.index) reader = r.second;
+      for (std::size_t b = 0; b < ff.counts.size(); ++b) {
+        const int live = fileToLive[f][b];
+        if (reader && live >= 0) {
+          reader(files.streams[f], static_cast<std::size_t>(live), ff);
+        } else {
+          if (!reader) {
+            IF_MPI_RANK(0) {
+              std::cerr << "[flbckpt] warning: checkpoint field '" << ff.name
+                        << "' is not present in this build; keeping its initial value"
+                        << std::endl;
+            }
+          }
+          detail::skipOneBlock(files.streams[f], ff, b);
+        }
       }
-      detail::skipField(is, ff);
     }
+    if (!files.streams[f])
+      detail::die("payload read failed for " + files.paths[f] + " (truncated file?)");
   }
-  if (!is) detail::die("payload read failed for " + path + " (truncated file?)");
 
 #ifdef __CUDACC__
   for (auto& fn : mc.postRead) fn();
 #endif
   mpi().barrier();
-  return hdr.step;
+  return files.step;
 }
 
 template <typename... FMs>
 bool checkCompatible(const std::string& dir, std::int64_t step, FMs&... fms) {
-  const int rank = mpi().getRank();
   if (step < 0) step = latestStep(dir);
   if (step < 0) return false;
-  const std::string path =
-    dir + "/step_" + std::to_string(step) + "/rank" + std::to_string(rank) + ".ck";
-  std::ifstream is(path, std::ios::binary);
-  if (!is) return false;
-
-  CheckpointHeader hdr;
-  detail::readHeaderFrom(is, hdr);
 
   detail::MetaCollector mc;
   mc.mode = detail::MetaCollector::Mode::Check;
   int dummy[] = {0, (mc.run(fms), 0)...};
   (void)dummy;
 
-  const std::string why = detail::explainMismatch(hdr, mc.live);
+  // open every rank file and run the same cross-decomposition validation
+  // (without reading the payload)
+  detail::RankFileSet files = detail::openRankFiles(dir, step, false);
+  std::vector<std::vector<int>> fileToLive;
+  const std::string why = detail::buildBlockMapping(files, mc.live, fileToLive);
   if (!why.empty()) {
     IF_MPI_RANK(0) {
-      std::cerr << "[flbckpt] incompatible checkpoint " << path << ": " << why
-                << std::endl;
+      std::cerr << "[flbckpt] incompatible checkpoint " << dir << "/step_"
+                << std::to_string(step) << ": " << why << std::endl;
     }
     return false;
   }

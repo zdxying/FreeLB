@@ -77,3 +77,7 @@ benchmarks/cavity3d_cu/profile_gpu.txt
 # checkpoint / restart output
 **/ckpt/
 ckpt/
+
+# cross-decomposition checkpoint test output
+**/ckpt_decomp/
+**/child_spawn.log
