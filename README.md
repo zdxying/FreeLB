@@ -149,9 +149,9 @@ CheckpointStep = 0     ; > 0: write a checkpoint every N steps (and at normal ex
 RestartDir = ./ckpt    ; checkpoint directory
 ```
 
-Wired up so far: `examples/cavity2d`, `examples/cavity3d` (CPU path), and
-`tests/feature/checkpoint` (bit-level regression test).  The GPU path and the
-CA / runtime-AMR examples (`cazsAref2d`) are later phases.
+Wired up so far: `examples/cavity2d`, `examples/cavity3d` (CPU) and
+`examples/cavity2d_cu` (GPU, single block).  The CA / runtime-AMR examples
+(`cazsAref2d`) and cross-decomposition restarts are later phases.
 
 Layout (one binary per rank, written atomically through a temporary file plus a
 rename; `latest` is written last, so a partially written checkpoint is never
@@ -164,11 +164,15 @@ ckpt/
     rank<r>.ck            # per-rank binary: block table + field metadata + payload
 ```
 
-Restoring normalizes the population container's rotation state and re-seeds the
-convergence history, so a resumed run reproduces an uninterrupted one
-step-for-step (`tests/feature/checkpoint` compares checksums bit-exactly).  A
-checkpoint taken with a different geometry, decomposition, MPI size or FP16
-setting is **rejected with an error** rather than silently mismatched.
+Restoring normalizes the population container's rotation state -- on the GPU it
+also re-uploads the device mirror object, because `cudev::CyclicArray` caches
+`start[]` inside the object and `copyToDevice()` does not push it -- and
+re-seeds the convergence history, so a resumed run reproduces an uninterrupted
+one step-for-step (`tests/feature/checkpoint` on the CPU, `tests/cuda/checkpoint`
+on the GPU, both bit-exact; the latter also runs with `make FP16=1` for `__half`
+POP storage).  A checkpoint taken with a different geometry, decomposition, MPI
+size or POP storage precision is **rejected with an error** rather than silently
+mismatched.
 
 
 ## Benchmark
