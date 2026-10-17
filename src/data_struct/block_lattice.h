@@ -28,6 +28,23 @@
 
 #include "data_struct/voxel_map.h"
 
+#ifdef _HIDDEN_PROFILE
+// Instrumentation for benchmarks/hidden_comm.  Compiled out unless
+// _HIDDEN_PROFILE is defined; the benchmark enables it and prints the breakdown.
+struct HiddenCommProfile {
+  double collideFirst{};
+  double send{};
+  double recv{};
+  double collideLast{};
+  double waitall{};
+  double shared{};
+  double set{};
+  long calls{};
+  long sendRequests{};
+};
+inline HiddenCommProfile g_hiddenCommProfile;
+#endif
+
 
 // block structure for refined lattice
 template <typename T, typename LatSet, typename TypePack>

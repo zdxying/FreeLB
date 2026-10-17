@@ -194,11 +194,17 @@ void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommFirst(
   std::vector<MPI_Request>& RecvRequests, std::vector<buffer_type>& SendBuffers,
   std::vector<buffer_type>& RecvBuffers) {
   Cell<T, LatSet, TypePack> cell(0, *this);
+#ifdef _HIDDEN_PROFILE
+  const double _t0 = MPI_Wtime();
+#endif
   // apply first cell dynamics
   for (std::size_t id : _collideFirst) {
     cell.setId(id);
     CELLDYNAMICS::Execute(flagarr[id], cell);
   }
+#ifdef _HIDDEN_PROFILE
+  const double _t1 = MPI_Wtime();
+#endif
 
   // send data
   // SendBuffers lives in the manager: the iSend below only registers the buffer,
@@ -206,11 +212,20 @@ void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommFirst(
   const std::vector<DistributedComm>& Sends = this->getBlock().getCommunicator().DirSends;
   SendBuffers.resize(Sends.size(), buffer_type{});
   this->mpiNormalSend(SendRequests, SendBuffers, Sends);
+#ifdef _HIDDEN_PROFILE
+  const double _t2 = MPI_Wtime();
+#endif
 
   // recv data
   const std::vector<DistributedComm>& Recvs = this->getBlock().getCommunicator().DirRecvs;
   RecvBuffers.resize(Recvs.size(), buffer_type{});
   this->mpiNormalRecv(RecvRequests, RecvBuffers, Recvs);
+#ifdef _HIDDEN_PROFILE
+  const double _t3 = MPI_Wtime();
+  g_hiddenCommProfile.collideFirst += _t1 - _t0;
+  g_hiddenCommProfile.send += _t2 - _t1;
+  g_hiddenCommProfile.recv += _t3 - _t2;
+#endif
 }
 
 // Second half: collide the remaining interior cells.  The overlap is still
@@ -222,10 +237,16 @@ template <typename CELLDYNAMICS, typename ArrayType>
 void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommLast(
   const ArrayType& flagarr) {
   Cell<T, LatSet, TypePack> cell(0, *this);
+#ifdef _HIDDEN_PROFILE
+  const double _t0 = MPI_Wtime();
+#endif
   for (std::size_t id : _collideLast) {
     cell.setId(id);
     CELLDYNAMICS::Execute(flagarr[id], cell);
   }
+#ifdef _HIDDEN_PROFILE
+  g_hiddenCommProfile.collideLast += MPI_Wtime() - _t0;
+#endif
 }
 #endif
 
@@ -1554,7 +1575,16 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
       typename FieldType::array_type>(BFM.getBlockField(i).getField(0));
   }
 
+#ifdef _HIDDEN_PROFILE
+  const double _w0 = MPI_Wtime();
+#endif
   MPI_Waitall(SendRequests.size(), SendRequests.data(), MPI_STATUSES_IGNORE);
+#ifdef _HIDDEN_PROFILE
+  g_hiddenCommProfile.waitall += MPI_Wtime() - _w0;
+  g_hiddenCommProfile.sendRequests += static_cast<long>(SendRequests.size());
+  ++g_hiddenCommProfile.calls;
+  const double _h0 = MPI_Wtime();
+#endif
 
   // --- 3. refresh the halos ---
   // 3a. neighbours on THIS rank: shared-memory copy.  This was missing before,
@@ -1568,6 +1598,10 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
   for (int i = 0; i < static_cast<int>(BlockLats.size()); ++i) {
     normalCommunicate(BlockLats[i]);
   }
+#ifdef _HIDDEN_PROFILE
+  g_hiddenCommProfile.shared += MPI_Wtime() - _h0;
+  const double _s0 = MPI_Wtime();
+#endif
 
   // 3b. neighbours on other ranks: wait for the MPI data and set it
   std::size_t iblock{};
@@ -1579,6 +1613,9 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
     }
     ++iblock;
   }
+#ifdef _HIDDEN_PROFILE
+  g_hiddenCommProfile.set += MPI_Wtime() - _s0;
+#endif
 
   #else
 
