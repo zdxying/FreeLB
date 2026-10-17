@@ -1,11 +1,20 @@
-TARGET = hidden_comm_bench.exe
-ROOT := ../..
+# hidden communication benchmarks (2D and 3D)
+#
+#   make          build both
+#   make clean    remove both
+#
+# Each subdirectory has its own Makefile because both benchmarks define main().
 
-FLAGS += -O2
-FLAGS += -DFLOAT_TYPE=double
-FLAGS += -DThread_Num=1
-FLAGS += -DMPI_ENABLED
-FLAGS += -D_HIDDEN_PROFILE
-CXXC := mpic++
+.PHONY: all clean 2d 3d
 
-include $(ROOT)/make.mk
+all: 2d 3d
+
+2d:
+	$(MAKE) -C 2d
+
+3d:
+	$(MAKE) -C 3d
+
+clean:
+	$(MAKE) -C 2d clean
+	$(MAKE) -C 3d clean

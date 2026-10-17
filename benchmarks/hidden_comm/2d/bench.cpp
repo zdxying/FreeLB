@@ -1,11 +1,11 @@
-// hidden communication benchmark
+// hidden communication benchmark, 2D
 //
 // Measures the throughput of ApplyCellDynamicsWithHiddenComm and prints a
 // phase breakdown.  Build with _HIDDEN_PROFILE (the Makefile does) to get the
 // breakdown; the timers are compiled out of normal builds.
 //
-//   ./hidden_comm_bench.exe [Ni] [blocksPerSide] [steps]
-//   mpirun -np 2 ./hidden_comm_bench.exe 120 10 3000
+//   ./hidden_comm_bench2d.exe [Ni] [blocksPerSide] [steps]
+//   mpirun -np 2 ./hidden_comm_bench2d.exe 120 10 3000
 //
 // The block grid is fixed (CreateBlocks is rank independent); LoadBalancing
 // decides which rank owns which block, so the same command works for any -np.
