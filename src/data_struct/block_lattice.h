@@ -27,6 +27,8 @@
 #include "lbm/unit_converter.h"
 
 #include "data_struct/voxel_map.h"
+// coalesced plain-communication plans
+#include "parallel/comm_plan.h"
 
 #ifdef _HIDDEN_PROFILE
 // Instrumentation for benchmarks/hidden_comm.  Compiled out unless
@@ -347,6 +349,13 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   std::vector<NormalCommGroup> _normalRecvGroups;
   bool _normalCommGroupsReady = false;
   void initNormalCommGroups();
+
+  // Coalesced plan for MPINormalCommunicate(): one message per target rank,
+  // refs ordered by MPI tag.  The Dir tags come from a single counter in
+  // InitComm(), so they are unique per logical message and can be used as the
+  // packing order on their own.
+  flbcomm::CommPlan<buffer_type> _dirPlan;
+  void initDirPlan();
 #endif
 
  public:
