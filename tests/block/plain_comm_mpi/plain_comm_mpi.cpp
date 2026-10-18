@@ -1,10 +1,11 @@
 // Coalesced plain communication: results must not depend on the rank count.
 //
 // MPINormalCommunicate(), MPINormalFullCommunicate() and
-// MPINormalAllCommunicate() post one message per peer instead of one per
-// communicator.  Coalescing only changes where the message boundaries are, not
-// which cell receives which value, so a fixed decomposition must produce
-// bit-identical fields no matter how the blocks are spread over ranks.
+// MPINormalAllCommunicate() -- for both the lattice and a BlockFieldManager --
+// post one message per peer instead of one per communicator.  Coalescing only
+// changes where the message boundaries are, not which cell receives which
+// value, so a fixed decomposition must produce bit-identical fields no matter
+// how the blocks are spread over ranks.
 //
 // The reference is this process running alone (np = 1): every neighbour is
 // local, so the MPI path is not involved at all.  The children then run the
@@ -15,6 +16,10 @@
 // message and the plan uses the smallest one, while the Full/All plans use the
 // block ids.  A wrong order would silently swap two blocks' halos, which shows
 // up here immediately.
+//
+// The field managers start from distinct per-block values, so a mis-ordered
+// exchange cannot hide behind equal data, and the checksum covers the halo
+// cells (the ones the exchange writes), not just the interior.
 //
 // Built with mpic++ (see Makefile).  The parent process re-launches itself with
 // MPI_Comm_spawn, the same way tests/block/checkpoint_decomp does.
@@ -48,12 +53,26 @@ static constexpr int kSteps = 100;
 static constexpr int kBlocksX = 4;
 static constexpr int kBlocksY = 4;
 
+using BlockMap = std::map<int, std::array<double, 3>>;
+
+// One scalar out of a field element: the field managers below store double,
+// uint8_t and Vector<double,2>, and the checksum only needs a number that
+// identifies the value.
+static double scalarOf(double v) { return v; }
+static double scalarOf(std::uint8_t v) { return static_cast<double>(v); }
+template <typename U, unsigned int D>
+static double scalarOf(const Vector<U, D>& v) {
+  return static_cast<double>(v[0]);
+}
+
 struct Sim {
   AABB<T, 2> cavity;
   AABB<T, 2> toplid;
   BlockGeometryHelper2D<T> GeoHelper;
   BlockGeometry2D<T>* Geo;
   BlockFieldManager<FLAG, T, LatSet::d>* FlagFM;
+  BlockFieldManager<RHO<T>, T, LatSet::d>* RhoFM;
+  BlockFieldManager<VELOCITY<T, LatSet::d>, T, LatSet::d>* VelFM;
   BaseConverter<T> Conv;
   using FIELDS = TypePack<RHO<T>, VELOCITY<T, LatSet::d>, POP<T, LatSet::q>>;
   using CELL = Cell<T, LatSet, FIELDS>;
@@ -71,6 +90,8 @@ struct Sim {
         GeoHelper(Ni, Nj, cavity, T(1), 20),
         Geo(nullptr),
         FlagFM(nullptr),
+        RhoFM(nullptr),
+        VelFM(nullptr),
         Conv(LatSet::cs2),
         Lattice(nullptr) {
     // Manual decomposition: AdaptiveOptimization(np) would re-split the domain
@@ -96,15 +117,54 @@ struct Sim {
     Lattice->getField<VELOCITY<T, LatSet::d>>().forEach(
       toplid, *FlagFM, BBMovingWallFlag,
       [&](auto& field, std::size_t id) { field.SetField(id, LatU_Wall); });
+
+    // Field managers for the field communication paths.  Their values depend on
+    // the block id, so receiving the wrong block's halo is visible.
+    RhoFM = new BlockFieldManager<RHO<T>, T, LatSet::d>(*Geo, Conv.getLatRhoInit());
+    VelFM = new BlockFieldManager<VELOCITY<T, LatSet::d>, T, LatSet::d>(
+      *Geo, Vector<T, LatSet::d>{});
+    for (auto& bf : RhoFM->getBlockFields()) {
+      const double b0 = 1.0 + 0.01 * bf.getBlock().getBlockId();
+      auto& arr = bf.getField(0);
+      for (std::size_t i = 0; i < arr.size(); ++i) arr[i] = b0 + 1e-6 * double(i);
+    }
+    for (auto& bf : VelFM->getBlockFields()) {
+      const double b0 = 0.01 * bf.getBlock().getBlockId();
+      // VELOCITY stores a Vector per cell in a single component array, so the
+      // buffer element is a Vector and the Vector iSend overload is used.
+      auto& arr = bf.getField(0);
+      for (std::size_t i = 0; i < arr.size(); ++i)
+        arr[i] = Vector<T, LatSet::d>{T(b0 + 1e-3), T(-b0 - 1e-6 * double(i))};
+    }
   }
 
   ~Sim() {
     delete Lattice;
     delete FlagFM;
+    delete RhoFM;
+    delete VelFM;
     delete Geo;
   }
 
   void step(const std::string& mode) {
+    if (mode == "fieldrho") {
+      RhoFM->NormalCommunicate();
+      return;
+    }
+    if (mode == "fieldvel") {
+      VelFM->NormalCommunicate();
+      return;
+    }
+    if (mode == "fieldflag") {
+      FlagFM->NormalCommunicate();
+      return;
+    }
+    if (mode == "fieldall") {
+      RhoFM->AllNormalCommunicate();
+      VelFM->AllNormalCommunicate();
+      FlagFM->AllNormalCommunicate();
+      return;
+    }
     Lattice->Stream();
     Lattice->template ApplyCellDynamics<NSTask>(*FlagFM);
     if (mode == "partial") {
@@ -122,13 +182,11 @@ struct Sim {
     }
   }
 
-  // Per-block checksum over the inner cells.  The overlap layer is filled by
+  // Population checksum over the inner cells.  The overlap layer is filled by
   // the comm path and legitimately depends on which scheme ran, so it is not
   // compared; the inner cells are what drives the next step.
-  void dumpBlockChecksums(const std::string& path) const {
+  void addPopChecksum(BlockMap& out) const {
     const int ol = 1;
-    std::ofstream os(path, std::ios::trunc);
-    os << std::setprecision(17);
     for (const auto& bl : Lattice->getBlockLats()) {
       auto& popf = bl.template getField<POP<T, LatSet::q>>();
       const int nx = bl.getNx(), ny = bl.getNy();
@@ -144,12 +202,63 @@ struct Sim {
           }
         }
       }
-      os << bl.getBlock().getBlockId() << " " << sum << " " << sumsq << " " << max << "\n";
+      auto& c = out[bl.getBlock().getBlockId()];
+      c[0] += sum;
+      c[1] += sumsq;
+      c[2] = std::max(c[2], max);
     }
+  }
+
+  // Field checksum over EVERY cell, halo included: the exchange only writes the
+  // halo, so that is exactly what has to be compared.
+  template <typename FM>
+  void addFieldChecksum(const FM& fm, BlockMap& out) const {
+    for (const auto& bf : fm.getBlockFields()) {
+      double sum = 0, sumsq = 0, max = 0;
+      for (unsigned int a = 0; a < FM::field_type::array_dim; ++a) {
+        const auto& arr = bf.getField(a);
+        for (std::size_t i = 0; i < arr.size(); ++i) {
+          const double v = scalarOf(arr[i]);
+          sum += v;
+          sumsq += v * v;
+          max = std::abs(v) > max ? std::abs(v) : max;
+        }
+      }
+      auto& c = out[bf.getBlock().getBlockId()];
+      c[0] += sum;
+      c[1] += sumsq;
+      c[2] = std::max(c[2], max);
+    }
+  }
+
+  BlockMap checksum(const std::string& mode) const {
+    BlockMap out;
+    if (mode == "fieldrho") {
+      addFieldChecksum(*RhoFM, out);
+    } else if (mode == "fieldvel") {
+      addFieldChecksum(*VelFM, out);
+    } else if (mode == "fieldflag") {
+      addFieldChecksum(*FlagFM, out);
+    } else if (mode == "fieldall") {
+      addFieldChecksum(*RhoFM, out);
+      addFieldChecksum(*VelFM, out);
+      addFieldChecksum(*FlagFM, out);
+    } else {
+      addPopChecksum(out);
+    }
+    return out;
   }
 };
 
-using BlockMap = std::map<int, std::array<double, 3>>;
+static bool writeBlocks(const std::string& path, const BlockMap& blocks) {
+  std::ofstream os(path, std::ios::trunc);
+  if (!os) return false;
+  os << std::setprecision(17);
+  for (const auto& kv : blocks) {
+    os << kv.first << " " << kv.second[0] << " " << kv.second[1] << " " << kv.second[2] << "\n";
+  }
+  return true;
+}
 
 static bool readBlocks(const std::string& path, BlockMap& out) {
   std::ifstream is(path);
@@ -197,7 +306,7 @@ int main(int argc, char* argv[]) {
     const std::string comm = argc > 2 ? argv[2] : "partial";
     Sim sim(120, 120, kBlocksX, kBlocksY);
     for (int i = 0; i < kSteps; ++i) sim.step(comm);
-    sim.dumpBlockChecksums(childFile(comm, mpi().getSize(), mpi().getRank()));
+    writeBlocks(childFile(comm, mpi().getSize(), mpi().getRank()), sim.checksum(comm));
     // Spawned child: leave the MPI world.  MpiManager's destructor calls
     // MPI_Finalize(), so do not call it here as well.
     MPI_Comm parent = MPI_COMM_NULL;
@@ -210,7 +319,8 @@ int main(int argc, char* argv[]) {
   }
 
   // ---- parent: one rank, all blocks local, no MPI in the reference --------
-  const char* modes[] = {"partial", "full", "all", "mixed"};
+  const char* modes[] = {"partial", "full", "all",    "mixed",
+                         "fieldrho", "fieldvel", "fieldflag", "fieldall"};
   const int counts[] = {2, 4};
 
   if (std::system("rm -f child_*.txt ref_*.txt") != 0) CHECK(false);
@@ -220,9 +330,8 @@ int main(int argc, char* argv[]) {
     {
       Sim sim(120, 120, kBlocksX, kBlocksY);
       for (int i = 0; i < kSteps; ++i) sim.step(m);
-      sim.dumpBlockChecksums(std::string("ref_") + m + ".txt");
+      ref = sim.checksum(m);
     }
-    CHECK(readBlocks(std::string("ref_") + m + ".txt", ref));
     CHECK(!ref.empty());
 
     for (int np : counts) {

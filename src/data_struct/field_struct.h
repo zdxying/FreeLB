@@ -23,6 +23,7 @@
 #pragma once
 
 #include "data_struct/field.h"
+#include "parallel/comm_plan.h"
 #include "parallel/communicator.h"
 #include "utils/alias.h"
 
@@ -81,6 +82,13 @@ class BlockField : public FieldType {
   void mpiNormalSend(std::vector<MPI_Request>& SendRequests, 
     std::vector<buffer_type>& SendBuffers, const std::vector<DistributedComm>& MPISends);
 
+  // Pack one communicator (all array_dim components) into a coalesced buffer.
+  // all selects the wider AllMPIComm cell set.
+  template <typename buffer_type>
+  void packSend(std::size_t commIdx, buffer_type& buffer, std::size_t offset, bool all);
+  template <typename buffer_type>
+  void unpackRecv(std::size_t commIdx, const buffer_type& buffer, std::size_t offset, bool all);
+
   // send data for mpi average communication
   template <typename buffer_type>
   void mpiAverSend(std::vector<MPI_Request>& SendRequests,
@@ -124,11 +132,29 @@ class BlockField : public FieldType {
 template <typename FieldType, typename FloatType, unsigned int Dim>
 class BlockFieldManager {
  private:
+  using buffer_type = ::buffer_type<typename FieldType::value_type>;
+
   // block fields
   std::vector<BlockField<FieldType, FloatType, Dim>> _Fields;
   // blockstructure
   // obj of _BlockGeo should not be destroyed
   BlockGeometry<FloatType, Dim>& _BlockGeo;
+
+#ifdef MPI_ENABLED
+  // Coalesced plans for MPINormalCommunicate() / AllMPINormalCommunicate():
+  // one message per peer.  Same tag and ordering rules as the lattice full
+  // exchange -- a send is tagged with the receiving block's id, a receive with
+  // its own, and the refs are ordered by (receiver block, sender block).
+  flbcomm::CommPlan<buffer_type> _normalPlan;
+  flbcomm::CommPlan<buffer_type> _allPlan;
+  void initFieldPlan(bool all);
+  void runFieldPlan(flbcomm::CommPlan<buffer_type>& plan, bool all);
+  // The plans index into _Fields, so any rebuild invalidates them.
+  void resetCommPlans() {
+    _normalPlan.reset();
+    _allPlan.reset();
+  }
+#endif
 
 #ifdef __CUDACC__
   using cudev_FieldType = typename FieldType::cudev_FieldType;
@@ -318,6 +344,9 @@ class BlockFieldManager {
       _Fields = blockFManager._Fields;
       _BlockGeo = blockFManager._BlockGeo;
     }
+#ifdef MPI_ENABLED
+    resetCommPlans();
+#endif
 #ifdef __CUDACC__
     device_to_device(dev_Fields, blockFManager.dev_Fields, _Fields.size());
 #endif
@@ -329,15 +358,14 @@ class BlockFieldManager {
       _Fields = std::move(blockFManager._Fields);
       _BlockGeo = blockFManager._BlockGeo;
     }
+#ifdef MPI_ENABLED
+    resetCommPlans();
+#endif
 #ifdef __CUDACC__
     dev_Fields = blockFManager.dev_Fields;
 #endif
     return *this;
   }
-
- private:
-  using buffer_type = ::buffer_type<datatype>;
-
 };
 
 

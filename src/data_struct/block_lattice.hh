@@ -1566,40 +1566,6 @@ void BlockLatticeManager<T, LatSet, TypePack>::initNormalCommGroups() {
   _normalCommGroupsReady = true;
 }
 
-// Cut the refs of one direction into one group per peer.  The refs arrive
-// sorted by (rank, Order); every consecutive run of the same rank becomes one
-// message, packed back to back in that order.  Both sides run this on their own
-// geometry and must end up with the same order, which is what the Order key
-// guarantees (see the builders).
-template <typename T, typename LatSet, typename TypePack>
-template <typename SizeFn>
-void BlockLatticeManager<T, LatSet, TypePack>::buildCommPlan(
-  std::vector<flbcomm::CommRef>& refs, SizeFn&& size,
-  std::vector<flbcomm::CommGroup<buffer_type>>& groups) {
-  std::sort(refs.begin(), refs.end(),
-            [](const flbcomm::CommRef& a, const flbcomm::CommRef& b) {
-              return a.Rank != b.Rank ? a.Rank < b.Rank : a.Order < b.Order;
-            });
-  groups.clear();
-  for (std::size_t i = 0; i < refs.size();) {
-    std::size_t j = i + 1;
-    while (j < refs.size() && refs[j].Rank == refs[i].Rank) ++j;
-    flbcomm::CommGroup<buffer_type> group;
-    group.TargetRank = refs[i].Rank;
-    std::size_t offset = 0;
-    group.Refs.reserve(j - i);
-    for (std::size_t k = i; k < j; ++k) {
-      group.Tag = k == i ? refs[k].Tag : std::min(group.Tag, refs[k].Tag);
-      refs[k].Offset = offset;
-      offset += size(refs[k]);
-      group.Refs.push_back(refs[k]);
-    }
-    group.Buffer.resize(offset);
-    groups.push_back(std::move(group));
-    i = j;
-  }
-}
-
 // Build the coalesced plan for MPINormalCommunicate(): one message per peer,
 // refs sorted by (target rank, MPI tag).  InitComm() numbers the Dir tags with
 // a single counter, so a tag identifies one logical message and the sender and
@@ -1623,16 +1589,14 @@ void BlockLatticeManager<T, LatSet, TypePack>::initDirPlan() {
   };
   std::vector<flbcomm::CommRef> sendRefs = collect(true);
   std::vector<flbcomm::CommRef> recvRefs = collect(false);
-  buildCommPlan(sendRefs,
-                [&](const flbcomm::CommRef& r) {
-                  return BlockLats[r.Block].normalSendSize(r.Comm);
-                },
-                _dirPlan.Send);
-  buildCommPlan(recvRefs,
-                [&](const flbcomm::CommRef& r) {
-                  return BlockLats[r.Block].normalRecvSize(r.Comm);
-                },
-                _dirPlan.Recv);
+  flbcomm::buildGroups(
+    sendRefs, [&](const flbcomm::CommRef& r) {
+      return BlockLats[r.Block].normalSendSize(r.Comm);
+    }, _dirPlan.Send);
+  flbcomm::buildGroups(
+    recvRefs, [&](const flbcomm::CommRef& r) {
+      return BlockLats[r.Block].normalRecvSize(r.Comm);
+    }, _dirPlan.Recv);
   _dirPlan.Ready = true;
 }
 
@@ -1669,16 +1633,14 @@ void BlockLatticeManager<T, LatSet, TypePack>::initFullPlan(bool all) {
   };
   std::vector<flbcomm::CommRef> sendRefs = collect(true);
   std::vector<flbcomm::CommRef> recvRefs = collect(false);
-  buildCommPlan(sendRefs,
-                [&](const flbcomm::CommRef& r) {
-                  return BlockLats[r.Block].fullSendSize(r.Comm, all);
-                },
-                plan.Send);
-  buildCommPlan(recvRefs,
-                [&](const flbcomm::CommRef& r) {
-                  return BlockLats[r.Block].fullRecvSize(r.Comm, all);
-                },
-                plan.Recv);
+  flbcomm::buildGroups(
+    sendRefs, [&](const flbcomm::CommRef& r) {
+      return BlockLats[r.Block].fullSendSize(r.Comm, all);
+    }, plan.Send);
+  flbcomm::buildGroups(
+    recvRefs, [&](const flbcomm::CommRef& r) {
+      return BlockLats[r.Block].fullRecvSize(r.Comm, all);
+    }, plan.Recv);
   plan.Ready = true;
 }
 

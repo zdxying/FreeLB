@@ -380,11 +380,6 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   flbcomm::CommPlan<buffer_type> _allPlan;
   void initDirPlan();
   void initFullPlan(bool all);
-  // Cut the refs into one group per peer and size the buffers.  size(ref) gives
-  // the number of elements one ref contributes.
-  template <typename SizeFn>
-  void buildCommPlan(std::vector<flbcomm::CommRef>& refs, SizeFn&& size,
-                     std::vector<flbcomm::CommGroup<buffer_type>>& groups);
   // Post the sends and receives of a Full/All plan, wait and unpack.
   void runFullPlan(flbcomm::CommPlan<buffer_type>& plan, bool all);
 #endif

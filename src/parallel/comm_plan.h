@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -70,5 +71,35 @@ struct CommPlan {
     Ready = false;
   }
 };
+
+// Sort the refs by (peer rank, packing order) and cut them into one group per
+// peer, packing the refs of a group back to back.  size(ref) returns the number
+// of elements one ref contributes.  The group tag is the smallest tag in it,
+// which is what both sides agree on without negotiating.
+template <typename buffer_type, typename SizeFn>
+void buildGroups(std::vector<CommRef>& refs, SizeFn&& size,
+                 std::vector<CommGroup<buffer_type>>& groups) {
+  std::sort(refs.begin(), refs.end(), [](const CommRef& a, const CommRef& b) {
+    return a.Rank != b.Rank ? a.Rank < b.Rank : a.Order < b.Order;
+  });
+  groups.clear();
+  for (std::size_t i = 0; i < refs.size();) {
+    std::size_t j = i + 1;
+    while (j < refs.size() && refs[j].Rank == refs[i].Rank) ++j;
+    CommGroup<buffer_type> group;
+    group.TargetRank = refs[i].Rank;
+    std::size_t offset = 0;
+    group.Refs.reserve(j - i);
+    for (std::size_t k = i; k < j; ++k) {
+      group.Tag = k == i ? refs[k].Tag : std::min(group.Tag, refs[k].Tag);
+      refs[k].Offset = offset;
+      offset += size(refs[k]);
+      group.Refs.push_back(refs[k]);
+    }
+    group.Buffer.resize(offset);
+    groups.push_back(std::move(group));
+    i = j;
+  }
+}
 
 }  // namespace flbcomm
