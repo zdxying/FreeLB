@@ -346,32 +346,11 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   using buffer_type = ::buffer_type<T>;
 
 #ifdef MPI_ENABLED
-  // One coalesced message per target rank.  The refs are ordered by (rank, MPI
-  // tag); the tag is unique per message, so the sender and the receiver derive
-  // the same packing order from the same HelperBlockGeometry tags.  Tag of a
-  // group is the smallest tag in it.
-  struct NormalCommRef {
-    std::size_t Block{};
-    std::size_t Comm{};
-    std::size_t Offset{};
-    int Rank{};  // target rank for sends, source rank for receives
-    int Tag{};
-  };
-  struct NormalCommGroup {
-    int TargetRank{};
-    int Tag{};
-    std::vector<NormalCommRef> Refs;
-    buffer_type Buffer;
-  };
-  std::vector<NormalCommGroup> _normalSendGroups;
-  std::vector<NormalCommGroup> _normalRecvGroups;
-  bool _normalCommGroupsReady = false;
-  void initNormalCommGroups();
-
-  // Coalesced plan for MPINormalCommunicate(): one message per target rank,
-  // refs ordered by MPI tag.  The Dir tags come from a single counter in
-  // InitComm(), so they are unique per logical message and can be used as the
-  // packing order on their own.
+  // Coalesced plan for the Dir exchange, shared by MPINormalCommunicate() and
+  // the hidden-communication step (both exchange exactly the same links).  One
+  // message per target rank, refs ordered by MPI tag.  The Dir tags come from a
+  // single counter in InitComm(), so they are unique per logical message and
+  // can be used as the packing order on their own.
   flbcomm::CommPlan<buffer_type> _dirPlan;
   // Coalesced plans for MPINormalFullCommunicate() / MPINormalAllCommunicate().
   // Their tag is a block id, which is not unique per message, so these order

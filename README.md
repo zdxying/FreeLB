@@ -183,6 +183,44 @@ is **rejected with an error** rather than silently mismatched (a different rank
 count with a matching block set is accepted).
 
 
+## MPI communication
+
+Halo exchanges post **one message per peer rank** instead of one message per
+communicator.  A rank that owns many blocks used to post one message per block
+neighbour, so the message count grew with the block count; it now grows with the
+number of ranks it talks to.
+
+The packing order inside a coalesced message is derived from the geometry alone,
+so the two sides agree without negotiating:
+
+- the partial (`Dir`) exchange orders the links by MPI tag.  `InitComm()`
+  numbers the tags with a single counter, so a tag identifies exactly one
+  logical message, and the group uses the smallest tag it contains;
+- the full / all lattice exchanges and both field exchanges tag a send with the
+  receiving block's id and a receive with its own id.  A peer can be involved
+  through several blocks, so those order the links by the
+  `(receiver block, sender block)` pair instead, which is the same pair on both
+  ends.
+
+The plans are built once per geometry and reset when the blocks or fields are
+rebuilt.  Their buffers live in the manager and are reused, so a step does not
+allocate.  `ApplyCellDynamicsWithHiddenComm()` shares the partial plan with
+`NormalCommunicate()`.
+
+Measured with `benchmarks/plain_comm` (120x120, 10x10 blocks, 2 ranks,
+50 blocks per rank, 1000 steps, exchange only):
+
+| exchange | before | after |
+| :------- | -----: | ----: |
+| partial | 113.7 us | 19.1 us |
+| full | 147.5 us | 42.7 us |
+| all | 149.7 us | 44.1 us |
+| field (FLAG) | 87.9 us | 5.5 us |
+
+226 communicators per step became 1 message per step.  The 3D benchmark reports
+300 communicators per step for a 4x4x4 block grid on 2 ranks, also coalesced
+into one message.  Run `benchmarks/plain_comm/sweep.sh` to reproduce.
+
 ## Benchmark
 The following table shows the performance of FreeLB in simulating the lid-driven cavity flow problem(/benchmarks/cavity3d and /benchmarks/cavity3d_cu) with D3Q19 lattice set on a 100x100x100 lattice grid(in million lattice updates per second, MLUPs).
 

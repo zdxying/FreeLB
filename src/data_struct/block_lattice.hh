@@ -869,7 +869,6 @@ void BlockLatticeManager<T, LatSet, TypePack>::Init() {
 #ifdef MPI_ENABLED
   // The coalesced-communication plans refer to blocks and communicators that
   // are about to be rebuilt.
-  _normalCommGroupsReady = false;
   _dirPlan.reset();
   _fullPlan.reset();
   _allPlan.reset();
@@ -909,7 +908,6 @@ void BlockLatticeManager<T, LatSet, TypePack>::Init(
     });
   BlockLats.clear();
 #ifdef MPI_ENABLED
-  _normalCommGroupsReady = false;
   _dirPlan.reset();
   _fullPlan.reset();
   _allPlan.reset();
@@ -1520,52 +1518,6 @@ void BlockLatticeManager<T, LatSet, TypePack>::MPIInterpolateCommunicate(std::in
 #endif
 
 #ifdef MPI_ENABLED
-// Build the coalesced communication plan: one message per target rank.  Every
-// communicator of this rank is sorted by (target rank, MPI tag); the tag is
-// unique per message, so the sender and the receiver derive the same packing
-// order independently.  Called lazily because the manager has several
-// construction/Init paths.
-template <typename T, typename LatSet, typename TypePack>
-void BlockLatticeManager<T, LatSet, TypePack>::initNormalCommGroups() {
-  auto build = [&](bool send, std::vector<NormalCommGroup>& groups) {
-    std::vector<NormalCommRef> refs;
-    for (std::size_t bi = 0; bi < BlockLats.size(); ++bi) {
-      const std::vector<DistributedComm>& comms =
-        send ? BlockLats[bi].getBlock().getCommunicator().DirSends
-             : BlockLats[bi].getBlock().getCommunicator().DirRecvs;
-      for (std::size_t ci = 0; ci < comms.size(); ++ci) {
-        refs.push_back(NormalCommRef{bi, ci, 0, comms[ci].TargetRank, comms[ci].Tag});
-      }
-    }
-    std::sort(refs.begin(), refs.end(), [](const NormalCommRef& a, const NormalCommRef& b) {
-      return a.Rank != b.Rank ? a.Rank < b.Rank : a.Tag < b.Tag;
-    });
-    // Consecutive refs with the same rank form one message.
-    groups.clear();
-    for (std::size_t i = 0; i < refs.size();) {
-      std::size_t j = i + 1;
-      while (j < refs.size() && refs[j].Rank == refs[i].Rank) ++j;
-      NormalCommGroup group;
-      group.TargetRank = refs[i].Rank;
-      group.Tag = refs[i].Tag;  // smallest tag of the group
-      group.Refs.reserve(j - i);
-      std::size_t offset = 0;
-      for (std::size_t k = i; k < j; ++k) {
-        refs[k].Offset = offset;
-        offset += send ? BlockLats[refs[k].Block].normalSendSize(refs[k].Comm)
-                       : BlockLats[refs[k].Block].normalRecvSize(refs[k].Comm);
-        group.Refs.push_back(refs[k]);
-      }
-      group.Buffer.resize(offset);
-      groups.push_back(std::move(group));
-      i = j;
-    }
-  };
-  build(true, _normalSendGroups);
-  build(false, _normalRecvGroups);
-  _normalCommGroupsReady = true;
-}
-
 // Build the coalesced plan for MPINormalCommunicate(): one message per peer,
 // refs sorted by (target rank, MPI tag).  InitComm() numbers the Dir tags with
 // a single counter, so a tag identifies one logical message and the sender and
@@ -1684,7 +1636,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
   const BlockFieldManager<FieldType, T, LatSet::d>& BFM) {
 
   #ifdef MPI_ENABLED
-  if (!_normalCommGroupsReady) initNormalCommGroups();
+  if (!_dirPlan.Ready) initDirPlan();
 
   // --- 1. collide the cells adjacent to the overlap ---
   // Every block does this before any halo is touched, so the values packed
@@ -1697,14 +1649,14 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
   // --- 1b. pack every block's outgoing values, post one message per rank ---
   // The buffers live in the manager (and are reused), so they outlive the
   // non-blocking sends until the MPI_Waitall below.
-  std::vector<MPI_Request> SendRequests(_normalSendGroups.size());
-  std::vector<MPI_Request> RecvRequests(_normalRecvGroups.size());
+  std::vector<MPI_Request> SendRequests(_dirPlan.Send.size());
+  std::vector<MPI_Request> RecvRequests(_dirPlan.Recv.size());
 #ifdef _HIDDEN_PROFILE
   const double _p0 = MPI_Wtime();
 #endif
-  for (std::size_t g = 0; g < _normalSendGroups.size(); ++g) {
-    NormalCommGroup& group = _normalSendGroups[g];
-    for (const NormalCommRef& r : group.Refs) {
+  for (std::size_t g = 0; g < _dirPlan.Send.size(); ++g) {
+    flbcomm::CommGroup<buffer_type>& group = _dirPlan.Send[g];
+    for (const flbcomm::CommRef& r : group.Refs) {
       BlockLats[r.Block].packNormalSend(r.Comm, group.Buffer, r.Offset);
     }
     mpi().iSend(group.Buffer.data(), group.Buffer.size(), group.TargetRank, &SendRequests[g],
@@ -1714,8 +1666,8 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
   g_hiddenCommProfile.send += MPI_Wtime() - _p0;
   const double _r0 = MPI_Wtime();
 #endif
-  for (std::size_t g = 0; g < _normalRecvGroups.size(); ++g) {
-    NormalCommGroup& group = _normalRecvGroups[g];
+  for (std::size_t g = 0; g < _dirPlan.Recv.size(); ++g) {
+    flbcomm::CommGroup<buffer_type>& group = _dirPlan.Recv[g];
     mpi().iRecv(group.Buffer.data(), group.Buffer.size(), group.TargetRank, &RecvRequests[g],
                 group.Tag);
   }
@@ -1760,10 +1712,10 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
 #endif
 
   // 3b. neighbours on other ranks: wait for the coalesced messages and unpack
-  for (std::size_t g = 0; g < _normalRecvGroups.size(); ++g) {
+  for (std::size_t g = 0; g < _dirPlan.Recv.size(); ++g) {
     MPI_Wait(&RecvRequests[g], MPI_STATUS_IGNORE);
-    const NormalCommGroup& group = _normalRecvGroups[g];
-    for (const NormalCommRef& r : group.Refs) {
+    const flbcomm::CommGroup<buffer_type>& group = _dirPlan.Recv[g];
+    for (const flbcomm::CommRef& r : group.Refs) {
       BlockLats[r.Block].unpackNormalRecv(r.Comm, group.Buffer, r.Offset);
     }
   }
