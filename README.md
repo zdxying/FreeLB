@@ -207,6 +207,9 @@ rebuilt.  Their buffers live in the manager and are reused, so a step does not
 allocate.  `ApplyCellDynamicsWithHiddenComm()` shares the partial plan with
 `NormalCommunicate()`.
 
+The level-filtered overloads (`NormalCommunicate(count)` and friends, used by
+the adaptive-mesh sub-cycling) still post one message per communicator.
+
 Measured with `benchmarks/plain_comm` (120x120, 10x10 blocks, 2 ranks,
 50 blocks per rank, 1000 steps, exchange only):
 
