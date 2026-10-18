@@ -241,6 +241,44 @@ void BlockLattice<T, LatSet, TypePack>::unpackNormalRecv(
   }
 }
 
+// Pack one full-direction communicator (all q populations) into the manager's
+// per-rank send buffer.  all selects the wider AllMPIComm cell set.
+template <typename T, typename LatSet, typename TypePack>
+template <typename buffer_type>
+void BlockLattice<T, LatSet, TypePack>::packFullSend(
+  std::size_t commIdx, buffer_type& buffer, std::size_t offset, bool all) {
+  const std::vector<DistributedComm>& sends =
+    all ? this->getBlock().getCommunicator().AllMPIComm.Sends
+        : this->getBlock().getCommunicator().MPIComm.Sends;
+  const std::vector<std::size_t>& cells = sends[commIdx].Cells;
+  for (unsigned int iArr = 0; iArr < LatSet::q; ++iArr) {
+    const auto& Array = this->template getField<POP<T, LatSet::q>>().getField(iArr);
+    for (std::size_t id : cells) {
+      buffer[offset] = Array[id];
+      ++offset;
+    }
+  }
+}
+
+// Unpack one full-direction communicator from the manager's per-rank receive
+// buffer.
+template <typename T, typename LatSet, typename TypePack>
+template <typename buffer_type>
+void BlockLattice<T, LatSet, TypePack>::unpackFullRecv(
+  std::size_t commIdx, const buffer_type& buffer, std::size_t offset, bool all) {
+  const std::vector<DistributedComm>& recvs =
+    all ? this->getBlock().getCommunicator().AllMPIComm.Recvs
+        : this->getBlock().getCommunicator().MPIComm.Recvs;
+  const std::vector<std::size_t>& cells = recvs[commIdx].Cells;
+  for (unsigned int iArr = 0; iArr < LatSet::q; ++iArr) {
+    auto& Array = this->template getField<POP<T, LatSet::q>>().getField(iArr);
+    for (std::size_t id : cells) {
+      Array[id] = buffer[offset];
+      ++offset;
+    }
+  }
+}
+
 // Second half: collide the remaining interior cells.  The overlap is still
 // stale here -- exactly as in a normal communicate, where every cell is collided
 // before the halos are refreshed -- so the result does not depend on where the
@@ -833,6 +871,8 @@ void BlockLatticeManager<T, LatSet, TypePack>::Init() {
   // are about to be rebuilt.
   _normalCommGroupsReady = false;
   _dirPlan.reset();
+  _fullPlan.reset();
+  _allPlan.reset();
 #endif
   for (std::size_t i = 0; i < this->BlockGeo.getBlocks().size(); ++i) {
     BlockLats.emplace_back(this->BlockGeo.getBlock(i), Conv,
@@ -871,6 +911,8 @@ void BlockLatticeManager<T, LatSet, TypePack>::Init(
 #ifdef MPI_ENABLED
   _normalCommGroupsReady = false;
   _dirPlan.reset();
+  _fullPlan.reset();
+  _allPlan.reset();
 #endif
   for (std::size_t i = 0; i < this->BlockGeo.getBlocks().size(); ++i) {
     BlockLats.emplace_back(this->BlockGeo.getBlock(i), Conv,
@@ -1137,90 +1179,14 @@ void BlockLatticeManager<T, LatSet, TypePack>::MPINormalCommunicate() {
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::MPINormalFullCommunicate() {
-  mpi().barrier();
-  std::vector<std::vector<buffer_type>> SendBuffers(
-    BlockLats.size(), std::vector<buffer_type>{});
-  std::vector<std::vector<buffer_type>> RecvBuffers(
-    BlockLats.size(), std::vector<buffer_type>{});
-  std::size_t iblock{};
-  // --- send data ---
-  std::vector<MPI_Request> SendRequests;
-  for (BLOCKLATTICE& blat : BlockLats) {
-    if (blat.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Sends = blat.getBlock().getCommunicator().MPIComm.Sends;
-      SendBuffers[iblock].resize(Sends.size(), buffer_type{});
-      blat.mpiNormalFullSend(SendRequests, SendBuffers[iblock], Sends);
-    }
-    ++iblock;
-  }
-  // --- receive data ---
-  iblock = 0;
-  std::vector<MPI_Request> RecvRequests;
-  for (BLOCKLATTICE& blat : BlockLats) {
-    if (blat.getBlock().getCommunicator()._NeedMPIComm) {
-      std::vector<DistributedComm>& Recvs = blat.getBlock().getCommunicator().MPIComm.Recvs;
-      RecvBuffers[iblock].resize(Recvs.size(), buffer_type{});
-      blat.mpiFullRecv(RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
-  // wait for all send requests to complete
-  MPI_Waitall(SendRequests.size(), SendRequests.data(), MPI_STATUSES_IGNORE);
-  // MPI_Waitall(RecvRequests.size(), RecvRequests.data(), MPI_STATUSES_IGNORE);
-  // --- wait and set field data ---
-  iblock = 0;
-  int reqidx{};
-  for (BLOCKLATTICE& blat : BlockLats) {
-    if (blat.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Recvs = blat.getBlock().getCommunicator().MPIComm.Recvs;
-      blat.mpiNormalFullSet(reqidx, RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
+  if (!_fullPlan.Ready) initFullPlan(false);
+  runFullPlan(_fullPlan, false);
 }
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::MPINormalAllCommunicate() {
-  mpi().barrier();
-  std::vector<std::vector<buffer_type>> SendBuffers(
-    BlockLats.size(), std::vector<buffer_type>{});
-  std::vector<std::vector<buffer_type>> RecvBuffers(
-    BlockLats.size(), std::vector<buffer_type>{});
-  std::size_t iblock{};
-  // --- send data ---
-  std::vector<MPI_Request> SendRequests;
-  for (BLOCKLATTICE& blat : BlockLats) {
-    if (blat.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Sends = blat.getBlock().getCommunicator().AllMPIComm.Sends;
-      SendBuffers[iblock].resize(Sends.size(), buffer_type{});
-      blat.mpiNormalFullSend(SendRequests, SendBuffers[iblock], Sends);
-    }
-    ++iblock;
-  }
-  // --- receive data ---
-  iblock = 0;
-  std::vector<MPI_Request> RecvRequests;
-  for (BLOCKLATTICE& blat : BlockLats) {
-    if (blat.getBlock().getCommunicator()._NeedMPIComm) {
-      std::vector<DistributedComm>& Recvs = blat.getBlock().getCommunicator().AllMPIComm.Recvs;
-      RecvBuffers[iblock].resize(Recvs.size(), buffer_type{});
-      blat.mpiFullRecv(RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
-  // wait for all send requests to complete
-  MPI_Waitall(SendRequests.size(), SendRequests.data(), MPI_STATUSES_IGNORE);
-  // MPI_Waitall(RecvRequests.size(), RecvRequests.data(), MPI_STATUSES_IGNORE);
-  // --- wait and set field data ---
-  iblock = 0;
-  int reqidx{};
-  for (BLOCKLATTICE& blat : BlockLats) {
-    if (blat.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Recvs = blat.getBlock().getCommunicator().AllMPIComm.Recvs;
-      blat.mpiNormalFullSet(reqidx, RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
+  if (!_allPlan.Ready) initFullPlan(true);
+  runFullPlan(_allPlan, true);
 }
 
 template <typename T, typename LatSet, typename TypePack>
@@ -1600,6 +1566,40 @@ void BlockLatticeManager<T, LatSet, TypePack>::initNormalCommGroups() {
   _normalCommGroupsReady = true;
 }
 
+// Cut the refs of one direction into one group per peer.  The refs arrive
+// sorted by (rank, Order); every consecutive run of the same rank becomes one
+// message, packed back to back in that order.  Both sides run this on their own
+// geometry and must end up with the same order, which is what the Order key
+// guarantees (see the builders).
+template <typename T, typename LatSet, typename TypePack>
+template <typename SizeFn>
+void BlockLatticeManager<T, LatSet, TypePack>::buildCommPlan(
+  std::vector<flbcomm::CommRef>& refs, SizeFn&& size,
+  std::vector<flbcomm::CommGroup<buffer_type>>& groups) {
+  std::sort(refs.begin(), refs.end(),
+            [](const flbcomm::CommRef& a, const flbcomm::CommRef& b) {
+              return a.Rank != b.Rank ? a.Rank < b.Rank : a.Order < b.Order;
+            });
+  groups.clear();
+  for (std::size_t i = 0; i < refs.size();) {
+    std::size_t j = i + 1;
+    while (j < refs.size() && refs[j].Rank == refs[i].Rank) ++j;
+    flbcomm::CommGroup<buffer_type> group;
+    group.TargetRank = refs[i].Rank;
+    std::size_t offset = 0;
+    group.Refs.reserve(j - i);
+    for (std::size_t k = i; k < j; ++k) {
+      group.Tag = k == i ? refs[k].Tag : std::min(group.Tag, refs[k].Tag);
+      refs[k].Offset = offset;
+      offset += size(refs[k]);
+      group.Refs.push_back(refs[k]);
+    }
+    group.Buffer.resize(offset);
+    groups.push_back(std::move(group));
+    i = j;
+  }
+}
+
 // Build the coalesced plan for MPINormalCommunicate(): one message per peer,
 // refs sorted by (target rank, MPI tag).  InitComm() numbers the Dir tags with
 // a single counter, so a tag identifies one logical message and the sender and
@@ -1608,44 +1608,111 @@ void BlockLatticeManager<T, LatSet, TypePack>::initNormalCommGroups() {
 // of tags for the same peer, so they pick the same one.
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::initDirPlan() {
-  auto build = [&](bool send, std::vector<flbcomm::CommGroup<buffer_type>>& groups) {
+  auto collect = [&](bool send) {
     std::vector<flbcomm::CommRef> refs;
     for (std::size_t bi = 0; bi < BlockLats.size(); ++bi) {
       const std::vector<DistributedComm>& comms =
         send ? BlockLats[bi].getBlock().getCommunicator().DirSends
              : BlockLats[bi].getBlock().getCommunicator().DirRecvs;
       for (std::size_t ci = 0; ci < comms.size(); ++ci) {
-        refs.push_back(flbcomm::CommRef{bi, ci, 0, comms[ci].TargetRank, comms[ci].Tag});
+        refs.push_back(flbcomm::CommRef{bi, ci, 0, comms[ci].TargetRank, comms[ci].Tag,
+                                        static_cast<std::uint64_t>(comms[ci].Tag)});
       }
     }
-    std::sort(refs.begin(), refs.end(),
-              [](const flbcomm::CommRef& a, const flbcomm::CommRef& b) {
-                return a.Rank != b.Rank ? a.Rank < b.Rank : a.Tag < b.Tag;
-              });
-    // Consecutive refs with the same rank form one message.
-    groups.clear();
-    for (std::size_t i = 0; i < refs.size();) {
-      std::size_t j = i + 1;
-      while (j < refs.size() && refs[j].Rank == refs[i].Rank) ++j;
-      flbcomm::CommGroup<buffer_type> group;
-      group.TargetRank = refs[i].Rank;
-      group.Tag = refs[i].Tag;  // smallest tag of the group
-      group.Refs.reserve(j - i);
-      std::size_t offset = 0;
-      for (std::size_t k = i; k < j; ++k) {
-        refs[k].Offset = offset;
-        offset += send ? BlockLats[refs[k].Block].normalSendSize(refs[k].Comm)
-                       : BlockLats[refs[k].Block].normalRecvSize(refs[k].Comm);
-        group.Refs.push_back(refs[k]);
-      }
-      group.Buffer.resize(offset);
-      groups.push_back(std::move(group));
-      i = j;
-    }
+    return refs;
   };
-  build(true, _dirPlan.Send);
-  build(false, _dirPlan.Recv);
+  std::vector<flbcomm::CommRef> sendRefs = collect(true);
+  std::vector<flbcomm::CommRef> recvRefs = collect(false);
+  buildCommPlan(sendRefs,
+                [&](const flbcomm::CommRef& r) {
+                  return BlockLats[r.Block].normalSendSize(r.Comm);
+                },
+                _dirPlan.Send);
+  buildCommPlan(recvRefs,
+                [&](const flbcomm::CommRef& r) {
+                  return BlockLats[r.Block].normalRecvSize(r.Comm);
+                },
+                _dirPlan.Recv);
   _dirPlan.Ready = true;
+}
+
+// Build the coalesced plan for MPINormalFullCommunicate() (all == false) or
+// MPINormalAllCommunicate() (all == true).  Here the tag is a block id: a send
+// is tagged with the receiving block's id, a receive with its own id.  Several
+// blocks of one peer can be involved, so the tag alone does not order the refs.
+// Both sides instead key them by (receiver block, sender block), which is the
+// same pair on both sides and unique per link (one DistributedComm per
+// neighbouring block).  The group tag is still the smallest tag: the set of
+// block ids involved in a peer link is the same on both ends.
+template <typename T, typename LatSet, typename TypePack>
+void BlockLatticeManager<T, LatSet, TypePack>::initFullPlan(bool all) {
+  flbcomm::CommPlan<buffer_type>& plan = all ? _allPlan : _fullPlan;
+  auto collect = [&](bool send) {
+    std::vector<flbcomm::CommRef> refs;
+    for (std::size_t bi = 0; bi < BlockLats.size(); ++bi) {
+      const std::vector<DistributedComm>& comms =
+        all ? (send ? BlockLats[bi].getBlock().getCommunicator().AllMPIComm.Sends
+                    : BlockLats[bi].getBlock().getCommunicator().AllMPIComm.Recvs)
+            : (send ? BlockLats[bi].getBlock().getCommunicator().MPIComm.Sends
+                    : BlockLats[bi].getBlock().getCommunicator().MPIComm.Recvs);
+      const int self = BlockLats[bi].getBlock().getBlockId();
+      for (std::size_t ci = 0; ci < comms.size(); ++ci) {
+        const int peerBlock = comms[ci].TargetBlockId;
+        const int tag = send ? peerBlock : self;
+        const std::uint64_t receiver = send ? peerBlock : self;
+        const std::uint64_t sender = send ? self : peerBlock;
+        refs.push_back(flbcomm::CommRef{bi, ci, 0, comms[ci].TargetRank, tag,
+                                        (receiver << 32) | (sender & 0xffffffffu)});
+      }
+    }
+    return refs;
+  };
+  std::vector<flbcomm::CommRef> sendRefs = collect(true);
+  std::vector<flbcomm::CommRef> recvRefs = collect(false);
+  buildCommPlan(sendRefs,
+                [&](const flbcomm::CommRef& r) {
+                  return BlockLats[r.Block].fullSendSize(r.Comm, all);
+                },
+                plan.Send);
+  buildCommPlan(recvRefs,
+                [&](const flbcomm::CommRef& r) {
+                  return BlockLats[r.Block].fullRecvSize(r.Comm, all);
+                },
+                plan.Recv);
+  plan.Ready = true;
+}
+
+// Post a Full/All plan: pack every ref into its peer's buffer, one message per
+// peer, then wait and unpack.
+template <typename T, typename LatSet, typename TypePack>
+void BlockLatticeManager<T, LatSet, TypePack>::runFullPlan(
+  flbcomm::CommPlan<buffer_type>& plan, bool all) {
+  std::vector<MPI_Request> SendRequests(plan.Send.size());
+  std::vector<MPI_Request> RecvRequests(plan.Recv.size());
+  for (std::size_t g = 0; g < plan.Send.size(); ++g) {
+    flbcomm::CommGroup<buffer_type>& group = plan.Send[g];
+    for (const flbcomm::CommRef& r : group.Refs) {
+      BlockLats[r.Block].packFullSend(r.Comm, group.Buffer, r.Offset, all);
+    }
+    mpi().iSend(group.Buffer.data(), static_cast<int>(group.Buffer.size()),
+                group.TargetRank, &SendRequests[g], group.Tag);
+  }
+  for (std::size_t g = 0; g < plan.Recv.size(); ++g) {
+    flbcomm::CommGroup<buffer_type>& group = plan.Recv[g];
+    mpi().iRecv(group.Buffer.data(), static_cast<int>(group.Buffer.size()),
+                group.TargetRank, &RecvRequests[g], group.Tag);
+  }
+  if (!SendRequests.empty()) {
+    MPI_Waitall(static_cast<int>(SendRequests.size()), SendRequests.data(),
+                MPI_STATUSES_IGNORE);
+  }
+  for (std::size_t g = 0; g < plan.Recv.size(); ++g) {
+    const flbcomm::CommGroup<buffer_type>& group = plan.Recv[g];
+    MPI_Wait(&RecvRequests[g], MPI_STATUS_IGNORE);
+    for (const flbcomm::CommRef& r : group.Refs) {
+      BlockLats[r.Block].unpackFullRecv(r.Comm, group.Buffer, r.Offset, all);
+    }
+  }
 }
 #endif
 

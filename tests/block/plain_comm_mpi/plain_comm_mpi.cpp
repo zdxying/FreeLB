@@ -111,6 +111,12 @@ struct Sim {
       Lattice->NormalCommunicate();
     } else if (mode == "full") {
       Lattice->NormalFullCommunicate();
+    } else if (mode == "mixed") {
+      // Both plans in one step: they must not share or clobber each other's
+      // buffers.  The full exchange is a superset of the partial one, so the
+      // field has to end up identical to the full-only run.
+      Lattice->NormalCommunicate();
+      Lattice->NormalFullCommunicate();
     } else {
       Lattice->NormalAllCommunicate();
     }
@@ -204,7 +210,7 @@ int main(int argc, char* argv[]) {
   }
 
   // ---- parent: one rank, all blocks local, no MPI in the reference --------
-  const char* modes[] = {"partial", "full", "all"};
+  const char* modes[] = {"partial", "full", "all", "mixed"};
   const int counts[] = {2, 4};
 
   if (std::system("rm -f child_*.txt ref_*.txt") != 0) CHECK(false);

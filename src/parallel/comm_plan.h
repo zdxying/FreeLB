@@ -23,6 +23,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace flbcomm {
@@ -37,6 +38,9 @@ struct CommRef {
   std::size_t Offset{};
   int Rank{};  // target rank for sends, source rank for receives
   int Tag{};
+  // Packing order inside the group.  The builder picks a key that both sides
+  // can derive from the geometry alone; the refs of a group are sorted by it.
+  std::uint64_t Order{};
 };
 
 // One MPI message: every link to or from the same peer, packed back to back.

@@ -178,6 +178,24 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
   void packNormalSend(std::size_t commIdx, buffer_type& buffer, std::size_t offset);
   template <typename buffer_type>
   void unpackNormalRecv(std::size_t commIdx, const buffer_type& buffer, std::size_t offset);
+
+  // Same, for the full-direction exchanges (MPIComm when all is false, the
+  // wider AllMPIComm when it is true).
+  std::size_t fullSendSize(std::size_t commIdx, bool all) const {
+    return (all ? this->getBlock().getCommunicator().AllMPIComm.Sends[commIdx].Cells.size()
+                : this->getBlock().getCommunicator().MPIComm.Sends[commIdx].Cells.size()) *
+           LatSet::q;
+  }
+  std::size_t fullRecvSize(std::size_t commIdx, bool all) const {
+    return (all ? this->getBlock().getCommunicator().AllMPIComm.Recvs[commIdx].Cells.size()
+                : this->getBlock().getCommunicator().MPIComm.Recvs[commIdx].Cells.size()) *
+           LatSet::q;
+  }
+  template <typename buffer_type>
+  void packFullSend(std::size_t commIdx, buffer_type& buffer, std::size_t offset, bool all);
+  template <typename buffer_type>
+  void unpackFullRecv(std::size_t commIdx, const buffer_type& buffer, std::size_t offset,
+                      bool all);
 #endif
 
   template <typename DYNAMICS, typename elementType>
@@ -355,7 +373,20 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   // InitComm(), so they are unique per logical message and can be used as the
   // packing order on their own.
   flbcomm::CommPlan<buffer_type> _dirPlan;
+  // Coalesced plans for MPINormalFullCommunicate() / MPINormalAllCommunicate().
+  // Their tag is a block id, which is not unique per message, so these order
+  // the refs by the (receiver block, sender block) pair instead.
+  flbcomm::CommPlan<buffer_type> _fullPlan;
+  flbcomm::CommPlan<buffer_type> _allPlan;
   void initDirPlan();
+  void initFullPlan(bool all);
+  // Cut the refs into one group per peer and size the buffers.  size(ref) gives
+  // the number of elements one ref contributes.
+  template <typename SizeFn>
+  void buildCommPlan(std::vector<flbcomm::CommRef>& refs, SizeFn&& size,
+                     std::vector<flbcomm::CommGroup<buffer_type>>& groups);
+  // Post the sends and receives of a Full/All plan, wait and unpack.
+  void runFullPlan(flbcomm::CommPlan<buffer_type>& plan, bool all);
 #endif
 
  public:
