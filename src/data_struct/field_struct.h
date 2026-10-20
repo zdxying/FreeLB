@@ -22,6 +22,8 @@
 
 #pragma once
 
+#include <cassert>
+
 #include "data_struct/field.h"
 #include "parallel/comm_plan.h"
 #include "parallel/communicator.h"
@@ -149,10 +151,28 @@ class BlockFieldManager {
   flbcomm::CommPlan<buffer_type> _allPlan;
   void initFieldPlan(bool all);
   void runFieldPlan(flbcomm::CommPlan<buffer_type>& plan, bool all);
+  // Split form used by PostNormalCommunicate() / FinishNormalCommunicate() and
+  // the All variants.  The request vectors stay alive between the two calls.
+  void postFieldPlan(flbcomm::CommPlan<buffer_type>& plan, bool all,
+                     std::vector<MPI_Request>& sendRequests,
+                     std::vector<MPI_Request>& recvRequests);
+  void finishFieldPlan(flbcomm::CommPlan<buffer_type>& plan, bool all,
+                       std::vector<MPI_Request>& sendRequests,
+                       std::vector<MPI_Request>& recvRequests);
+  std::vector<MPI_Request> _normalSendRequests, _normalRecvRequests;
+  std::vector<MPI_Request> _allSendRequests, _allRecvRequests;
+  bool _normalPosted = false;
+  bool _allPosted = false;
   // The plans index into _Fields, so any rebuild invalidates them.
   void resetCommPlans() {
     _normalPlan.reset();
     _allPlan.reset();
+    _normalSendRequests.clear();
+    _normalRecvRequests.clear();
+    _allSendRequests.clear();
+    _allRecvRequests.clear();
+    _normalPosted = false;
+    _allPosted = false;
   }
 #endif
 
@@ -317,6 +337,15 @@ class BlockFieldManager {
   void AllMPIIntpCommunicate(std::int64_t count);
   
 #endif
+
+  // Split form of the plain exchange.  Post packs the send buffers and posts
+  // the non-blocking messages; Finish waits and unpacks.  Anything that does
+  // not touch this field may run between them.  The two calls must not be
+  // interleaved with another exchange on the same manager.
+  void PostNormalCommunicate();
+  void FinishNormalCommunicate();
+  void PostAllNormalCommunicate();
+  void FinishAllNormalCommunicate();
 
   void NormalCommunicate();
   void AverCommunicate();

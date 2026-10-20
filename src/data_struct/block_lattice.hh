@@ -1631,12 +1631,25 @@ void BlockLatticeManager<T, LatSet, TypePack>::runFullPlan(
 #endif
 
 template <typename T, typename LatSet, typename TypePack>
-template <typename CELLDYNAMICS, typename FieldType>
+template <typename CELLDYNAMICS, flbcomm::CommMode Mode, typename FieldType>
 void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
   const BlockFieldManager<FieldType, T, LatSet::d>& BFM) {
 
   #ifdef MPI_ENABLED
-  if (!_dirPlan.Ready) initDirPlan();
+  // Pick the plan that matches the requested exchange.  The three plans differ
+  // only in the cell lists and message sizes; the schedule below is the same.
+  flbcomm::CommPlan<buffer_type>* plan = nullptr;
+  if constexpr (Mode == flbcomm::CommMode::Partial) {
+    if (!_dirPlan.Ready) initDirPlan();
+    plan = &_dirPlan;
+  } else if constexpr (Mode == flbcomm::CommMode::Full) {
+    if (!_fullPlan.Ready) initFullPlan(false);
+    plan = &_fullPlan;
+  } else {
+    if (!_allPlan.Ready) initFullPlan(true);
+    plan = &_allPlan;
+  }
+  constexpr bool All = (Mode == flbcomm::CommMode::All);
 
   // --- 1. collide the cells adjacent to the overlap ---
   // Every block does this before any halo is touched, so the values packed
@@ -1649,27 +1662,31 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
   // --- 1b. pack every block's outgoing values, post one message per rank ---
   // The buffers live in the manager (and are reused), so they outlive the
   // non-blocking sends until the MPI_Waitall below.
-  std::vector<MPI_Request> SendRequests(_dirPlan.Send.size());
-  std::vector<MPI_Request> RecvRequests(_dirPlan.Recv.size());
+  std::vector<MPI_Request> SendRequests(plan->Send.size());
+  std::vector<MPI_Request> RecvRequests(plan->Recv.size());
 #ifdef _HIDDEN_PROFILE
   const double _p0 = MPI_Wtime();
 #endif
-  for (std::size_t g = 0; g < _dirPlan.Send.size(); ++g) {
-    flbcomm::CommGroup<buffer_type>& group = _dirPlan.Send[g];
+  for (std::size_t g = 0; g < plan->Send.size(); ++g) {
+    flbcomm::CommGroup<buffer_type>& group = plan->Send[g];
     for (const flbcomm::CommRef& r : group.Refs) {
-      BlockLats[r.Block].packNormalSend(r.Comm, group.Buffer, r.Offset);
+      if constexpr (Mode == flbcomm::CommMode::Partial) {
+        BlockLats[r.Block].packNormalSend(r.Comm, group.Buffer, r.Offset);
+      } else {
+        BlockLats[r.Block].packFullSend(r.Comm, group.Buffer, r.Offset, All);
+      }
     }
-    mpi().iSend(group.Buffer.data(), group.Buffer.size(), group.TargetRank, &SendRequests[g],
-                group.Tag);
+    mpi().iSend(group.Buffer.data(), static_cast<int>(group.Buffer.size()),
+                group.TargetRank, &SendRequests[g], group.Tag);
   }
 #ifdef _HIDDEN_PROFILE
   g_hiddenCommProfile.send += MPI_Wtime() - _p0;
   const double _r0 = MPI_Wtime();
 #endif
-  for (std::size_t g = 0; g < _dirPlan.Recv.size(); ++g) {
-    flbcomm::CommGroup<buffer_type>& group = _dirPlan.Recv[g];
-    mpi().iRecv(group.Buffer.data(), group.Buffer.size(), group.TargetRank, &RecvRequests[g],
-                group.Tag);
+  for (std::size_t g = 0; g < plan->Recv.size(); ++g) {
+    flbcomm::CommGroup<buffer_type>& group = plan->Recv[g];
+    mpi().iRecv(group.Buffer.data(), static_cast<int>(group.Buffer.size()),
+                group.TargetRank, &RecvRequests[g], group.Tag);
   }
 #ifdef _HIDDEN_PROFILE
   g_hiddenCommProfile.recv += MPI_Wtime() - _r0;
@@ -1686,7 +1703,10 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
 #ifdef _HIDDEN_PROFILE
   const double _w0 = MPI_Wtime();
 #endif
-  MPI_Waitall(SendRequests.size(), SendRequests.data(), MPI_STATUSES_IGNORE);
+  if (!SendRequests.empty()) {
+    MPI_Waitall(static_cast<int>(SendRequests.size()), SendRequests.data(),
+                MPI_STATUSES_IGNORE);
+  }
 #ifdef _HIDDEN_PROFILE
   g_hiddenCommProfile.waitall += MPI_Wtime() - _w0;
   g_hiddenCommProfile.sendRequests += static_cast<long>(SendRequests.size());
@@ -1704,7 +1724,13 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
 #pragma omp parallel for num_threads(Thread_Num)
 #endif
   for (int i = 0; i < static_cast<int>(BlockLats.size()); ++i) {
-    normalCommunicate(BlockLats[i]);
+    if constexpr (Mode == flbcomm::CommMode::Partial) {
+      normalCommunicate(BlockLats[i]);
+    } else if constexpr (Mode == flbcomm::CommMode::Full) {
+      normalFullCommunicate(BlockLats[i]);
+    } else {
+      normalAllCommunicate(BlockLats[i]);
+    }
   }
 #ifdef _HIDDEN_PROFILE
   g_hiddenCommProfile.shared += MPI_Wtime() - _h0;
@@ -1712,11 +1738,15 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
 #endif
 
   // 3b. neighbours on other ranks: wait for the coalesced messages and unpack
-  for (std::size_t g = 0; g < _dirPlan.Recv.size(); ++g) {
+  for (std::size_t g = 0; g < plan->Recv.size(); ++g) {
     MPI_Wait(&RecvRequests[g], MPI_STATUS_IGNORE);
-    const flbcomm::CommGroup<buffer_type>& group = _dirPlan.Recv[g];
+    const flbcomm::CommGroup<buffer_type>& group = plan->Recv[g];
     for (const flbcomm::CommRef& r : group.Refs) {
-      BlockLats[r.Block].unpackNormalRecv(r.Comm, group.Buffer, r.Offset);
+      if constexpr (Mode == flbcomm::CommMode::Partial) {
+        BlockLats[r.Block].unpackNormalRecv(r.Comm, group.Buffer, r.Offset);
+      } else {
+        BlockLats[r.Block].unpackFullRecv(r.Comm, group.Buffer, r.Offset, All);
+      }
     }
   }
 #ifdef _HIDDEN_PROFILE

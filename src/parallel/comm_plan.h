@@ -29,6 +29,12 @@
 
 namespace flbcomm {
 
+// Which communicator set an exchange uses.  Partial is the direction-filtered
+// DirSends/DirRecvs pair, Full is MPIComm and All is the wider AllMPIComm.
+// The three sets have their own cell lists and message sizes; the hidden step
+// only needs to know which plan and which pack/unpack to use.
+enum class CommMode { Partial, Full, All };
+
 // One logical link (a single DistributedComm of a single block) inside a
 // coalesced message.  Block and Comm index into the owner's block vector and
 // that block's comm list; Offset is where the link starts inside the group

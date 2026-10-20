@@ -83,6 +83,10 @@ run_one() {
   local rc=0
   if [ "$dir" = "block/refblock" ]; then
     ( cd "$dir" && timeout 300 $MPIRUN -np 2 ./"$target" ) >"$RUN_LOG" 2>&1 || rc=$?
+  elif [ "$dir" = "feature/hidden_comm" ]; then
+    # The test spawns a two-rank child with MPI_Comm_spawn, which needs a real
+    # MPI job as the parent; a singleton process is not enough everywhere.
+    ( cd "$dir" && timeout 300 $MPIRUN -np 1 ./"$target" ) >"$RUN_LOG" 2>&1 || rc=$?
   else
     ( cd "$dir" && timeout 300 ./"$target" ) >"$RUN_LOG" 2>&1 || rc=$?
   fi

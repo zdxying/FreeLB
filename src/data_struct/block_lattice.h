@@ -508,8 +508,12 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
 #endif
 
 
-  // ApplyCellDynamics with hidden communicate, no barrier
-  template <typename CELLDYNAMICS, typename FieldType>
+  // ApplyCellDynamics with hidden communicate, no barrier.  Mode selects the
+  // communicator set that is overlapped with the collision: Partial is the
+  // direction-filtered exchange, Full/All the full-population ones.  The
+  // collision split and the send/pack order are identical for all three.
+  template <typename CELLDYNAMICS, flbcomm::CommMode Mode = flbcomm::CommMode::Partial,
+            typename FieldType>
   void ApplyCellDynamicsWithHiddenComm(const BlockFieldManager<FieldType, T, LatSet::d>& BFM);
 
 

@@ -717,6 +717,13 @@ void BlockFieldManager<FieldType, FloatType, Dim>::initFieldPlan(bool all) {
     if (all) return send ? comm.AllMPIComm.Sends : comm.AllMPIComm.Recvs;
     return send ? comm.MPIComm.Sends : comm.MPIComm.Recvs;
   };
+  // Field exchanges use their own tag range so that a field exchange may be
+  // in flight while a lattice exchange is posted (the hidden step).  The
+  // lattice dir tags are a small counter and the full/all tags are block ids,
+  // so 1 << 14 keeps the three ranges apart for any realistic decomposition
+  // (block ids and communicator counts below 16384; MPI guarantees a tag upper
+  // bound of at least 32767).
+  static constexpr int TagBase = 1 << 14;
   auto collect = [&](bool send) {
     std::vector<flbcomm::CommRef> refs;
     for (std::size_t bi = 0; bi < _Fields.size(); ++bi) {
@@ -724,7 +731,7 @@ void BlockFieldManager<FieldType, FloatType, Dim>::initFieldPlan(bool all) {
       const int self = _Fields[bi].getBlock().getBlockId();
       for (std::size_t ci = 0; ci < comms.size(); ++ci) {
         const int peerBlock = comms[ci].TargetBlockId;
-        const int tag = send ? peerBlock : self;
+        const int tag = TagBase + (send ? peerBlock : self);
         const std::uint64_t receiver = send ? peerBlock : self;
         const std::uint64_t sender = send ? self : peerBlock;
         refs.push_back(flbcomm::CommRef{bi, ci, 0, comms[ci].TargetRank, tag,
@@ -747,34 +754,51 @@ void BlockFieldManager<FieldType, FloatType, Dim>::initFieldPlan(bool all) {
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
-void BlockFieldManager<FieldType, FloatType, Dim>::runFieldPlan(
-  flbcomm::CommPlan<buffer_type>& plan, bool all) {
-  std::vector<MPI_Request> SendRequests(plan.Send.size());
-  std::vector<MPI_Request> RecvRequests(plan.Recv.size());
+void BlockFieldManager<FieldType, FloatType, Dim>::postFieldPlan(
+  flbcomm::CommPlan<buffer_type>& plan, bool all,
+  std::vector<MPI_Request>& sendRequests, std::vector<MPI_Request>& recvRequests) {
+  sendRequests.resize(plan.Send.size());
+  recvRequests.resize(plan.Recv.size());
   for (std::size_t g = 0; g < plan.Send.size(); ++g) {
     flbcomm::CommGroup<buffer_type>& group = plan.Send[g];
     for (const flbcomm::CommRef& r : group.Refs) {
       _Fields[r.Block].packSend(r.Comm, group.Buffer, r.Offset, all);
     }
     mpi().iSend(group.Buffer.data(), static_cast<int>(group.Buffer.size()),
-                group.TargetRank, &SendRequests[g], group.Tag);
+                group.TargetRank, &sendRequests[g], group.Tag);
   }
   for (std::size_t g = 0; g < plan.Recv.size(); ++g) {
     flbcomm::CommGroup<buffer_type>& group = plan.Recv[g];
     mpi().iRecv(group.Buffer.data(), static_cast<int>(group.Buffer.size()),
-                group.TargetRank, &RecvRequests[g], group.Tag);
+                group.TargetRank, &recvRequests[g], group.Tag);
   }
-  if (!SendRequests.empty()) {
-    MPI_Waitall(static_cast<int>(SendRequests.size()), SendRequests.data(),
+}
+
+template <typename FieldType, typename FloatType, unsigned int Dim>
+void BlockFieldManager<FieldType, FloatType, Dim>::finishFieldPlan(
+  flbcomm::CommPlan<buffer_type>& plan, bool all,
+  std::vector<MPI_Request>& sendRequests, std::vector<MPI_Request>& recvRequests) {
+  if (!sendRequests.empty()) {
+    MPI_Waitall(static_cast<int>(sendRequests.size()), sendRequests.data(),
                 MPI_STATUSES_IGNORE);
   }
   for (std::size_t g = 0; g < plan.Recv.size(); ++g) {
     const flbcomm::CommGroup<buffer_type>& group = plan.Recv[g];
-    MPI_Wait(&RecvRequests[g], MPI_STATUS_IGNORE);
+    MPI_Wait(&recvRequests[g], MPI_STATUS_IGNORE);
     for (const flbcomm::CommRef& r : group.Refs) {
       _Fields[r.Block].unpackRecv(r.Comm, group.Buffer, r.Offset, all);
     }
   }
+  sendRequests.clear();
+  recvRequests.clear();
+}
+
+template <typename FieldType, typename FloatType, unsigned int Dim>
+void BlockFieldManager<FieldType, FloatType, Dim>::runFieldPlan(
+  flbcomm::CommPlan<buffer_type>& plan, bool all) {
+  std::vector<MPI_Request> sendRequests, recvRequests;
+  postFieldPlan(plan, all, sendRequests, recvRequests);
+  finishFieldPlan(plan, all, sendRequests, recvRequests);
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
@@ -1329,7 +1353,7 @@ void BlockFieldManager<FieldType, FloatType, Dim>::AllMPIIntpCommunicate(
 
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
-void BlockFieldManager<FieldType, FloatType, Dim>::NormalCommunicate() {
+void BlockFieldManager<FieldType, FloatType, Dim>::PostNormalCommunicate() {
   static constexpr unsigned int ArrayDim = FieldType::array_dim;
 #pragma omp parallel for num_threads(Thread_Num)
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
@@ -1353,8 +1377,26 @@ void BlockFieldManager<FieldType, FloatType, Dim>::NormalCommunicate() {
   }
 
 #ifdef MPI_ENABLED
-  MPINormalCommunicate();
+  assert(!_normalPosted);
+  if (!_normalPlan.Ready) initFieldPlan(false);
+  postFieldPlan(_normalPlan, false, _normalSendRequests, _normalRecvRequests);
+  _normalPosted = true;
 #endif
+}
+
+template <typename FieldType, typename FloatType, unsigned int Dim>
+void BlockFieldManager<FieldType, FloatType, Dim>::FinishNormalCommunicate() {
+#ifdef MPI_ENABLED
+  assert(_normalPosted);
+  finishFieldPlan(_normalPlan, false, _normalSendRequests, _normalRecvRequests);
+  _normalPosted = false;
+#endif
+}
+
+template <typename FieldType, typename FloatType, unsigned int Dim>
+void BlockFieldManager<FieldType, FloatType, Dim>::NormalCommunicate() {
+  PostNormalCommunicate();
+  FinishNormalCommunicate();
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
@@ -1540,7 +1582,7 @@ void BlockFieldManager<FieldType, FloatType, Dim>::Communicate(std::int64_t coun
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
-void BlockFieldManager<FieldType, FloatType, Dim>::AllNormalCommunicate() {
+void BlockFieldManager<FieldType, FloatType, Dim>::PostAllNormalCommunicate() {
   static constexpr unsigned int ArrayDim = FieldType::array_dim;
 #pragma omp parallel for num_threads(Thread_Num)
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
@@ -1564,8 +1606,26 @@ void BlockFieldManager<FieldType, FloatType, Dim>::AllNormalCommunicate() {
   }
 
 #ifdef MPI_ENABLED
-  AllMPINormalCommunicate();
+  assert(!_allPosted);
+  if (!_allPlan.Ready) initFieldPlan(true);
+  postFieldPlan(_allPlan, true, _allSendRequests, _allRecvRequests);
+  _allPosted = true;
 #endif
+}
+
+template <typename FieldType, typename FloatType, unsigned int Dim>
+void BlockFieldManager<FieldType, FloatType, Dim>::FinishAllNormalCommunicate() {
+#ifdef MPI_ENABLED
+  assert(_allPosted);
+  finishFieldPlan(_allPlan, true, _allSendRequests, _allRecvRequests);
+  _allPosted = false;
+#endif
+}
+
+template <typename FieldType, typename FloatType, unsigned int Dim>
+void BlockFieldManager<FieldType, FloatType, Dim>::AllNormalCommunicate() {
+  PostAllNormalCommunicate();
+  FinishAllNormalCommunicate();
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
