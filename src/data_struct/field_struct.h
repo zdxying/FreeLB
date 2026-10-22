@@ -144,9 +144,10 @@ class BlockFieldManager {
 
 #ifdef MPI_ENABLED
   // Coalesced plans for MPINormalCommunicate() / AllMPINormalCommunicate():
-  // one message per peer.  Same tag and ordering rules as the lattice full
-  // exchange -- a send is tagged with the receiving block's id, a receive with
-  // its own, and the refs are ordered by (receiver block, sender block).
+  // one message per peer.  Same ordering rule as the lattice full exchange --
+  // the refs are ordered by (receiver block, sender block) -- but the tags are
+  // shifted by TagBase (see initFieldPlan() in field_struct.hh) so that a field
+  // exchange can be in flight while a lattice exchange is posted.
   flbcomm::CommPlan<buffer_type> _normalPlan;
   flbcomm::CommPlan<buffer_type> _allPlan;
   void initFieldPlan(bool all);

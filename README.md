@@ -196,16 +196,22 @@ so the two sides agree without negotiating:
 - the partial (`Dir`) exchange orders the links by MPI tag.  `InitComm()`
   numbers the tags with a single counter, so a tag identifies exactly one
   logical message, and the group uses the smallest tag it contains;
-- the full / all lattice exchanges and both field exchanges tag a send with the
-  receiving block's id and a receive with its own id.  A peer can be involved
-  through several blocks, so those order the links by the
-  `(receiver block, sender block)` pair instead, which is the same pair on both
-  ends.
+- the full / all lattice exchanges tag a send with the receiving block's id and
+  a receive with its own id.  A peer can be involved through several blocks, so
+  those order the links by the `(receiver block, sender block)` pair instead,
+  which is the same pair on both ends;
+- the two field (field-manager) exchanges use the same ordering as the full
+  lattice exchange but shift the tag by `1 << 14`, so a field exchange can be in
+  flight while a lattice exchange is posted.  That split is what lets a
+  `BlockFieldManager` exchange straddle a step
+  (`PostNormalCommunicate()` / `FinishNormalCommunicate()`); it holds for
+  decompositions with fewer than 16384 blocks.
 
 The plans are built once per geometry and reset when the blocks or fields are
 rebuilt.  Their buffers live in the manager and are reused, so a step does not
 allocate.  `ApplyCellDynamicsWithHiddenComm()` shares the partial plan with
-`NormalCommunicate()`.
+`NormalCommunicate()`; its `CommMode` template argument selects the full or all
+plan instead, so the same hidden schedule drives all three lattice exchanges.
 
 The level-filtered overloads (`NormalCommunicate(count)` and friends, used by
 the adaptive-mesh sub-cycling) still post one message per communicator.

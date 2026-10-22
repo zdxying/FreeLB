@@ -705,10 +705,11 @@ void BlockFieldManager<FieldType, FloatType, Dim>::forEach(
 #ifdef MPI_ENABLED
 
 // Build the coalesced plan for MPINormalCommunicate() (all == false) or
-// AllMPINormalCommunicate() (all == true).  Same rules as the lattice full
-// exchange: a send is tagged with the receiving block's id, a receive with its
-// own, and the refs are keyed by (receiver block, sender block), which is the
-// same pair on both ends and unique per link.
+// AllMPINormalCommunicate() (all == true).  Same ordering rule as the lattice
+// full exchange: the links are keyed by (receiver block, sender block), which
+// is the same pair on both ends and unique per link.  The tag is that block id
+// (a send uses the receiving block's id, a receive its own) shifted by TagBase,
+// so this plan can be in flight while a lattice exchange is pending.
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::initFieldPlan(bool all) {
   flbcomm::CommPlan<buffer_type>& plan = all ? _allPlan : _normalPlan;
@@ -718,11 +719,21 @@ void BlockFieldManager<FieldType, FloatType, Dim>::initFieldPlan(bool all) {
     return send ? comm.MPIComm.Sends : comm.MPIComm.Recvs;
   };
   // Field exchanges use their own tag range so that a field exchange may be
-  // in flight while a lattice exchange is posted (the hidden step).  The
-  // lattice dir tags are a small counter and the full/all tags are block ids,
-  // so 1 << 14 keeps the three ranges apart for any realistic decomposition
-  // (block ids and communicator counts below 16384; MPI guarantees a tag upper
-  // bound of at least 32767).
+  // in flight while a lattice exchange is posted (the hidden step): both are
+  // then pending on MPI_COMM_WORLD, and MPI matches on (communicator, source,
+  // tag) alone, so the tag ranges must not overlap on a shared peer.
+  //
+  // The three lattice exchanges tag from below: the dir plan uses the tag
+  // counter of InitComm(), the full/all plans use the bare block id, and both
+  // take the smallest tag of each peer group (see buildGroups()).  The field
+  // tags therefore start at TagBase, which must stay above every lattice tag.
+  //
+  // TagBase = 1 << 14 covers block ids and dir tag counters below 16384, which
+  // is far beyond the decompositions this code is built for (a 1<<14 block grid
+  // is 268M blocks in 3D).  It is NOT a guarantee for arbitrary sizes: a
+  // decomposition with more than 16384 blocks pushes the field tag past the
+  // 32767 that MPI only guarantees as a minimum for MPI_TAG_UB.  Raise TagBase
+  // if that ever becomes a real configuration.
   static constexpr int TagBase = 1 << 14;
   auto collect = [&](bool send) {
     std::vector<flbcomm::CommRef> refs;
