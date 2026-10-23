@@ -24,6 +24,7 @@
 
 #include <vector>
 
+#include "utils/nbr_direction.h"
 #include "parallel/mpi_manager.h"
 #include "utils/alias.h"
 // getIntpWeight<T, Dim>() interpolation weights (also used by data_struct/field.h)
@@ -36,25 +37,9 @@
 #endif
 
 
-// neighbor block direction relative to current block
-enum NbrDirection : std::uint8_t {
-  // not a neighbor
-  NONE = 0,
-  // x-negative
-  XN = 1,
-  // x-positive
-  XP = 2,
-  // y-negative
-  YN = 4,
-  // y-positive
-  YP = 8,
-  // z-negative
-  ZN = 16,
-  // z-positive
-  ZP = 32
-};
+// NbrDirection lives in utils/nbr_direction.h (geometry-level concept)
 
-NbrDirection getOpposite(NbrDirection direction) {
+inline NbrDirection getOpposite(NbrDirection direction) {
   std::uint8_t opp{};
   if (util::isFlag(direction, NbrDirection::XN)) {
     opp |= NbrDirection::XP;
@@ -245,7 +230,7 @@ NbrDirection getEdgeNbrDirection(int edge) {
 }
 
 // refer to int BasicBlock<T, D>::whichFace()
-NbrDirection getFaceNbrDirection(int face) {
+inline NbrDirection getFaceNbrDirection(int face) {
   if (face == -1) {
     return NbrDirection::NONE;
   }
@@ -312,7 +297,7 @@ NbrDirection getNbrDirection(const AABB<T, D>& refAABB, const AABB<T, D>& nbrAAB
   return static_cast<NbrDirection>(direction);
 }
 
-std::vector<int> getCornerIdxFromNbr(std::vector<std::size_t>& cornerId, const std::vector<std::size_t>& allcornerIdx, const std::vector<NbrDirection>& nbrdirs) {
+inline std::vector<int> getCornerIdxFromNbr(std::vector<std::size_t>& cornerId, const std::vector<std::size_t>& allcornerIdx, const std::vector<NbrDirection>& nbrdirs) {
   std::vector<int> corners{};
   const int size = allcornerIdx.size();
   cornerId.clear();

@@ -34,20 +34,23 @@ This code is written in C++ for clarity and efficiency, methods of LB and CA are
 FreeLB modules: a simulation `.cpp` normally needs only these two includes (see
 `examples/cavity3d`).  Covered: the core single-phase LBM path, free surface
 (`lbm/freeSurface.h`), STL geometry to field (`offLattice/marchingCube.h(.hh)`),
-the BlockLattice-based CA solidification (`ca/zhu_stefanescu*.h(.hh)`, used by
+the BlockLattice-based CA solidification (`ca/zhu_stefanescu2d.h(.hh)`, used by
 `examples/cazsblock2d` / `examples/cazsAref2d`), `io/plot_writer.h` and
 `utils/field_checksum.h`.
 
-The **legacy PopLattice path** is not usable through the umbrella:
-`data_struct/lattice.hh` (the PopLattice/RhoLattice method definitions),
-`lbm/buoyancy.h` and `lbm/cell_dynamics.h` (a dead header with zero consumers)
+The **legacy PopLattice path** is not usable through the umbrella.  Its headers
 are not wrapped, so legacy simulations include them directly
-(`examples/legacy/*`).  What still reaches the umbrella is declaration-only:
-`data_struct/lattice.h` and the PopLattice-based `CA::ZhuStefanescu2D/3D` class
-definitions arrive transitively through `ca/zhu_stefanescu*.h`, which the active
-BlockLattice CA path needs, and the unused `legacy::` schemes come with
-`lbm/collision.h`.  All of it is pending removal together with
-`examples/legacy/`.
+(`examples/legacy/*`): `data_struct/lattice.h(hh)` (the PopLattice/RhoLattice
+declarations and method definitions), `lbm/buoyancy.h`, the unused
+`legacy::` BGK schemes in `lbm/legacy_collision.h`, and the PopLattice-path
+`CA::ZhuStefanescu2D/3D` in `ca/zhu_stefanescu2d_legacy.h(hh)` and
+`ca/zhu_stefanescu3d_legacy.h(hh)`.  `lbm/cell_dynamics.h` is a dead header
+with zero consumers.
+
+The umbrella therefore reaches neither `data_struct/lattice.h(hh)` nor
+`ca/zhu_stefanescu3d.h(hh)`; the active BlockLattice CA path
+(`ca/zhu_stefanescu2d.h(hh)`) no longer pulls in the PopLattice declarations.
+The legacy path is pending removal together with `examples/legacy/`.
 
 Every header is self-contained (compiles on its own).  Two dead headers with
 zero references, `data_struct/tree.h` and `utils/exception.h`, were removed

@@ -29,8 +29,8 @@
 
 // Thread_Num
 #include "head.h"
-// MPI_RANK(x), mpi().getSize()
-#include "parallel/mpi_manager.h"
+// MPI_RANK(x), flb::size()
+#include "utils/mpi_macros.h"
 
 // timer and counters
 
@@ -97,7 +97,7 @@ struct Timer : public Counter {
     std::cout << "MLUPs/Thread:  " << MLUPs / Thread_Num << std::endl;
 #endif
 #ifdef MPI_ENABLED
-    std::cout << "MLUPs/Process: " << MLUPs / mpi().getSize() << std::endl;
+    std::cout << "MLUPs/Process: " << MLUPs / flb::size() << std::endl;
 #endif
   }
 

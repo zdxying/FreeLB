@@ -25,6 +25,9 @@
 #include "geometry/basic_geometry.h"
 #include "io/block_reader.h"
 
+// Communicator member
+#include "parallel/communicator.h"
+
 #include "data_struct/voxel_map.h"
 // basic block 2d structure, BasicBlock stores the original AABB and index AABB(not
 // extended)
