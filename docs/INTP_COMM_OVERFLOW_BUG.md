@@ -225,3 +225,94 @@ properly"。这条与本 bug 是两件事，不要混在一起。
   `tests/block/amr_comm` 承担。
 - `intp-count` 在 `amr_comm` 里仍然是红的（同一个越界），所以没有加入通过集。
   修掉几何之后把它加回去。
+
+## 12. 范围界定：只有 Intp，只在不同粗细之间
+
+用独立探针扫了 8 个 2D 几何与 3 个 3D 几何的**全部**通信列表，逐项比对索引
+与其所属块的 `N`（`scan2.cpp` / `scan3d.cpp`，未进仓库）：
+
+| 通信 | 2D | 3D |
+| --- | --- | --- |
+| 同层级 `Comm.Comms`（含 corner comm） | 0 越界 | 未测（同构） |
+| `AverComm`（跨级，细→粗） | 0 越界 | 0 越界 |
+| `IntpComm`（跨级，粗→细） | **有越界** | **有越界** |
+
+代表性样本（每类列表记为 `[对数: 源侧越界/目的侧越界]`）：
+
+```
+2D lv1 island, inset      intp[524:src66/dst69]
+2D lv2, at corner         intp[912:src0/dst235]
+2D lv3, inset             intp[396:src103/dst2]
+3D lv2 inset              intp[201248:src16900/dst17554]
+3D lv2 corner             intp[158384:src0/dst27466]
+```
+
+为什么是这个形状：
+
+- **同层级**走 `getCellIdx` + `ExcludeCornerIdx`，两侧同一套 AABB 取交，边界
+  由几何保证；**Aver** 走 `getCellIdx` + `getRefinedCellIdx`，同样如此。
+- 只有 **Intp** 绕开几何库手工算索引（`AddtoSharedIntpComm`），为凑够 4/8 个
+  插值源点而**无条件**做 `+1`。两条失效条件必须同时成立：细块 base 被域边界
+  裁剪，且交集落在细块最后一行/列——此时 `+1` 恰好落到 `ny`/`nx`，越界一个元素。
+  这也解释了 inset 配置源侧、目的侧都中招，而 corner 配置只有目的侧中招。
+
+> 排查提示：探针里必须用 `geo.getBlock(findBlockIndex(id))` 而不是
+> `geo.getBlock(id)`。后者按容器下标取块，block 顺序与 id 不一致时会报假阳性
+> （我第一版就踩了这个坑，同层级一度被误判为越界）。
+
+修复计划见 §13。**本文先只给范围与方案，不动代码。**
+
+## 13. 修复计划
+
+目标：**消除越界索引，同时不改动任何本来合法的索引。** 后者是硬约束——改动
+合法索引会改变数值，而现在的数值建立在"会写坏堆"之上；应先修 bug、拿到干净
+基线，再讨论数值。
+
+### 13.1 改法
+
+`AddtoSharedIntpComm` 的意图是：对交集里每个粗单元，在细块上取 2×2（3D 2×2×2）
+邻域，产出 4（3D 8）个模板，每个 = 4（3D 8）个粗源 + 1 个细目的单元。它算
+
+```cpp
+Fid  = (iy*2 + startFy) * nx + ix*2 + startFx;
+Fid_ = Fid + nx;                       // +y；3D 还有 +z 及组合
+```
+
+`iy*2 + startFy` 可以等于 `ny-1`，于是 `+nx` 越过块尾。
+
+**改法**：给"细单元坐标"加一层钳制——越界时替换为块内同一行/列的最后一个
+单元，而不是越界地址。语义是"该模板在边界处退化为取边单元"，与 `Aver` 在粗块
+边界用 `getExtBlock` 取 halo 同源。
+
+**为什么不在消费侧跳过**：`checkCellIndex()` 已经做到"报告而不静默"。若跳过，
+`popIntpCommunicate` 会少写一个细单元——那是真正的数值改变，且无法与"几何本来
+就不要求这个单元"区分。修在构造侧可以解释、可以测。
+
+### 13.2 步骤
+
+| Phase | 内容 | 门禁 |
+| --- | --- | --- |
+| R1 | 探针入库：`tests/block/comm_index`，8 个 2D + 3 个 3D 配置，`CHECK_EQ(badSrc,0)` / `CHECK_EQ(badDst,0)` | 修复前 FAIL（记录越界数），证明测试确实覆盖 |
+| R2 | 修 2D `AddtoSharedIntpComm`：四个 `Fid*` 过钳制 | `comm_index` + `amr_comm` PASS |
+| R3 | 修 3D 同函数：八个 `Fid*`（`+x/+y/+z` 及全部组合） | 同上；3D 三种配置都要覆盖 |
+| R4 | `amr_comm` 把 `intp-count` 加回 `modes[]`，删掉排除说明 | 475 → 约 520 项全绿 |
+| R5 | `cavref2d` 取新基线（能跑完、不崩溃、末帧稳定） | 新旧 sha256 都记录，说明必然不同 |
+
+门禁最后要跑 `bash tests/run_tests.sh`：预期 **19 PASS / 0 FAIL / 0 SKIP**
+（`comm_index` 使计数再 +1，`AGENTS.md` §10 同步更新）。
+
+### 13.3 风险
+
+| 风险 | 处置 |
+| --- | --- |
+| 钳制误改本来合法的索引 | 只在超界时替换；`comm_index` 里加一条：修前修后的"合法索引集合"必须逐项相同 |
+| 3D 漏掉某个 `+z` 组合 | 3D 走 `comm_index` 的三种配置；但 **`amr_comm` 只有 2D，3D 的 Intp 仍无数值门禁**，报告里要写明 |
+| `cavref2d` 数值改变 | 预期如此：从"写坏堆"变成"正确插值"，不算回归；两组 sha256 都留档 |
+| `checkCellIndex` 变成死代码 | 保留，作为几何侧再次回归的护栏 |
+
+### 13.4 不做
+
+- 不把 Intp 迁到 `CommPlan`。
+- 不动 `Aver`（探针证明安全）。
+- 不改 `checkCellIndex` 的"报告 + `exit(1)`"行为。
+- 不修 `cazsAref2d` 的 `LoadBalancing` 崩溃（独立问题，见 §9）。
