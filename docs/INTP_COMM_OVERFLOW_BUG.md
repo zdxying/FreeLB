@@ -1,11 +1,26 @@
-# Intp 通信在细块上边界越界写（bug 记录）
+# 跨级通信的已知缺陷（Intp 越界、MPI 收发布局、cazsAref2d 启动）
 
-状态：已定位，未修复｜发现：2026-10-24｜影响：`cavref2d`、任何"细块 base 被域边界裁剪"的 AMR 算例
+状态：本地 Intp 越界**已修**（§13，`tests/block/comm_index` 守护）；
+MPI 的 Intp/Aver 收发布局**未修**（§14、§15）｜更新：2026-10-24
 
-> 本文只记录这个 bug 本身：现象、复现、根因、证据、影响范围。
-> 修复方案尚未决定，`cavref2d` 的数值会因为修它而改变，需要作者拍板。
+> 本文记录跨级（粗↔细）通信里发现的一组缺陷：现象、复现、根因、实测证据、
+> 影响范围，以及已修/未修的边界。读之前先看 §0 的结论表。
+>
+> 已修部分有测试守护；未修部分都需要先定语义（见 §14.5、§15.4），属于设计判断
+> 而非补丁。
 
-## 0. 一句话
+## 0.0 结论一览
+
+| 缺陷 | 范围 | 状态 | 守护 |
+| --- | --- | --- | --- |
+| Intp 索引越界（本地） | 2D/3D 几何 | **已修** | `tests/block/comm_index`（103 万对 stencil） |
+| `cavref2d` 堆破坏 | 本地 Intp | **已修** | 同上；`amr_comm` 回归 475 项 |
+| MPI Intp 收发布局不一致 | MPI 路径 | 未修 | 无（`intp-count` 排除在 `amr_comm` 外） |
+| `cazsAref2d` 未 init MPI | 示例 | **已修** | 无自动测试 |
+| `cazsAref2d` Aver 长度不符 | 示例 + `SharedComm` | 未修 | 无 |
+| `cazsblock2d` 未 init MPI | 示例 | 未修 | 无 |
+
+## 0. 一句话（指 §11 之前记录的原始缺陷，现已修复）
 
 `AddtoSharedIntpComm()` 构造粗→细插值模板时无条件地在**细块索引**上 +1
 （`Fid + 1`、`Fid + block.getNx()`），当粗块与细块的交集贴着细块上边界时，这个 +1
@@ -408,3 +423,96 @@ MPI 就会报长度错误，所以实际表现是整轮失败。
 3. 3D 版（`block_geometry3d.hh` 的 `InitMPIIntpComm`）同构，一并改。
 4. 验证：把 `intp-count` 加回 `amr_comm`，单 rank 参照与双 rank 必须逐位一致。
    若两者本就用了不同的粗单元集合，需先让本地路径也走同一套枚举。
+
+## 15. `cazsAref2d` 的启动阻塞：一串前后相继的问题
+
+这一节记录让 `examples/cazsAref2d` 在 MPI 下真正跑起来时依次撞到的障碍。
+逐个修才能推进，所以按顺序记，避免重复排查。
+
+### 15.1 已修：`LoadBalancing()` 段错误
+
+- **现象**：`mpirun -np 1/2` 都在
+  `BlockGeometryHelper2D<double>::LoadBalancing`（`block_geometry2d.hh:1418`）段错误。
+- **根因**：`main()` 是无参的 `int main()`，**从未调用 `mpi().init()`**。
+  `MpiManager::numTasks` 保持未初始化值（调试器里是 0），而
+  `LoadBalancing(int ProcessNum = mpi().getSize())` 用它 `resize` `BlockIndex`，
+  随后 `BlockIndex[0].push_back(...)` 访问空 vector。
+- **修法**：`main(int argc, char* argv[])` + 开头 `mpi().init(&argc, &argv)`，
+  与 `cavref2d` / `dambreak2d` 一致。
+- **提交**：`[fix] cazsAref2d: initialise MPI before building the geometry`。
+- **注意**：`examples/cazsblock2d`（`cazsblock2d.cpp:167`）是同样的
+  `int main()`，同样没 init，**未修**。
+
+### 15.2 未修：`AddtoSharedAverComm` 的收发长度对不上
+
+修好 15.1 后，程序在构建几何时退出：
+
+```
+[SharedComm]: recvs and sends size not match: recvs=10 sends=72 ratio=7.2
+```
+
+（`src/parallel/communicator.h` 的 `setRecvSendIdx`，只接受 1:1 / 1:4 / 1:8。）
+
+实测几何（`Ni=Nj=200`、`Cell_Len`、`BlockCellNx=20`、`seedcavity` 半径 10 格、
+该区域 `refine()` 调了两次）：
+
+```
+self  lv0 42x42  min=(0.079,0.119) max=(0.121,0.161)   vox=0.001
+extx      同 self
+nbr   lv1 22x62  min=(0.1095,0.0895) max=(0.1205,0.1205) vox=0.0005
+nbrbase    min=(0.11,0.09)  max=(0.12,0.12)
+nCblk lv0 11x31  min=(0.1095,0.0895) max=(0.1205,0.1205)
+```
+
+**根因**：`AddtoSharedAverComm` 里两次 `getCellIdx` 用了不同的块坐标系——
+
+```cpp
+block.getCellIdx(baseblock_extx, nblock->getBaseBlock(), Recvs);    // self 帧  -> 10
+nCblock.getCellIdx(nblock->getBaseBlock(), baseblock_extx, VSends); // nCblk 帧 -> 18
+```
+
+`nCblk` 是 `nbr` 粗化后的虚拟块（11×31），`baseblock_extx` 却是 `self` 的坐标域
+（42×42 @0.001）。**在 `nCblk` 的坐标系里去和 `self` 尺度的 AABB 取交**，得到的
+18 个粗单元与 `self` 侧的 10 个没有 1:4 关系。
+
+细块 22×62 与粗块 42×42 的形状差异过大，是这个配置病态的根源：一个方向上
+细块只覆盖 22 / 62 的窄条，另一个方向上又比粗块高。
+
+### 15.3 试过但**错误**的写法（勿重复）
+
+让 `VSends` 从 `Recvs` 派生（`loc / 2` 映射到 `nCblk` 索引）：
+
+```cpp
+for (std::size_t rid : Recvs) {
+  const Vector<int, 2> loc = block.getLoc(rid);
+  VSends.push_back(cy * nCblock.getNx() + cx);   // cx = loc[0]/2, cy = loc[1]/2
+}
+```
+
+**能跑完 200 步并打印 "Calculation Complete!"，但它是错的**：插桩显示
+`recvs=10 bad=10 nCblk=11x31`——10 个映射全部落在 `nCblk` 之外。跑通只是因为
+越界索引恰好没触发崩溃，是假阳性。**这个写法没有提交。**
+
+> 教训：这个例子里"能跑完"不等于"正确"，必须同时验证索引合法性
+> （做法见 `tests/block/comm_index`）。
+
+### 15.4 待决策
+
+要继续，得先回答：**当细块与粗块的交集形状不是 1:4 的整数倍时，Aver 的粗单元
+枚举应以哪一侧为准？**
+
+- 以接收端（`self` 帧）为准：`VSends` 必须由 `Recvs` 决定，但要解决
+  `nCblk` 帧与 `self` 帧的尺度换算（`nCblk` 是 `nbr` 粗化 1 级，而 `self` 的
+  `baseblock_extx` 在 `self` 自己的帧里）。
+- 改 `setRecvSendIdx` 支持任意比例：**会改变通信协议**，影响所有走
+  `SharedComm` 的路径。
+- 认定该 `.ini` 的几何本身不合理，先改成规整配置（细块形状与粗块匹配）再谈代码。
+
+选项三最省事，但可能掩盖真问题。
+
+### 15.5 相关
+
+- 15.2 与 §14 是同一类问题的两种表现：**两侧对"哪些单元参与跨级通信"的定义不一致**。
+  §14 在 Intp 的 MPI 路径，15.2 在 Aver 的本地路径（`SharedComm`）。
+- `tests/block/comm_index` 目前不覆盖 `SharedComm` 的构造（它只扫已构建的
+  列表）；如果将来修 15.2，应把 `setRecvSendIdx` 的调用比例也纳入检查。
