@@ -8,7 +8,7 @@
 // and on two ranks, and require the per-block checksums to match exactly.
 //
 // The geometry is deliberately not refblock's: that one produces blocks with a
-// 22-row extent whose Intp list runs one row past the end (see
+// 22-row extent whose Intp list used to run one row past the end (see
 // docs/INTP_COMM_OVERFLOW_BUG.md), so it would only test the bounds check.
 // Here every block is square-ish and the refined region is inset, which keeps
 // the target on "does the exchange move the right values".
@@ -18,11 +18,27 @@
 //   field-count                             level-filtered field exchange
 //   aver-count                              fine -> coarse population conversion
 //
-// `intp-count` is NOT here: the geometry builds its recv list one element past
-// the end of a block that has a coarse neighbour along its boundary, so the
-// exchange would trip the bounds check in flbcomm::checkCellIndex() rather than
-// test anything.  That is a known, unfixed defect -- see
-// docs/INTP_COMM_OVERFLOW_BUG.md.  Add the mode back when the geometry is fixed.
+// `intp-count` is NOT here, and the reason is not a one-line fix.  Two
+// independent defects sit behind it:
+//
+//   1. the geometry used to build an Intp recv list one element past the end
+//      of a block (fixed in the geometry; tests/block/comm_index now guards it);
+//   2. the MPI Intp exchange itself does not agree on a message length.  The
+//      sender (InitMPIIntpComm) enumerates the overlap as
+//      baseBlock() n coarseBlock.getExtBlock(2) -- 264 coarse cells for the
+//      block-0/block-2 pair below -- while the receiver enumerates it as
+//      coarsenedBlock() n coarseBlock -- 65 coarse cells for the same pair.
+//      The two counts differ, so the posted and expected buffer sizes differ
+//      (2376 vs 2340 bytes) and MPI reports a heap overflow on receipt.
+//
+// Point 2 is a design disagreement, not an index slip: the two sides do not
+// mean the same thing by "the coarse cells that take part in the
+// interpolation".  Deciding which one is right needs a statement about whether
+// the stencil may read coarse cells outside the coarse block.  Until then this
+// mode cannot be gated, because the single-rank reference (which uses the local
+// exchange) and the two-rank run do not enumerate the same set and a mismatch
+// would not distinguish "fixed" from "both changed".  See
+// docs/INTP_COMM_OVERFLOW_BUG.md §14.
 //
 // Built with mpic++ (see Makefile).  The parent re-launches itself with
 // MPI_Comm_spawn, the same way plain_comm_mpi and checkpoint_decomp do.

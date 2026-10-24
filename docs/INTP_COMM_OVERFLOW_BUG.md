@@ -316,3 +316,95 @@ Fid_ = Fid + nx;                       // +y；3D 还有 +z 及组合
 - 不动 `Aver`（探针证明安全）。
 - 不改 `checkCellIndex` 的"报告 + `exit(1)`"行为。
 - 不修 `cazsAref2d` 的 `LoadBalancing` 崩溃（独立问题，见 §9）。
+
+## 14. MPI 的 Intp 交换：收发两侧对不上（未修，设计层）
+
+§13 的索引钳制已经完成（提交 `[fix] geometry: keep the Intp stencil inside
+its block`），`tests/block/comm_index` 覆盖 2D/3D 共 11 个几何、约 103 万对
+stencil，本地路径不再产生越界索引。**但 MPI 的 Intp 交换仍然不工作**，这是
+第二个、独立的缺陷，性质不同。
+
+### 14.1 症状
+
+把 `intp-count` 加回 `tests/block/amr_comm` 跑双 rank，单 rank 通过、双 rank 崩：
+
+```
+==...==ERROR: AddressSanitizer: heap-buffer-overflow
+WRITE of size 19008 ... 0 bytes after 18720-byte region
+    #12 BlockLattice::mpiAverIntpSet        block_lattice.hh:654
+    #13 BlockLatticeManager::MPIInterpolateCommunicate  block_lattice.hh:1293
+```
+
+### 14.2 实测数字
+
+2D、64×64、16 格块、中央 2 级加密、2 rank、5 块：
+
+| 角色 | 块对 | `Cells.size()` | 缓冲区字节 | `Cells` 元素含义 |
+| --- | --- | --- | --- | --- |
+| SEND | 0 → 2 | 1056 | 2376 | 由一个粗单元展开的 4 个粗源（264 个粗单元） |
+| SEND | 1 → 2 | 1040 | 2340 | 260 个粗单元 |
+| SEND | 3 → 2 | 1040 | 2340 | 260 个粗单元 |
+| SEND | 4 → 2 | 1024 | 2304 | 256 个粗单元 |
+| RECV | 2 ← 0 | 260 | 2340 | 每个元素一个**细**单元 |
+| RECV | 2 ← 1 | 256 | 2304 | 每个元素一个**细**单元 |
+
+发送缓冲按 `Cells.size() / (2^Dim) * q` 分配，接收缓冲按 `Cells.size() * q`，
+而两侧 `Cells` 的元素含义不同（粗 vs 细），所以尺寸对不上。
+
+只有 `0 → 2` 这对长度不符（发送 2376、接收 2340，差 36 字节）；其余三对
+（`1 → 2`、`3 → 2`、`4 → 2`）发送与接收恰好都是 2340/2340、2340/2304、2304/0，
+看起来一致纯属巧合（两端元素含义不同却凑出相同字节数）。只要有一对不符，
+MPI 就会报长度错误，所以实际表现是整轮失败。
+
+### 14.3 根因：两侧枚举的不是同一个粗单元集合
+
+| | 代码位置 | 交集 | 本算例所得粗单元数 |
+| --- | --- | --- | --- |
+| 接收端 | `InitMPIIntpComm`，`Cblock.getCellIdx(block, nbaseblock, VRecvs)` | 细块 self ∩ 粗块 base，映射到细块的**粗化坐标系** | **65** |
+| 发送端 | 同函数，`getIntersection(baseblock, nbaseblock.getExtBlock(2))` | 细块 base ∩ 粗块**外扩 2 层** | **66** |
+
+`ext2` 的外扩是为了让 `-1` 偏移的插值模板在粗块外侧还有源点；接收端用的却
+是不外扩的交集。**两侧对"哪些粗单元参与插值"的定义不一致**，所以消息长度天然
+对不上。
+
+### 14.4 试过的三种对齐写法（都失败，别重复）
+
+| 尝试 | 结果 |
+| --- | --- |
+| 去掉发送端 `startC - 1` 的偏移 | 仍是 264/66 vs 260/65，差值不变 |
+| 发送端用 `nbaseblock` 代替 `getExtBlock(2)` | 发送端变 **0** |
+| 发送端改用接收端的 `Cblock.getCellIdx(block, nbaseblock, ...)` | 部分块变 0，部分变 128（应为 65） |
+
+第三种失败得最说明问题：即使换成"同一个交集表达式"，两侧的坐标所属块不同
+（接收端的 `VRecvs` 在细块的粗化帧里，发送端的 `Cid0` 在细块自己的帧里，
+两者尺度差 2 倍），不是换个参数就能对齐。
+
+### 14.5 为什么判断是"设计问题"而不是"再改几行"
+
+要决定哪一侧对，得先回答一个语义问题：**插值模板在粗块边界之外，是否允许、
+是否应该有源点？**
+
+- 若允许（要让模板在边界处仍有完整的 2×2 支撑），发送端得多发一圈，接收端也
+  必须按同样的外扩收集——两侧一起改。
+- 若不允许（边界处退化为取边单元，与 §13 的钳制一致），发送端不应外扩——但
+  那样 `-1` 偏移的模板在粗块最小角上会取到粗块外的索引。
+
+这个问题在本地路径里被 §13 的钳制**掩盖**了（钳制后总是取块内边单元），所以
+本地能跑、MPI 不能。选哪条路会改变数值，需要作者定。
+
+### 14.6 当前处置
+
+- `tests/block/amr_comm` 的 `intp-count` 保持排除，注释里写明两条缺陷与实测数字。
+- `checkCellIndex()` 只覆盖本地路径；MPI 路径的症状是 MPI 层报 heap overflow。
+- 这条路径**从未被任何算例实际使用**：`cazsAref2d` 编译通过后仍在
+  `LoadBalancing` 崩（§9），`cavref2d` 是单进程（走本地路径），`amr_comm`
+  历史上把 `intp-count` 排除。也就是说 MPI + Intp 至今是死代码。
+
+### 14.7 将来要修时的入口
+
+1. 先定 §14.5 的语义（外扩 or 钳制），并写进 `docs/`。
+2. 按该语义同时改 `InitMPIIntpComm` 的收发两侧，保证同一块对的两个
+   `Cells.size()` 满足 `send == recv`。
+3. 3D 版（`block_geometry3d.hh` 的 `InitMPIIntpComm`）同构，一并改。
+4. 验证：把 `intp-count` 加回 `amr_comm`，单 rank 参照与双 rank 必须逐位一致。
+   若两者本就用了不同的粗单元集合，需先让本地路径也走同一套枚举。
