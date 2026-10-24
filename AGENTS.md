@@ -225,10 +225,10 @@ with `MPI_Comm_spawn` (NULL-terminated `argv`) and needs a launcher entry in
 | --- | --- |
 | `docs/`, `README.md` | commands and links in the text resolve |
 | one example, test, or local fix | that target builds and runs |
-| `src/` (not CUDA/MPI/IO) | `make test-cpu` (15 PASS / 2 SKIP) or `make test` (17 PASS) |
-| `src/parallel`, MPI paths | above + `block/plain_comm_mpi`, `block/refblock`, `block/checkpoint_decomp`, `feature/hidden_comm` |
+| `src/` (not CUDA/MPI/IO) | `make test-cpu` (16 PASS / 2 SKIP) or `make test` (18 PASS) |
+| `src/parallel`, MPI paths | above + `block/plain_comm_mpi`, `block/refblock`, `block/amr_comm`, `block/checkpoint_decomp`, `feature/hidden_comm` |
 | numerics, boundaries, equilibrium | above + `regression/cavity2d`, checksum change explained |
-| CUDA, FP16, containers | `make test` 17/17, plus a manual `make FP16=1` run of `tests/cuda/checkpoint` |
+| CUDA, FP16, containers | `make test` 18/18, plus a manual `make FP16=1` run of `tests/cuda/checkpoint` |
 | checkpoint / restart | `feature/checkpoint`, `block/checkpoint_decomp`, `cuda/checkpoint` |
 | headers, includes | `tools/check_headers.sh` |
 | `make.mk`, xcore, `tools/cse` | root `make`, then an example with and without xcore |
