@@ -1204,127 +1204,54 @@ void BlockGeometry3D<T>::AddtoSharedIntpComm(std::vector<SharedComm> &Comms, Blo
   // (8 + 1) * 8
   SendRecvs.reserve(CNx*CNy*CNz*72);
 
-  std::size_t XY = block.getNx() * block.getNy();
-  std::size_t nXY = nblock->getNx() * nblock->getNy();
+  // The eight stencils read a 2x2x2 coarse neighbourhood and write one fine
+  // cell: the base one, then the shifts along +x, +y, +z and their
+  // combinations (see getIntpWeight<D>()).
+  //
+  // Every coordinate is clamped to its own block.  The intersection can end on
+  // the block's last row/column/plane, and then the +1 in that direction lands
+  // one cell past the end -- that index used to address memory belonging to
+  // another block.  The +1 also wrapped around a row end (a legal but wrong
+  // cell), which clamping fixes too: a stencil that reaches the boundary now
+  // reads the boundary cell.
+  const int Cnx = nblock->getNx(), Cny = nblock->getNy(), Cnz = nblock->getNz();
+  const int Fnx = block.getNx(), Fny = block.getNy(), Fnz = block.getNz();
+  auto coarseIdx = [&](int cx, int cy, int cz) {
+    cx = cx < 0 ? 0 : (cx >= Cnx ? Cnx - 1 : cx);
+    cy = cy < 0 ? 0 : (cy >= Cny ? Cny - 1 : cy);
+    cz = cz < 0 ? 0 : (cz >= Cnz ? Cnz - 1 : cz);
+    return (static_cast<std::size_t>(cz) * Cny + cy) * Cnx + cx;
+  };
+  auto fineIdx = [&](int fx, int fy, int fz) {
+    fx = fx < 0 ? 0 : (fx >= Fnx ? Fnx - 1 : fx);
+    fy = fy < 0 ? 0 : (fy >= Fny ? Fny - 1 : fy);
+    fz = fz < 0 ? 0 : (fz >= Fnz ? Fnz - 1 : fz);
+    return (static_cast<std::size_t>(fz) * Fny + fy) * Fnx + fx;
+  };
+
   for (int iz = 0; iz < CNz; ++iz) {
     for (int iy = 0; iy < CNy; ++iy) {
       for (int ix = 0; ix < CNx; ++ix) {
-        // original
-        std::size_t Cid0 = (iz + startCz) * nXY + (iy + startCy) * nblock->getNx() + ix + startCx;
-        std::size_t Cid1 = Cid0 + 1;
-        std::size_t Cid2 = Cid0 + nblock->getNx();
-        std::size_t Cid3 = Cid2 + 1;
-        std::size_t Cid4 = Cid0 + nXY;
-        std::size_t Cid5 = Cid4 + 1;
-        std::size_t Cid6 = Cid4 + nblock->getNx();
-        std::size_t Cid7 = Cid6 + 1;
-        std::size_t Fid = (iz * 2 + startFz) * XY + (iy * 2 + startFy) * block.getNx() + ix * 2 + startFx;
-
-        // shift 1 voxel along +x direction
-        std::size_t Cid0_x = Cid0 + 1;
-        std::size_t Cid1_x = Cid1 + 1;
-        std::size_t Cid2_x = Cid2 + 1;
-        std::size_t Cid3_x = Cid3 + 1;
-        std::size_t Cid4_x = Cid4 + 1;
-        std::size_t Cid5_x = Cid5 + 1;
-        std::size_t Cid6_x = Cid6 + 1;
-        std::size_t Cid7_x = Cid7 + 1;
-        std::size_t Fid_x = Fid + 1;
-
-        // shift 1 voxel along +y direction
-        std::size_t Cid0_y = Cid0 + nblock->getNx();
-        std::size_t Cid1_y = Cid1 + nblock->getNx();
-        std::size_t Cid2_y = Cid2 + nblock->getNx();
-        std::size_t Cid3_y = Cid3 + nblock->getNx();
-        std::size_t Cid4_y = Cid4 + nblock->getNx();
-        std::size_t Cid5_y = Cid5 + nblock->getNx();
-        std::size_t Cid6_y = Cid6 + nblock->getNx();
-        std::size_t Cid7_y = Cid7 + nblock->getNx();
-        std::size_t Fid_y = Fid + block.getNx();
-
-        // shift 1 voxel along +z direction
-        std::size_t Cid0_z = Cid0 + nXY;
-        std::size_t Cid1_z = Cid1 + nXY;
-        std::size_t Cid2_z = Cid2 + nXY;
-        std::size_t Cid3_z = Cid3 + nXY;
-        std::size_t Cid4_z = Cid4 + nXY;
-        std::size_t Cid5_z = Cid5 + nXY;
-        std::size_t Cid6_z = Cid6 + nXY;
-        std::size_t Cid7_z = Cid7 + nXY;
-        std::size_t Fid_z = Fid + XY;
-
-        // 0
-        SendRecvs.insert(SendRecvs.end(), {Cid0, Cid1, Cid2, Cid3, Cid4, Cid5, Cid6, Cid7});
-        SendRecvs.push_back(Fid);
-
-        // 1
-        SendRecvs.insert(SendRecvs.end(), {Cid0_x, Cid1_x, Cid2_x, Cid3_x, Cid4_x, Cid5_x, Cid6_x, Cid7_x});
-        SendRecvs.push_back(Fid_x);
-
-        // 2
-        SendRecvs.insert(SendRecvs.end(), {Cid0_y, Cid1_y, Cid2_y, Cid3_y, Cid4_y, Cid5_y, Cid6_y, Cid7_y});
-        SendRecvs.push_back(Fid_y);
-
-        // 3
-        std::size_t Cid0_xy = Cid0_y + 1;
-        std::size_t Cid1_xy = Cid1_y + 1;
-        std::size_t Cid2_xy = Cid2_y + 1;
-        std::size_t Cid3_xy = Cid3_y + 1;
-        std::size_t Cid4_xy = Cid4_y + 1;
-        std::size_t Cid5_xy = Cid5_y + 1;
-        std::size_t Cid6_xy = Cid6_y + 1;
-        std::size_t Cid7_xy = Cid7_y + 1;
-        std::size_t Fid_xy = Fid_y + 1;
-
-        SendRecvs.insert(SendRecvs.end(), {Cid0_xy, Cid1_xy, Cid2_xy, Cid3_xy, Cid4_xy, Cid5_xy, Cid6_xy, Cid7_xy});
-        SendRecvs.push_back(Fid_xy);
-
-        // 4
-        SendRecvs.insert(SendRecvs.end(), {Cid0_z, Cid1_z, Cid2_z, Cid3_z, Cid4_z, Cid5_z, Cid6_z, Cid7_z});
-        SendRecvs.push_back(Fid_z);
-
-        // 5
-        std::size_t Cid0_xz = Cid0_z + 1;
-        std::size_t Cid1_xz = Cid1_z + 1;
-        std::size_t Cid2_xz = Cid2_z + 1;
-        std::size_t Cid3_xz = Cid3_z + 1;
-        std::size_t Cid4_xz = Cid4_z + 1;
-        std::size_t Cid5_xz = Cid5_z + 1;
-        std::size_t Cid6_xz = Cid6_z + 1;
-        std::size_t Cid7_xz = Cid7_z + 1;
-        std::size_t Fid_xz = Fid_z + XY;
-
-        SendRecvs.insert(SendRecvs.end(), {Cid0_xz, Cid1_xz, Cid2_xz, Cid3_xz, Cid4_xz, Cid5_xz, Cid6_xz, Cid7_xz});
-        SendRecvs.push_back(Fid_xz);
-
-        // 6
-        std::size_t Cid0_yz = Cid0_z + nblock->getNx();
-        std::size_t Cid1_yz = Cid1_z + nblock->getNx();
-        std::size_t Cid2_yz = Cid2_z + nblock->getNx();
-        std::size_t Cid3_yz = Cid3_z + nblock->getNx();
-        std::size_t Cid4_yz = Cid4_z + nblock->getNx();
-        std::size_t Cid5_yz = Cid5_z + nblock->getNx();
-        std::size_t Cid6_yz = Cid6_z + nblock->getNx();
-        std::size_t Cid7_yz = Cid7_z + nblock->getNx();
-        std::size_t Fid_yz = Fid_z + XY;
-
-        SendRecvs.insert(SendRecvs.end(), {Cid0_yz, Cid1_yz, Cid2_yz, Cid3_yz, Cid4_yz, Cid5_yz, Cid6_yz, Cid7_yz});
-        SendRecvs.push_back(Fid_yz);
-
-        // 7
-        std::size_t Cid0_xyz = Cid0_yz + 1;
-        std::size_t Cid1_xyz = Cid1_yz + 1;
-        std::size_t Cid2_xyz = Cid2_yz + 1;
-        std::size_t Cid3_xyz = Cid3_yz + 1;
-        std::size_t Cid4_xyz = Cid4_yz + 1;
-        std::size_t Cid5_xyz = Cid5_yz + 1;
-        std::size_t Cid6_xyz = Cid6_yz + 1;
-        std::size_t Cid7_xyz = Cid7_yz + 1;
-        std::size_t Fid_xyz = Fid_yz + 1;
-
-        SendRecvs.insert(SendRecvs.end(), {
-        Cid0_xyz, Cid1_xyz, Cid2_xyz, Cid3_xyz, Cid4_xyz, Cid5_xyz, Cid6_xyz, Cid7_xyz});
-        SendRecvs.push_back(Fid_xyz);
+        const int cx = ix + startCx;
+        const int cy = iy + startCy;
+        const int cz = iz + startCz;
+        const int fx = ix * 2 + startFx;
+        const int fy = iy * 2 + startFy;
+        const int fz = iz * 2 + startFz;
+        for (int shift = 0; shift < 8; ++shift) {
+          const int sx = shift & 1;
+          const int sy = (shift >> 1) & 1;
+          const int sz = (shift >> 2) & 1;
+          SendRecvs.push_back(coarseIdx(cx + sx,     cy + sy,     cz + sz));
+          SendRecvs.push_back(coarseIdx(cx + sx + 1, cy + sy,     cz + sz));
+          SendRecvs.push_back(coarseIdx(cx + sx,     cy + sy + 1, cz + sz));
+          SendRecvs.push_back(coarseIdx(cx + sx + 1, cy + sy + 1, cz + sz));
+          SendRecvs.push_back(coarseIdx(cx + sx,     cy + sy,     cz + sz + 1));
+          SendRecvs.push_back(coarseIdx(cx + sx + 1, cy + sy,     cz + sz + 1));
+          SendRecvs.push_back(coarseIdx(cx + sx,     cy + sy + 1, cz + sz + 1));
+          SendRecvs.push_back(coarseIdx(cx + sx + 1, cy + sy + 1, cz + sz + 1));
+          SendRecvs.push_back(fineIdx(fx + sx, fy + sy, fz + sz));
+        }
       }
     }
   }

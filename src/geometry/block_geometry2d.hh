@@ -1012,50 +1012,42 @@ void BlockGeometry2D<T>::AddtoSharedIntpComm(std::vector<SharedComm> &Comms, Blo
   // (4+1) * 4
   SendRecvs.reserve(CNx*CNy*20);
 
+  // The four stencils read a 2x2 coarse neighbourhood and write one fine cell:
+  // the base one, shifted +x, +y, and +x+y (see getIntpWeight<D>()).
+  //
+  // Every offset is clamped to its own block.  The intersection can end on the
+  // block's last row/column, and then +1 in that direction lands one cell past
+  // the end -- the index used to address memory that belongs to another block.
+  // Clamping means "the stencil touches the boundary", which is what the
+  // interpolation wants there; the weights stay the same.
+  const int Cnx = nblock->getNx(), Cny = nblock->getNy();
+  const int Fnx = block.getNx(), Fny = block.getNy();
+  auto coarseIdx = [&](int cx, int cy) {
+    cx = cx < 0 ? 0 : (cx >= Cnx ? Cnx - 1 : cx);
+    cy = cy < 0 ? 0 : (cy >= Cny ? Cny - 1 : cy);
+    return static_cast<std::size_t>(cy) * Cnx + cx;
+  };
+  auto fineIdx = [&](int fx, int fy) {
+    fx = fx < 0 ? 0 : (fx >= Fnx ? Fnx - 1 : fx);
+    fy = fy < 0 ? 0 : (fy >= Fny ? Fny - 1 : fy);
+    return static_cast<std::size_t>(fy) * Fnx + fx;
+  };
+
   for (int iy = 0; iy < CNy; ++iy) {
     for (int ix = 0; ix < CNx; ++ix) {
-      std::size_t Cid0 = (iy + startCy) * nblock->getNx() + ix + startCx;
-      std::size_t Cid1 = Cid0 + 1;
-      std::size_t Cid2 = Cid0 + nblock->getNx();
-      std::size_t Cid3 = Cid2 + 1;
-      std::size_t Fid = (iy * 2 + startFy) * block.getNx() + ix * 2 + startFx;
-
-      // shift 1 voxel upward(+y direction)
-      std::size_t Cid0_ = Cid0 + nblock->getNx();
-      std::size_t Cid1_ = Cid1 + nblock->getNx();
-      std::size_t Cid2_ = Cid2 + nblock->getNx();
-      std::size_t Cid3_ = Cid3 + nblock->getNx();
-      std::size_t Fid_ = Fid + block.getNx();
-
-      // 0
-      SendRecvs.insert(SendRecvs.end(), {Cid0, Cid1, Cid2, Cid3});
-      SendRecvs.push_back(Fid);
-      // {T(0.0625), T(0.1875), T(0.1875), T(0.5625)});
-
-      // 1, shift along +x direction
-      Cid0 += 1;
-      Cid1 += 1;
-      Cid2 += 1;
-      Cid3 += 1;
-      Fid += 1;
-      SendRecvs.insert(SendRecvs.end(), {Cid0, Cid1, Cid2, Cid3});
-      SendRecvs.push_back(Fid);
-      // {T(0.1875), T(0.0625), T(0.5625), T(0.1875)});
-
-      // 2
-      SendRecvs.insert(SendRecvs.end(), {Cid0_, Cid1_, Cid2_, Cid3_});
-      SendRecvs.push_back(Fid_);
-      // {T(0.1875), T(0.5625), T(0.0625), T(0.1875)});
-
-      // 3, shift along +x direction
-      Cid0_ += 1;
-      Cid1_ += 1;
-      Cid2_ += 1;
-      Cid3_ += 1;
-      Fid_ += 1;
-      SendRecvs.insert(SendRecvs.end(), {Cid0_, Cid1_, Cid2_, Cid3_});
-      SendRecvs.push_back(Fid_);
-      // {T(0.5625), T(0.1875), T(0.1875), T(0.0625)});
+      const int cx = ix + startCx;
+      const int cy = iy + startCy;
+      const int fx = ix * 2 + startFx;
+      const int fy = iy * 2 + startFy;
+      for (int shift = 0; shift < 4; ++shift) {
+        const int sx = shift & 1;
+        const int sy = (shift >> 1) & 1;
+        SendRecvs.push_back(coarseIdx(cx + sx,     cy + sy));
+        SendRecvs.push_back(coarseIdx(cx + sx + 1, cy + sy));
+        SendRecvs.push_back(coarseIdx(cx + sx,     cy + sy + 1));
+        SendRecvs.push_back(coarseIdx(cx + sx + 1, cy + sy + 1));
+        SendRecvs.push_back(fineIdx(fx + sx, fy + sy));
+      }
     }
   }
 }
