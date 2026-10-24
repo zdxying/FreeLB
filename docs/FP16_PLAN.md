@@ -128,8 +128,9 @@ FP32(默认)。长期步数(>1 万步)的精度表现待后续评估。**
    sumsq -17%/maxabs -23%(轨迹分叉,预期特征);本轮 MLUPS FP32 1998 / FP16 3421
 3. StreamMapArray 求解器流化未生效的根因(其 raw rotate 另有 map_count 周期缺陷)—— 待查
 4. ~~cavity2d_cu 运行时验证~~ -> **已完成**(2026-09-27):根因与 cavity3d_cu 相同
-   (sm_89 gencode + -rdc),Makefile 修复 + cudaGetLastError 检查后,
-   1000 步 Res 0.1 -> 0.027,VTK 输出正常
+   (sm_89 gencode 与 sm_86 设备不匹配,-rdc 只是把报错改成了 "named symbol
+   not found";2026-10-24 用单一变量对照确认了这一点),Makefile 修复 +
+   cudaGetLastError 检查后,1000 步 Res 0.1 -> 0.027,VTK 输出正常
 5. ~~VTK/WriteBinary 输出路径~~ -> **已完成**:cavity2d_cu T0/T500/T1000 全部写出
 6. MPI 多块运行时(refblock 仅编译验证;halo 通信 × FP16 的交互未知)
 7. ~~FP16 物理量级验证~~ -> **已完成**(2026-09-27,升级为全场对比):

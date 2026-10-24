@@ -48,11 +48,14 @@ declarations and method definitions), `lbm/buoyancy.h`, the unused
 with zero consumers.
 
 The umbrella therefore reaches neither `data_struct/lattice.h(hh)` nor
-`ca/zhu_stefanescu3d.h(hh)`; the active BlockLattice CA path
+`ca/zhu_stefanescu3d_legacy.h(hh)`; the active BlockLattice CA path
 (`ca/zhu_stefanescu2d.h(hh)`) no longer pulls in the PopLattice declarations.
 The legacy path is pending removal together with `examples/legacy/`.
 
-Every header is self-contained (compiles on its own).  Two dead headers with
+Every header is self-contained (compiles on its own), with two exceptions, both
+verified by the sweeps in `AGENTS.md`: `utils/cuda_device.h` needs `nvcc` (it
+includes `cuda.h`), and `parallel/mpi_manager.h` misses `<cstdint>` for
+`std::uint8_t` when compiled alone under `-DMPI_ENABLED`.  Two dead headers with
 zero references, `data_struct/tree.h` and `utils/exception.h`, were removed
 rather than wrapped.
 
@@ -141,7 +144,8 @@ losing progress.  The solver itself is untouched: a new io module
 (`src/io/checkpoint.{h,hh}`, namespace `flbckpt`) serializes **every field of
 every lattice/flag manager plus the step counter**; the geometry, boundary
 conditions and task definitions are re-created by the example's own setup code,
-so a restart assumes **the same parameters and the same MPI size**.
+so a restart assumes **the same parameters and the same block set** (the rank
+count may differ, see below).
 
 Enabled per example through three optional keys in `[Simulation_Settings]`
 (absent = off, so older `.ini` files keep working):

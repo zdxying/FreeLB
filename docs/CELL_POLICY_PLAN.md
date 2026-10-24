@@ -360,7 +360,14 @@ return Cell<T, LatSet, TypePack>(Id + direction * Lat->getProjection());  // 缺
 ## 11. 后续: cudev::Cell (DirectPop) 的 FP16 支持
 
 原先 `DirectPop + FP16` 会在 100 步内产生 95% NaN,代码里用"FP16 强制 reg"绕开,
-机制记为"未查明"。现已定位并修复,`DirectPop` 完整支持 FP16。
+机制记为"未查明"。现已定位并修复:NaN 已消失,`DirectPop + FP16` 在 **CSE 路径**
+(`-D_UNROLLFOR`)下可编译、可运行(`benchmarks/cavity3d_cu`,`./cavity3d.exe --base`
+= 1576.8 MLUPs,2026-10-24 实测)。
+
+**仍存在的限制**:循环版 `moment.h` 里 `latset::c<LatSet>(i) * cell[i]` 没有
+`Vector<int,D> * PopRef` 重载,所以**不带** `-D_UNROLLFOR` 的构建在 FP16 下选择
+`DirectPop` 会编译失败;CSE 生成版把每个 `cell[i]` 先提取为 `const T`,因此不受影响。
+需要覆盖两条路径时,要么用 `RegCell`(两条路径都能编),要么确保开启 `-D_UNROLLFOR`。
 
 **机制**:`cudev::Cell::operator[]` 在存储类型 != 计算类型时返回 `PopRef<__half,float>`
 **prvalue**。`collision::BounceBack` 写作 `cell[i] = cell[iopp];`
@@ -383,7 +390,8 @@ __device__ PopRef& operator=(const PopRef& rhs) { *ptr = *rhs.ptr; return *this;
 (FP32 的 `--reg`/`--base` 校验和逐位不变)。
 
 性能矩阵与结论见 `docs/FP16_PLAN.md`。要点:RegPop 在两种精度下都优于 DirectPop,
-FP16 在 RegPop 上比 FP32 快 87%。**DirectPop 现在完整支持 FP16**,不再是需要绕开的路径。
+FP16 在 RegPop 上比 FP32 快 87%。`DirectPop + FP16` 的 NaN 已修复,但**只在 CSE
+路径可用**(见本节开头的限制说明),`RegCell` 是两条路径都安全的选择。
 
 ## 12. CPU 路径的安全性(静态分析结论)
 
