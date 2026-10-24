@@ -410,8 +410,11 @@ struct ConcConverter final : public AbstractConverter<T> {
     // normalized concentration
     T Lattice_Conc = (Conc_phys - Cl) / Conv_dC;
     if (Lattice_Conc < 0 || Lattice_Conc > 1) {
-      MPI_RANK(0)
-      std::cout << "Error: Lattice_Conc out of range [0,1]" << std::endl;
+      // IF_MPI_RANK, not MPI_RANK: the latter expands to a bare `return`, which
+      // is illegal here because the function returns T.
+      IF_MPI_RANK(0) {
+        std::cout << "Error: Lattice_Conc out of range [0,1]" << std::endl;
+      }
       exit(-1);
     }
     return Lattice_Conc;
