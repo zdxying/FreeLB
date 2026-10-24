@@ -550,7 +550,7 @@ T BlockLattice<T, LatSet, TypePack>::getTolU(int shift) {
 template <typename T, typename LatSet, typename TypePack>
 void BlockLattice<T, LatSet, TypePack>::mpiAverSend(std::vector<MPI_Request>& SendRequests,
 std::vector<std::vector<T>>& SendBuffers, const std::vector<DistributedComm>& MPISends) {
-  static constexpr std::size_t SendSize = LatSet::d == 2 ? 4 : 8;
+  static constexpr std::size_t SendSize = flbcomm::AverSrcNum(LatSet::d);
 
   const T OmegaF = this->getOmega();
   const GenericArray<T>& RhoArr = this->template getField<GenericRho>().getField(0);
@@ -588,7 +588,7 @@ std::vector<std::vector<T>>& SendBuffers, const std::vector<DistributedComm>& MP
 template <typename T, typename LatSet, typename TypePack>
 void BlockLattice<T, LatSet, TypePack>::mpiIntpSend(std::vector<MPI_Request>& SendRequests, 
 std::vector<std::vector<T>>& SendBuffers, const std::vector<DistributedComm>& MPISends) {
-  static constexpr std::size_t SendSize = LatSet::d == 2 ? 4 : 8;
+  static constexpr std::size_t SendSize = flbcomm::AverSrcNum(LatSet::d);
 
   const T OmegaC = this->getOmega();
   const GenericArray<T>& RhoArr = this->template getField<GenericRho>().getField(0);
@@ -1867,7 +1867,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::normalAllCommunicate(BLOCKLATTICE
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::averCommunicate(BLOCKLATTICE& BLat, const std::vector<SharedComm>& comms) {
-  static constexpr std::size_t RecvOffset = LatSet::d == 2 ? 4 : 8;
+  static constexpr std::size_t RecvOffset = flbcomm::AverSrcNum(LatSet::d);
   static constexpr std::size_t SendRecvOffset = RecvOffset + 1;
 
   for (const SharedComm& comm : comms) {
@@ -1905,7 +1905,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::averCommunicate(BLOCKLATTICE& BLa
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::intpCommunicate(BLOCKLATTICE& BLat, const std::vector<SharedComm>& comms) {
-  static constexpr std::size_t RecvOffset = LatSet::d == 2 ? 4 : 8;
+  static constexpr std::size_t RecvOffset = flbcomm::AverSrcNum(LatSet::d);
   static constexpr std::size_t SendRecvOffset = RecvOffset + 1;
 
   for (const SharedComm& comm : comms) {
@@ -1942,7 +1942,7 @@ template <typename T, typename LatSet, typename TypePack>
 template <unsigned int D>
 void BlockLatticeManager<T, LatSet, TypePack>::popIntpCommunicate(BLOCKLATTICE& BLat, const BLOCKLATTICE& nBLat, T OmegaC, const SharedComm& comm, 
 const GenericArray<T>& nRhoF, const GenericArray<Vector<T, LatSet::d>>& nUF, std::size_t i) {
-  static constexpr std::size_t RecvOffset = LatSet::d == 2 ? 4 : 8;
+  static constexpr std::size_t RecvOffset = flbcomm::AverSrcNum(LatSet::d);
   // static constexpr std::size_t SendRecvOffset = RecvOffset + 1;
 
   T averRho = getInterpolation<D, T, LatSet::d>(nRhoF, i, comm.SendRecvCells);

@@ -38,6 +38,12 @@ namespace flbcomm {
 // only needs to know which plan and which pack/unpack to use.
 enum class CommMode { Partial, Full, All };
 
+// Shape of an Aver/Intp communication list: each entry is `SrcNum` source
+// cells followed by one destination cell, so a pair is `Stride` long.  The
+// lists are built by AddtoSharedAverComm() / AddtoSharedIntpComm().
+inline constexpr std::size_t AverSrcNum(std::size_t dim) { return dim == 2 ? 4 : 8; }
+inline constexpr std::size_t AverPairStride(std::size_t dim) { return dim == 2 ? 5 : 9; }
+
 // Level filter for the sub-cycled exchange.  A block whose `deLevel`
 // (maxLevel - level) satisfies 2^deLevel | count takes part, which is the same
 // as deLevel <= ctz(count).  The active set therefore depends only on the

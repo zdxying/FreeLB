@@ -132,12 +132,13 @@ void BlockField<FieldType, FloatType, Dim>::unpackRecv(
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
-template <typename buffer_type>
-void BlockField<FieldType, FloatType, Dim>::mpiAverSend(
+template <bool Coarse, typename buffer_type>
+void BlockField<FieldType, FloatType, Dim>::mpiAverIntpSend(
   std::vector<MPI_Request>& SendRequests, std::vector<buffer_type>& SendBuffers,
   const std::vector<DistributedComm>& MPISends) {
-  static constexpr std::size_t SendSize = Dim == 2 ? 4 : 8;
-  // add to send buffer
+  // Aver packs the 2^Dim-cell average of each coarse cell, Intp the
+  // interpolated value of each refined cell; the layout is the same.
+  static constexpr std::size_t SendSize = flbcomm::AverSrcNum(Dim);
   for (std::size_t i = 0; i < MPISends.size(); ++i) {
     const DistributedComm& comm = MPISends[i];
     buffer_type& buffer = SendBuffers[i];
@@ -146,39 +147,17 @@ void BlockField<FieldType, FloatType, Dim>::mpiAverSend(
     std::size_t bufidx{};
     for (unsigned int iArr = 0; iArr < array_dim; ++iArr) {
       const auto& Array = FieldType::getField(iArr);
-      for (std::size_t id = 0; id < sends.size(); id += SendSize) {
-        buffer[bufidx] = getAverage<FloatType, Dim>(Array, id, sends);
-        ++bufidx;
+      if constexpr (Coarse) {
+        for (std::size_t id = 0; id < sends.size(); id += SendSize) {
+          buffer[bufidx] = getAverage<FloatType, Dim>(Array, id, sends);
+          ++bufidx;
+        }
+      } else {
+        for (std::size_t id = 0; id < sends.size();) {
+          Interpolation<FloatType, Dim>(buffer, bufidx, Array, sends, id);
+        }
       }
     }
-    // non-blocking send
-    MPI_Request request;
-    mpi().iSend(
-      buffer.data(), buffer.size(), comm.TargetRank, &request, comm.TargetBlockId);
-    SendRequests.push_back(request);
-  }
-}
-
-template <typename FieldType, typename FloatType, unsigned int Dim>
-template <typename buffer_type>
-void BlockField<FieldType, FloatType, Dim>::mpiIntpSend(
-  std::vector<MPI_Request>& SendRequests, std::vector<buffer_type>& SendBuffers,
-  const std::vector<DistributedComm>& MPISends) {
-  static constexpr std::size_t SendSize = Dim == 2 ? 4 : 8;
-  // add to send buffer
-  for (int i = 0; i < MPISends.size(); ++i) {
-    const DistributedComm& comm = MPISends[i];
-    buffer_type& buffer = SendBuffers[i];
-    buffer.resize(comm.Cells.size() / SendSize * array_dim);
-    const std::vector<std::size_t>& sends = comm.Cells;
-    std::size_t bufidx{};
-    for (unsigned int iArr = 0; iArr < array_dim; ++iArr) {
-      const auto& Array = FieldType::getField(iArr);
-      for (std::size_t id = 0; id < sends.size();) {
-        Interpolation<FloatType, Dim>(buffer, bufidx, Array, sends, id);
-      }
-    }
-    // non-blocking send
     MPI_Request request;
     mpi().iSend(
       buffer.data(), buffer.size(), comm.TargetRank, &request, comm.TargetBlockId);
@@ -838,99 +817,7 @@ void BlockFieldManager<FieldType, FloatType, Dim>::MPINormalCommunicate() {
   runFieldPlan(planFor(false, static_cast<std::size_t>(_BlockGeo.getMaxLevel())), false);
 }
 
-template <typename FieldType, typename FloatType, unsigned int Dim>
-void BlockFieldManager<FieldType, FloatType, Dim>::MPIAverCommunicate() {
-  mpi().barrier();
-  std::vector<std::vector<std::vector<datatype>>> SendBuffers(
-    _Fields.size(), std::vector<std::vector<datatype>>{});
-  std::vector<std::vector<std::vector<datatype>>> RecvBuffers(
-    _Fields.size(), std::vector<std::vector<datatype>>{});
-  std::size_t iblock{};
-  // --- send data ---
-  std::vector<MPI_Request> SendRequests;
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    if (blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Sends =
-        blockF.getBlock().getCommunicator().MPIComm.AverSends;
-      SendBuffers[iblock].resize(Sends.size(), std::vector<datatype>{});
-      blockF.mpiAverSend(SendRequests, SendBuffers[iblock], Sends);
-    }
-    ++iblock;
-  }
-  // --- receive data ---
-  iblock = 0;
-  std::vector<MPI_Request> RecvRequests;
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    if (blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      std::vector<DistributedComm>& Recvs =
-        blockF.getBlock().getCommunicator().MPIComm.AverRecvs;
-      RecvBuffers[iblock].resize(Recvs.size(), std::vector<datatype>{});
-      blockF.mpiRecv(RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
-  // wait for all send requests to complete
-  MPI_Waitall(SendRequests.size(), SendRequests.data(), MPI_STATUSES_IGNORE);
-  // MPI_Waitall(RecvRequests.size(), RecvRequests.data(), MPI_STATUSES_IGNORE);
-  // --- wait and set field data ---
-  iblock = 0;
-  int reqidx{};
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    if (blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Recvs =
-        blockF.getBlock().getCommunicator().MPIComm.AverRecvs;
-      blockF.mpiSet(reqidx, RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
-}
 
-template <typename FieldType, typename FloatType, unsigned int Dim>
-void BlockFieldManager<FieldType, FloatType, Dim>::MPIIntpCommunicate() {
-  mpi().barrier();
-  std::vector<std::vector<std::vector<datatype>>> SendBuffers(
-    _Fields.size(), std::vector<std::vector<datatype>>{});
-  std::vector<std::vector<std::vector<datatype>>> RecvBuffers(
-    _Fields.size(), std::vector<std::vector<datatype>>{});
-  std::size_t iblock{};
-  // --- send data ---
-  std::vector<MPI_Request> SendRequests;
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    if (blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Sends =
-        blockF.getBlock().getCommunicator().MPIComm.IntpSends;
-      SendBuffers[iblock].resize(Sends.size(), std::vector<datatype>{});
-      blockF.mpiIntpSend(SendRequests, SendBuffers[iblock], Sends);
-    }
-    ++iblock;
-  }
-  // --- receive data ---
-  iblock = 0;
-  std::vector<MPI_Request> RecvRequests;
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    if (blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      std::vector<DistributedComm>& Recvs =
-        blockF.getBlock().getCommunicator().MPIComm.IntpRecvs;
-      RecvBuffers[iblock].resize(Recvs.size(), std::vector<datatype>{});
-      blockF.mpiRecv(RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
-  // wait for all send requests to complete
-  MPI_Waitall(SendRequests.size(), SendRequests.data(), MPI_STATUSES_IGNORE);
-  // MPI_Waitall(RecvRequests.size(), RecvRequests.data(), MPI_STATUSES_IGNORE);
-  // --- wait and set field data ---
-  iblock = 0;
-  int reqidx{};
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    if (blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Recvs =
-        blockF.getBlock().getCommunicator().MPIComm.IntpRecvs;
-      blockF.mpiSet(reqidx, RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
-}
 
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
@@ -944,28 +831,49 @@ void BlockFieldManager<FieldType, FloatType, Dim>::MPINormalCommunicate(
   runFieldPlan(planFor(false, depth), false);
 }
 
+
+
+
+// Aver (fine -> coarse) and Intp (coarse -> fine) run the same schedule; only
+// the conversion and the direction in the level filter differ.  Aver sends one
+// level down (to deLevel+1) and skips the coarsest block, Intp sends one level
+// up (to deLevel-1) and skips the finest.  The receive side is shared.
+//
+// `count < 0` means "no level filter": that is the unfiltered overload, whose
+// only condition is _NeedMPIComm.
 template <typename FieldType, typename FloatType, unsigned int Dim>
-void BlockFieldManager<FieldType, FloatType, Dim>::MPIAverCommunicate(
-  std::int64_t count) {
+template <bool Coarse, bool All>
+void BlockFieldManager<FieldType, FloatType, Dim>::runAverIntpPlan(std::int64_t count) {
+  // The barrier belongs to the sub-cycled path, not to the exchange: every
+  // Aver/Intp overload has one, filtered or not.
   mpi().barrier();
+  const int maxLevel = static_cast<int>(_BlockGeo.getMaxLevel());
+  const int depth =
+    count < 0 ? maxLevel
+              : static_cast<int>(
+                  flbcomm::activeDepth(count, static_cast<std::size_t>(maxLevel)));
+  auto active = [&](const BlockField<FieldType, FloatType, Dim>& blockF) {
+    return maxLevel - static_cast<int>(blockF.getBlock().getLevel()) <= depth;
+  };
   std::vector<std::vector<std::vector<datatype>>> SendBuffers(
     _Fields.size(), std::vector<std::vector<datatype>>{});
   std::vector<std::vector<std::vector<datatype>>> RecvBuffers(
     _Fields.size(), std::vector<std::vector<datatype>>{});
   std::size_t iblock{};
-  // --- send data --- send data to lower level, deLevel+1
+  // --- send data ---
   std::vector<MPI_Request> SendRequests;
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    const int deLevel =
-      static_cast<int>(_BlockGeo.getMaxLevel() - blockF.getBlock().getLevel()) + 1;
-    if (blockF.getBlock().getLevel() != std::uint8_t(0)) {
-      if ((count % (static_cast<int>(std::pow(2, deLevel))) == 0) &&
-          blockF.getBlock().getCommunicator()._NeedMPIComm) {
-        const std::vector<DistributedComm>& Sends =
-          blockF.getBlock().getCommunicator().MPIComm.AverSends;
-        SendBuffers[iblock].resize(Sends.size(), std::vector<datatype>{});
-        blockF.mpiAverSend(SendRequests, SendBuffers[iblock], Sends);
-      }
+    const int deLevel = maxLevel - static_cast<int>(blockF.getBlock().getLevel());
+    const bool sends =
+      Coarse ? (deLevel + 1 <= depth && blockF.getBlock().getLevel() != 0)
+             : (deLevel - 1 <= depth && deLevel != 0);
+    if (sends && blockF.getBlock().getCommunicator()._NeedMPIComm) {
+      const auto& comm = blockF.getBlock().getCommunicator();
+      const std::vector<DistributedComm>& Sends =
+        All ? (Coarse ? comm.AllMPIComm.AverSends : comm.AllMPIComm.IntpSends)
+            : (Coarse ? comm.MPIComm.AverSends : comm.MPIComm.IntpSends);
+      SendBuffers[iblock].resize(Sends.size(), std::vector<datatype>{});
+      blockF.template mpiAverIntpSend<Coarse>(SendRequests, SendBuffers[iblock], Sends);
     }
     ++iblock;
   }
@@ -973,95 +881,53 @@ void BlockFieldManager<FieldType, FloatType, Dim>::MPIAverCommunicate(
   iblock = 0;
   std::vector<MPI_Request> RecvRequests;
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    const int deLevel =
-      static_cast<int>(_BlockGeo.getMaxLevel() - blockF.getBlock().getLevel());
-    if ((count % (static_cast<int>(std::pow(2, deLevel))) == 0) &&
-        blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      std::vector<DistributedComm>& Recvs =
-        blockF.getBlock().getCommunicator().MPIComm.AverRecvs;
+    if (active(blockF) && blockF.getBlock().getCommunicator()._NeedMPIComm) {
+      const auto& comm = blockF.getBlock().getCommunicator();
+      const std::vector<DistributedComm>& Recvs =
+        All ? (Coarse ? comm.AllMPIComm.AverRecvs : comm.AllMPIComm.IntpRecvs)
+            : (Coarse ? comm.MPIComm.AverRecvs : comm.MPIComm.IntpRecvs);
       RecvBuffers[iblock].resize(Recvs.size(), std::vector<datatype>{});
       blockF.mpiRecv(RecvRequests, RecvBuffers[iblock], Recvs);
     }
     ++iblock;
   }
-  // wait for all send requests to complete
+  // --- wait for the sends, then wait and set the receives ---
   MPI_Waitall(SendRequests.size(), SendRequests.data(), MPI_STATUSES_IGNORE);
-  // MPI_Waitall(RecvRequests.size(), RecvRequests.data(), MPI_STATUSES_IGNORE);
-  // --- wait and set field data ---
   iblock = 0;
   int reqidx{};
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    const int deLevel =
-      static_cast<int>(_BlockGeo.getMaxLevel() - blockF.getBlock().getLevel());
-    if ((count % (static_cast<int>(std::pow(2, deLevel))) == 0) &&
-        blockF.getBlock().getCommunicator()._NeedMPIComm) {
+    if (active(blockF) && blockF.getBlock().getCommunicator()._NeedMPIComm) {
+      const auto& comm = blockF.getBlock().getCommunicator();
       const std::vector<DistributedComm>& Recvs =
-        blockF.getBlock().getCommunicator().MPIComm.AverRecvs;
+        All ? (Coarse ? comm.AllMPIComm.AverRecvs : comm.AllMPIComm.IntpRecvs)
+            : (Coarse ? comm.MPIComm.AverRecvs : comm.MPIComm.IntpRecvs);
       blockF.mpiSet(reqidx, RecvRequests, RecvBuffers[iblock], Recvs);
     }
     ++iblock;
   }
+}
+
+template <typename FieldType, typename FloatType, unsigned int Dim>
+void BlockFieldManager<FieldType, FloatType, Dim>::MPIAverCommunicate() {
+  runAverIntpPlan<true, false>(-1);
+}
+
+template <typename FieldType, typename FloatType, unsigned int Dim>
+void BlockFieldManager<FieldType, FloatType, Dim>::MPIAverCommunicate(
+  std::int64_t count) {
+  runAverIntpPlan<true, false>(count);
+}
+
+template <typename FieldType, typename FloatType, unsigned int Dim>
+void BlockFieldManager<FieldType, FloatType, Dim>::MPIIntpCommunicate() {
+  runAverIntpPlan<false, false>(-1);
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::MPIIntpCommunicate(
   std::int64_t count) {
-  mpi().barrier();
-  std::vector<std::vector<std::vector<datatype>>> SendBuffers(
-    _Fields.size(), std::vector<std::vector<datatype>>{});
-  std::vector<std::vector<std::vector<datatype>>> RecvBuffers(
-    _Fields.size(), std::vector<std::vector<datatype>>{});
-  std::size_t iblock{};
-  // --- send data --- send data to higher level, deLevel-1
-  std::vector<MPI_Request> SendRequests;
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    const int deLevel =
-      static_cast<int>(_BlockGeo.getMaxLevel() - blockF.getBlock().getLevel()) - 1;
-    if (deLevel != -1) {
-      if ((count % (static_cast<int>(std::pow(2, deLevel))) == 0) &&
-          blockF.getBlock().getCommunicator()._NeedMPIComm) {
-        const std::vector<DistributedComm>& Sends =
-          blockF.getBlock().getCommunicator().MPIComm.IntpSends;
-        SendBuffers[iblock].resize(Sends.size(), std::vector<datatype>{});
-        blockF.mpiIntpSend(SendRequests, SendBuffers[iblock], Sends);
-      }
-    }
-    ++iblock;
-  }
-  // --- receive data ---
-  iblock = 0;
-  std::vector<MPI_Request> RecvRequests;
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    const int deLevel =
-      static_cast<int>(_BlockGeo.getMaxLevel() - blockF.getBlock().getLevel());
-    if ((count % (static_cast<int>(std::pow(2, deLevel))) == 0) &&
-        blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      std::vector<DistributedComm>& Recvs =
-        blockF.getBlock().getCommunicator().MPIComm.IntpRecvs;
-      RecvBuffers[iblock].resize(Recvs.size(), std::vector<datatype>{});
-      blockF.mpiRecv(RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
-  // wait for all send requests to complete
-  MPI_Waitall(SendRequests.size(), SendRequests.data(), MPI_STATUSES_IGNORE);
-  // MPI_Waitall(RecvRequests.size(), RecvRequests.data(), MPI_STATUSES_IGNORE);
-  // --- wait and set field data ---
-  iblock = 0;
-  int reqidx{};
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    const int deLevel =
-      static_cast<int>(_BlockGeo.getMaxLevel() - blockF.getBlock().getLevel());
-    if ((count % (static_cast<int>(std::pow(2, deLevel))) == 0) &&
-        blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Recvs =
-        blockF.getBlock().getCommunicator().MPIComm.IntpRecvs;
-      blockF.mpiSet(reqidx, RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
+  runAverIntpPlan<false, false>(count);
 }
-
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::AllMPINormalCommunicate() {
@@ -1070,96 +936,12 @@ void BlockFieldManager<FieldType, FloatType, Dim>::AllMPINormalCommunicate() {
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::AllMPIAverCommunicate() {
-  mpi().barrier();
-  std::vector<std::vector<std::vector<datatype>>> SendBuffers(
-    _Fields.size(), std::vector<std::vector<datatype>>{});
-  std::vector<std::vector<std::vector<datatype>>> RecvBuffers(
-    _Fields.size(), std::vector<std::vector<datatype>>{});
-  std::size_t iblock{};
-  // --- send data ---
-  std::vector<MPI_Request> SendRequests;
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    if (blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Sends =
-        blockF.getBlock().getCommunicator().AllMPIComm.AverSends;
-      SendBuffers[iblock].resize(Sends.size(), std::vector<datatype>{});
-      blockF.mpiAverSend(SendRequests, SendBuffers[iblock], Sends);
-    }
-    ++iblock;
-  }
-  // --- receive data ---
-  iblock = 0;
-  std::vector<MPI_Request> RecvRequests;
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    if (blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      std::vector<DistributedComm>& Recvs =
-        blockF.getBlock().getCommunicator().AllMPIComm.AverRecvs;
-      RecvBuffers[iblock].resize(Recvs.size(), std::vector<datatype>{});
-      blockF.mpiRecv(RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
-  // wait for all send requests to complete
-  MPI_Waitall(SendRequests.size(), SendRequests.data(), MPI_STATUSES_IGNORE);
-  // MPI_Waitall(RecvRequests.size(), RecvRequests.data(), MPI_STATUSES_IGNORE);
-  // --- wait and set field data ---
-  iblock = 0;
-  int reqidx{};
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    if (blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Recvs =
-        blockF.getBlock().getCommunicator().AllMPIComm.AverRecvs;
-      blockF.mpiSet(reqidx, RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
+  runAverIntpPlan<true, true>(-1);
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::AllMPIIntpCommunicate() {
-  mpi().barrier();
-  std::vector<std::vector<std::vector<datatype>>> SendBuffers(
-    _Fields.size(), std::vector<std::vector<datatype>>{});
-  std::vector<std::vector<std::vector<datatype>>> RecvBuffers(
-    _Fields.size(), std::vector<std::vector<datatype>>{});
-  std::size_t iblock{};
-  // --- send data ---
-  std::vector<MPI_Request> SendRequests;
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    if (blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Sends =
-        blockF.getBlock().getCommunicator().AllMPIComm.IntpSends;
-      SendBuffers[iblock].resize(Sends.size(), std::vector<datatype>{});
-      blockF.mpiIntpSend(SendRequests, SendBuffers[iblock], Sends);
-    }
-    ++iblock;
-  }
-  // --- receive data ---
-  iblock = 0;
-  std::vector<MPI_Request> RecvRequests;
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    if (blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      std::vector<DistributedComm>& Recvs =
-        blockF.getBlock().getCommunicator().AllMPIComm.IntpRecvs;
-      RecvBuffers[iblock].resize(Recvs.size(), std::vector<datatype>{});
-      blockF.mpiRecv(RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
-  // wait for all send requests to complete
-  MPI_Waitall(SendRequests.size(), SendRequests.data(), MPI_STATUSES_IGNORE);
-  // MPI_Waitall(RecvRequests.size(), RecvRequests.data(), MPI_STATUSES_IGNORE);
-  // --- wait and set field data ---
-  iblock = 0;
-  int reqidx{};
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    if (blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Recvs =
-        blockF.getBlock().getCommunicator().AllMPIComm.IntpRecvs;
-      blockF.mpiSet(reqidx, RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
+  runAverIntpPlan<false, true>(-1);
 }
 
 
@@ -1175,115 +957,13 @@ void BlockFieldManager<FieldType, FloatType, Dim>::AllMPINormalCommunicate(
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::AllMPIAverCommunicate(
   std::int64_t count) {
-  mpi().barrier();
-  std::vector<std::vector<std::vector<datatype>>> SendBuffers(
-    _Fields.size(), std::vector<std::vector<datatype>>{});
-  std::vector<std::vector<std::vector<datatype>>> RecvBuffers(
-    _Fields.size(), std::vector<std::vector<datatype>>{});
-  std::size_t iblock{};
-  // --- send data ---
-  std::vector<MPI_Request> SendRequests;
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    const int deLevel =
-      static_cast<int>(_BlockGeo.getMaxLevel() - blockF.getBlock().getLevel());
-    if ((count % (static_cast<int>(std::pow(2, deLevel))) == 0) &&
-        blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Sends =
-        blockF.getBlock().getCommunicator().AllMPIComm.AverSends;
-      SendBuffers[iblock].resize(Sends.size(), std::vector<datatype>{});
-      blockF.mpiAverSend(SendRequests, SendBuffers[iblock], Sends);
-    }
-    ++iblock;
-  }
-  // --- receive data ---
-  iblock = 0;
-  std::vector<MPI_Request> RecvRequests;
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    const int deLevel =
-      static_cast<int>(_BlockGeo.getMaxLevel() - blockF.getBlock().getLevel());
-    if ((count % (static_cast<int>(std::pow(2, deLevel))) == 0) &&
-        blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      std::vector<DistributedComm>& Recvs =
-        blockF.getBlock().getCommunicator().AllMPIComm.AverRecvs;
-      RecvBuffers[iblock].resize(Recvs.size(), std::vector<datatype>{});
-      blockF.mpiRecv(RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
-  // wait for all send requests to complete
-  MPI_Waitall(SendRequests.size(), SendRequests.data(), MPI_STATUSES_IGNORE);
-  // MPI_Waitall(RecvRequests.size(), RecvRequests.data(), MPI_STATUSES_IGNORE);
-  // --- wait and set field data ---
-  iblock = 0;
-  int reqidx{};
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    const int deLevel =
-      static_cast<int>(_BlockGeo.getMaxLevel() - blockF.getBlock().getLevel());
-    if ((count % (static_cast<int>(std::pow(2, deLevel))) == 0) &&
-        blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Recvs =
-        blockF.getBlock().getCommunicator().AllMPIComm.AverRecvs;
-      blockF.mpiSet(reqidx, RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
+  runAverIntpPlan<true, true>(count);
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::AllMPIIntpCommunicate(
   std::int64_t count) {
-  mpi().barrier();
-  std::vector<std::vector<std::vector<datatype>>> SendBuffers(
-    _Fields.size(), std::vector<std::vector<datatype>>{});
-  std::vector<std::vector<std::vector<datatype>>> RecvBuffers(
-    _Fields.size(), std::vector<std::vector<datatype>>{});
-  std::size_t iblock{};
-  // --- send data ---
-  std::vector<MPI_Request> SendRequests;
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    const int deLevel =
-      static_cast<int>(_BlockGeo.getMaxLevel() - blockF.getBlock().getLevel());
-    if ((count % (static_cast<int>(std::pow(2, deLevel))) == 0) &&
-        blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Sends =
-        blockF.getBlock().getCommunicator().AllMPIComm.IntpSends;
-      SendBuffers[iblock].resize(Sends.size(), std::vector<datatype>{});
-      blockF.mpiIntpSend(SendRequests, SendBuffers[iblock], Sends);
-    }
-    ++iblock;
-  }
-  // --- receive data ---
-  iblock = 0;
-  std::vector<MPI_Request> RecvRequests;
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    const int deLevel =
-      static_cast<int>(_BlockGeo.getMaxLevel() - blockF.getBlock().getLevel());
-    if ((count % (static_cast<int>(std::pow(2, deLevel))) == 0) &&
-        blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      std::vector<DistributedComm>& Recvs =
-        blockF.getBlock().getCommunicator().AllMPIComm.IntpRecvs;
-      RecvBuffers[iblock].resize(Recvs.size(), std::vector<datatype>{});
-      blockF.mpiRecv(RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
-  // wait for all send requests to complete
-  MPI_Waitall(SendRequests.size(), SendRequests.data(), MPI_STATUSES_IGNORE);
-  // MPI_Waitall(RecvRequests.size(), RecvRequests.data(), MPI_STATUSES_IGNORE);
-  // --- wait and set field data ---
-  iblock = 0;
-  int reqidx{};
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    const int deLevel =
-      static_cast<int>(_BlockGeo.getMaxLevel() - blockF.getBlock().getLevel());
-    if ((count % (static_cast<int>(std::pow(2, deLevel))) == 0) &&
-        blockF.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Recvs =
-        blockF.getBlock().getCommunicator().AllMPIComm.IntpRecvs;
-      blockF.mpiSet(reqidx, RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
+  runAverIntpPlan<false, true>(count);
 }
 #endif
 
@@ -1339,8 +1019,8 @@ void BlockFieldManager<FieldType, FloatType, Dim>::NormalCommunicate() {
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::AverCommunicate() {
   static constexpr unsigned int ArrayDim = FieldType::array_dim;
-  static constexpr std::size_t SendRecvPairSize = Dim == 2 ? 5 : 9;
-  static constexpr std::size_t RecvOffset = Dim == 2 ? 4 : 8;
+  static constexpr std::size_t SendRecvPairSize = flbcomm::AverPairStride(Dim);
+  static constexpr std::size_t RecvOffset = flbcomm::AverSrcNum(Dim);
 #pragma omp parallel for num_threads(Thread_Num)
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
     // average communicate
@@ -1374,8 +1054,8 @@ void BlockFieldManager<FieldType, FloatType, Dim>::AverCommunicate() {
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::IntpCommunicate() {
   static constexpr unsigned int ArrayDim = FieldType::array_dim;
-  static constexpr std::size_t SendRecvPairSize = Dim == 2 ? 5 : 9;
-  static constexpr std::size_t RecvOffset = Dim == 2 ? 4 : 8;
+  static constexpr std::size_t SendRecvPairSize = flbcomm::AverPairStride(Dim);
+  static constexpr std::size_t RecvOffset = flbcomm::AverSrcNum(Dim);
 #pragma omp parallel for num_threads(Thread_Num)
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
     // interp communicate
@@ -1451,8 +1131,8 @@ void BlockFieldManager<FieldType, FloatType, Dim>::NormalCommunicate(std::int64_
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::AverCommunicate(std::int64_t count) {
   static constexpr unsigned int ArrayDim = FieldType::array_dim;
-  static constexpr std::size_t SendRecvPairSize = Dim == 2 ? 5 : 9;
-  static constexpr std::size_t RecvOffset = Dim == 2 ? 4 : 8;
+  static constexpr std::size_t SendRecvPairSize = flbcomm::AverPairStride(Dim);
+  static constexpr std::size_t RecvOffset = flbcomm::AverSrcNum(Dim);
   static constexpr FloatType weight = Dim == 2 ? FloatType(0.25) : FloatType(0.125);
 #pragma omp parallel for num_threads(Thread_Num)
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
@@ -1492,8 +1172,8 @@ void BlockFieldManager<FieldType, FloatType, Dim>::AverCommunicate(std::int64_t 
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::IntpCommunicate(std::int64_t count) {
   static constexpr unsigned int ArrayDim = FieldType::array_dim;
-  static constexpr std::size_t SendRecvPairSize = Dim == 2 ? 5 : 9;
-  static constexpr std::size_t RecvOffset = Dim == 2 ? 4 : 8;
+  static constexpr std::size_t SendRecvPairSize = flbcomm::AverPairStride(Dim);
+  static constexpr std::size_t RecvOffset = flbcomm::AverSrcNum(Dim);
 #pragma omp parallel for num_threads(Thread_Num)
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
     const int deLevel =
@@ -1585,8 +1265,8 @@ void BlockFieldManager<FieldType, FloatType, Dim>::AllNormalCommunicate() {
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::AllAverCommunicate() {
   static constexpr unsigned int ArrayDim = FieldType::array_dim;
-  static constexpr std::size_t SendRecvPairSize = Dim == 2 ? 5 : 9;
-  static constexpr std::size_t RecvOffset = Dim == 2 ? 4 : 8;
+  static constexpr std::size_t SendRecvPairSize = flbcomm::AverPairStride(Dim);
+  static constexpr std::size_t RecvOffset = flbcomm::AverSrcNum(Dim);
 #pragma omp parallel for num_threads(Thread_Num)
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
     // average communicate
@@ -1620,8 +1300,8 @@ void BlockFieldManager<FieldType, FloatType, Dim>::AllAverCommunicate() {
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::AllIntpCommunicate() {
   static constexpr unsigned int ArrayDim = FieldType::array_dim;
-  static constexpr std::size_t SendRecvPairSize = Dim == 2 ? 5 : 9;
-  static constexpr std::size_t RecvOffset = Dim == 2 ? 4 : 8;
+  static constexpr std::size_t SendRecvPairSize = flbcomm::AverPairStride(Dim);
+  static constexpr std::size_t RecvOffset = flbcomm::AverSrcNum(Dim);
 #pragma omp parallel for num_threads(Thread_Num)
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
     // interp communicate
@@ -1696,8 +1376,8 @@ template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::AllAverCommunicate(
   std::int64_t count) {
   static constexpr unsigned int ArrayDim = FieldType::array_dim;
-  static constexpr std::size_t SendRecvPairSize = Dim == 2 ? 5 : 9;
-  static constexpr std::size_t RecvOffset = Dim == 2 ? 4 : 8;
+  static constexpr std::size_t SendRecvPairSize = flbcomm::AverPairStride(Dim);
+  static constexpr std::size_t RecvOffset = flbcomm::AverSrcNum(Dim);
 #pragma omp parallel for num_threads(Thread_Num)
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
     const int deLevel =
@@ -1737,7 +1417,7 @@ template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::AllIntpCommunicate(
   std::int64_t count) {
   static constexpr unsigned int ArrayDim = FieldType::array_dim;
-  static constexpr std::size_t RecvOffset = Dim == 2 ? 4 : 8;
+  static constexpr std::size_t RecvOffset = flbcomm::AverSrcNum(Dim);
 #pragma omp parallel for num_threads(Thread_Num)
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
     const int deLevel =

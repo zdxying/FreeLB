@@ -92,13 +92,10 @@ class BlockField : public FieldType {
   void unpackRecv(std::size_t commIdx, const buffer_type& buffer, std::size_t offset, bool all);
 
   // send data for mpi average communication
-  template <typename buffer_type>
-  void mpiAverSend(std::vector<MPI_Request>& SendRequests,
-    std::vector<buffer_type>& SendBuffers, const std::vector<DistributedComm>& MPISends);
-
-  // send data for mpi interp communication
-  template <typename buffer_type>
-  void mpiIntpSend(std::vector<MPI_Request>& SendRequests, 
+  // Aver (Coarse == true) and Intp (Coarse == false) pack the same layout with
+  // a different per-cell conversion.
+  template <bool Coarse, typename buffer_type>
+  void mpiAverIntpSend(std::vector<MPI_Request>& SendRequests,
     std::vector<buffer_type>& SendBuffers, const std::vector<DistributedComm>& MPISends);
   
   // recv data for mpi communication
@@ -340,7 +337,14 @@ class BlockFieldManager {
   void AllMPINormalCommunicate(std::int64_t count);
   void AllMPIAverCommunicate(std::int64_t count);
   void AllMPIIntpCommunicate(std::int64_t count);
-  
+
+ private:
+  // Shared driver for Aver (Coarse == true) and Intp (Coarse == false);
+  // count < 0 means "no level filter".
+  template <bool Coarse, bool All>
+  void runAverIntpPlan(std::int64_t count);
+
+ public:
 #endif
 
   // Split form of the plain exchange.  Post packs the send buffers and posts
