@@ -38,6 +38,18 @@ namespace flbcomm {
 // only needs to know which plan and which pack/unpack to use.
 enum class CommMode { Partial, Full, All };
 
+// Level filter for the sub-cycled exchange.  A block whose `deLevel`
+// (maxLevel - level) satisfies 2^deLevel | count takes part, which is the same
+// as deLevel <= ctz(count).  The active set therefore depends only on the
+// trailing zeros of count, capped at maxLevel -- at most maxLevel + 1 distinct
+// sets, so a caller can cache one plan per depth instead of rebuilding.
+inline std::size_t activeDepth(std::int64_t count, std::size_t maxLevel) {
+  if (count <= 0) return maxLevel;  // 0 % k == 0 for every k
+  std::size_t v = 0;
+  while (v < maxLevel && ((count >> v) & 1) == 0) ++v;
+  return v;
+}
+
 // One logical link (a single DistributedComm of a single block) inside a
 // coalesced message.  Block and Comm index into the owner's block vector and
 // that block's comm list; Offset is where the link starts inside the group

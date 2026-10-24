@@ -236,14 +236,6 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
 
 #ifdef MPI_ENABLED
 
-  template <typename buffer_type>
-  void mpiNormalSend(std::vector<MPI_Request>& SendRequests, 
-  std::vector<buffer_type>& SendBuffers, const std::vector<DistributedComm>& MPISends);
-
-  template <typename buffer_type>
-  void mpiNormalFullSend(std::vector<MPI_Request>& SendRequests, 
-  std::vector<buffer_type>& SendBuffers, const std::vector<DistributedComm>& MPISends);
-
   void mpiAverSend(std::vector<MPI_Request>& SendRequests,
   std::vector<std::vector<T>>& SendBuffers, const std::vector<DistributedComm>& MPISends);
 
@@ -251,20 +243,8 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
   std::vector<std::vector<T>>& SendBuffers, const std::vector<DistributedComm>& MPISends);
 
   template <typename buffer_type>
-  void mpiNormalRecv(std::vector<MPI_Request>& RecvRequests, 
-  std::vector<buffer_type>& RecvBuffers, const std::vector<DistributedComm>& MPIRecvs);
-
-  template <typename buffer_type>
   void mpiFullRecv(std::vector<MPI_Request>& RecvRequests, 
   std::vector<buffer_type>& RecvBuffers, const std::vector<DistributedComm>& MPIRecvs);
-
-  template <typename buffer_type>
-  void mpiNormalSet(int& reqidx, std::vector<MPI_Request>& RecvRequests,
-  const std::vector<buffer_type>& RecvBuffers, const std::vector<DistributedComm>& MPIRecvs);
-
-  template <typename buffer_type>
-  void mpiNormalFullSet(int& reqidx, std::vector<MPI_Request>& RecvRequests,
-  const std::vector<buffer_type>& RecvBuffers, const std::vector<DistributedComm>& MPIRecvs);
 
   void mpiAverIntpSet(int& reqidx, std::vector<MPI_Request>& RecvRequests,
   const std::vector<std::vector<T>>& RecvBuffers, const std::vector<DistributedComm>& MPIRecvs);
@@ -346,21 +326,26 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   using buffer_type = ::buffer_type<T>;
 
 #ifdef MPI_ENABLED
-  // Coalesced plan for the Dir exchange, shared by MPINormalCommunicate() and
-  // the hidden-communication step (both exchange exactly the same links).  One
-  // message per target rank, refs ordered by MPI tag.  The Dir tags come from a
-  // single counter in InitComm(), so they are unique per logical message and
-  // can be used as the packing order on their own.
-  flbcomm::CommPlan<buffer_type> _dirPlan;
-  // Coalesced plans for MPINormalFullCommunicate() / MPINormalAllCommunicate().
-  // Their tag is a block id, which is not unique per message, so these order
-  // the refs by the (receiver block, sender block) pair instead.
-  flbcomm::CommPlan<buffer_type> _fullPlan;
-  flbcomm::CommPlan<buffer_type> _allPlan;
-  void initDirPlan();
-  void initFullPlan(bool all);
-  // Post the sends and receives of a Full/All plan, wait and unpack.
-  void runFullPlan(flbcomm::CommPlan<buffer_type>& plan, bool all);
+  // Coalesced plans, one vector entry per active depth (see
+  // flbcomm::activeDepth()).  Index maxLevel is the unfiltered exchange; the
+  // lower indices are what the level-filtered (count) overloads use, and each
+  // is built on first use.
+  //
+  // Dir: shared by MPINormalCommunicate() and the hidden-communication step
+  // (both exchange exactly the same links).  One message per target rank, refs
+  // ordered by MPI tag; the Dir tags come from a single counter in InitComm(),
+  // so they are unique per logical message and serve as the packing order.
+  //
+  // Full/All: the tag is a block id, which is not unique per message, so these
+  // order the refs by the (receiver block, sender block) pair instead.
+  std::vector<flbcomm::CommPlan<buffer_type>> _dirPlans;
+  std::vector<flbcomm::CommPlan<buffer_type>> _fullPlans;
+  std::vector<flbcomm::CommPlan<buffer_type>> _allPlans;
+  flbcomm::CommPlan<buffer_type>& planFor(flbcomm::CommMode Mode, std::size_t depth);
+  void initDirPlan(std::size_t depth);
+  void initFullPlan(bool all, std::size_t depth);
+  // Post the sends and receives of a plan, wait and unpack.
+  void runPlan(flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode);
 #endif
 
  public:

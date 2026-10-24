@@ -148,9 +148,13 @@ class BlockFieldManager {
   // the refs are ordered by (receiver block, sender block) -- but the tags are
   // shifted by TagBase (see initFieldPlan() in field_struct.hh) so that a field
   // exchange can be in flight while a lattice exchange is posted.
-  flbcomm::CommPlan<buffer_type> _normalPlan;
-  flbcomm::CommPlan<buffer_type> _allPlan;
-  void initFieldPlan(bool all);
+  //
+  // One plan per active depth (flbcomm::activeDepth()), like the lattice: the
+  // (count) overloads use the lower entries, the unfiltered calls the last.
+  std::vector<flbcomm::CommPlan<buffer_type>> _normalPlans;
+  std::vector<flbcomm::CommPlan<buffer_type>> _allPlans;
+  flbcomm::CommPlan<buffer_type>& planFor(bool all, std::size_t depth);
+  void initFieldPlan(bool all, std::size_t depth);
   void runFieldPlan(flbcomm::CommPlan<buffer_type>& plan, bool all);
   // Split form used by PostNormalCommunicate() / FinishNormalCommunicate() and
   // the All variants.  The request vectors stay alive between the two calls.
@@ -166,8 +170,8 @@ class BlockFieldManager {
   bool _allPosted = false;
   // The plans index into _Fields, so any rebuild invalidates them.
   void resetCommPlans() {
-    _normalPlan.reset();
-    _allPlan.reset();
+    _normalPlans.clear();
+    _allPlans.clear();
     _normalSendRequests.clear();
     _normalRecvRequests.clear();
     _allSendRequests.clear();
