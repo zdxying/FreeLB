@@ -2091,6 +2091,11 @@ void BlockLatticeManager<T, LatSet, TypePack>::averCommunicate(BLOCKLATTICE& BLa
       std::array<T, LatSet::q> feq{};
       Equilibrium<T, LatSet>::SecondOrder(feq, averU, averRho);
 
+      // The recv slot addresses the cell this block writes; the geometry built
+      // it and the write below cannot be bounds-checked after the fact.
+      flbcomm::checkCellIndex(comm.SendRecvCells[i + RecvOffset], BLat.getN(),
+                              BLat.getBlock().getBlockId(), comm.SendBlockId,
+                              "averCommunicate");
       std::array<T*, LatSet::q> CellPop =
         BLat.template getField<POP<T, LatSet::q>>().getArray(comm.SendRecvCells[i+RecvOffset]);
       for (unsigned int k = 0; k < LatSet::q; ++k) {
@@ -2151,6 +2156,9 @@ const GenericArray<T>& nRhoF, const GenericArray<Vector<T, LatSet::d>>& nUF, std
   std::array<T, LatSet::q> feq{};
   Equilibrium<T, LatSet>::SecondOrder(feq, averU, averRho);
 
+  flbcomm::checkCellIndex(comm.SendRecvCells[i + RecvOffset], BLat.getN(),
+                          BLat.getBlock().getBlockId(), comm.SendBlockId,
+                          "popIntpCommunicate");
   std::array<T*, LatSet::q> CellPop =
     BLat.template getField<POP<T, LatSet::q>>().getArray(comm.SendRecvCells[i+RecvOffset]);
   for (unsigned int k = 0; k < LatSet::q; ++k) {

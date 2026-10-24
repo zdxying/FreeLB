@@ -1430,6 +1430,9 @@ void BlockFieldManager<FieldType, FloatType, Dim>::AverCommunicate() {
         const auto& nArray = nblockF.getField(iArr);
         auto& Array = blockF.getField(iArr);
         for (std::size_t i = 0; i < size; i += SendRecvPairSize) {
+          flbcomm::checkCellIndex(comm.SendRecvCells[i + RecvOffset], blockF.getBlock().getN(),
+                                  block.getBlockId(), comm.SendBlockId,
+                                  "BlockFieldManager::AverCommunicate");
           Array[comm.SendRecvCells[i + RecvOffset]] =
             getAverage<FloatType, Dim>(nArray, i, comm.SendRecvCells);
         }
@@ -1462,6 +1465,12 @@ void BlockFieldManager<FieldType, FloatType, Dim>::IntpCommunicate() {
         const auto& nArray = nblockF.getField(iArr);
         auto& Array = blockF.getField(iArr);
         for (std::size_t id = 0; id < size;) {
+          // Interpolation() writes through recvs[recvidx++], i.e. the slot right
+          // after the sources; check it before the call, the same slot the Aver
+          // path indexes explicitly.
+          flbcomm::checkCellIndex(comm.SendRecvCells[id + RecvOffset], block.getN(),
+                                  block.getBlockId(), comm.SendBlockId,
+                                  "BlockFieldManager::IntpCommunicate");
           Interpolation<FloatType, Dim>(Array, nArray, comm.SendRecvCells, id);
         }
       }
@@ -1537,6 +1546,10 @@ void BlockFieldManager<FieldType, FloatType, Dim>::AverCommunicate(std::int64_t 
           const auto& nArray = nblockF.getField(iArr);
           auto& Array = blockF.getField(iArr);
           for (std::size_t i = 0; i < size; i += SendRecvPairSize) {
+            flbcomm::checkCellIndex(comm.SendRecvCells[i + RecvOffset],
+                                    blockF.getBlock().getN(), blockF.getBlock().getBlockId(),
+                                    comm.SendBlockId,
+                                    "BlockFieldManager::AverCommunicate(count)");
             Array[comm.SendRecvCells[i + RecvOffset]] =
               getAverage<FloatType, Dim>(nArray, i, comm.SendRecvCells);
           }
@@ -1573,6 +1586,9 @@ void BlockFieldManager<FieldType, FloatType, Dim>::IntpCommunicate(std::int64_t 
           const auto& nArray = nblockF.getField(iArr);
           auto& Array = blockF.getField(iArr);
           for (std::size_t id = 0; id < size;) {
+            flbcomm::checkCellIndex(comm.SendRecvCells[id + RecvOffset], block.getN(),
+                                    block.getBlockId(), comm.SendBlockId,
+                                    "BlockFieldManager::IntpCommunicate(count)");
             Interpolation<FloatType, Dim>(Array, nArray, comm.SendRecvCells, id);
           }
         }
@@ -1659,6 +1675,9 @@ void BlockFieldManager<FieldType, FloatType, Dim>::AllAverCommunicate() {
         const auto& nArray = nblockF.getField(iArr);
         auto& Array = blockF.getField(iArr);
         for (std::size_t i = 0; i < size; i += SendRecvPairSize) {
+          flbcomm::checkCellIndex(comm.SendRecvCells[i + RecvOffset], blockF.getBlock().getN(),
+                                  blockF.getBlock().getBlockId(), comm.SendBlockId,
+                                  "BlockFieldManager::AllAverCommunicate");
           Array[comm.SendRecvCells[i + RecvOffset]] =
             getAverage<FloatType, Dim>(nArray, i, comm.SendRecvCells);
         }
@@ -1691,6 +1710,9 @@ void BlockFieldManager<FieldType, FloatType, Dim>::AllIntpCommunicate() {
         const auto& nArray = nblockF.getField(iArr);
         auto& Array = blockF.getField(iArr);
         for (std::size_t id = 0; id < size;) {
+          flbcomm::checkCellIndex(comm.SendRecvCells[id + RecvOffset], block.getN(),
+                                  block.getBlockId(), comm.SendBlockId,
+                                  "BlockFieldManager::AllIntpCommunicate");
           Interpolation<FloatType, Dim>(Array, nArray, comm.SendRecvCells, id);
         }
       }
@@ -1767,6 +1789,10 @@ void BlockFieldManager<FieldType, FloatType, Dim>::AllAverCommunicate(
           const auto& nArray = nblockF.getField(iArr);
           auto& Array = blockF.getField(iArr);
           for (std::size_t i = 0; i < size; i += SendRecvPairSize) {
+            flbcomm::checkCellIndex(comm.SendRecvCells[i + RecvOffset],
+                                    blockF.getBlock().getN(), blockF.getBlock().getBlockId(),
+                                    comm.SendBlockId,
+                                    "BlockFieldManager::AllAverCommunicate(count)");
             Array[comm.SendRecvCells[i + RecvOffset]] =
               getAverage<FloatType, Dim>(nArray, i, comm.SendRecvCells);
           }
@@ -1784,6 +1810,7 @@ template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::AllIntpCommunicate(
   std::int64_t count) {
   static constexpr unsigned int ArrayDim = FieldType::array_dim;
+  static constexpr std::size_t RecvOffset = Dim == 2 ? 4 : 8;
 #pragma omp parallel for num_threads(Thread_Num)
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
     const int deLevel =
@@ -1802,6 +1829,9 @@ void BlockFieldManager<FieldType, FloatType, Dim>::AllIntpCommunicate(
           const auto& nArray = nblockF.getField(iArr);
           auto& Array = blockF.getField(iArr);
           for (std::size_t id = 0; id < size;) {
+            flbcomm::checkCellIndex(comm.SendRecvCells[id + RecvOffset], block.getN(),
+                                    block.getBlockId(), comm.SendBlockId,
+                                    "BlockFieldManager::AllIntpCommunicate(count)");
             Interpolation<FloatType, Dim>(Array, nArray, comm.SendRecvCells, id);
           }
         }

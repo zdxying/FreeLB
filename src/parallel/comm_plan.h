@@ -25,6 +25,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <iostream>
+#include <string>
 #include <vector>
 
 namespace flbcomm {
@@ -106,6 +109,22 @@ void buildGroups(std::vector<CommRef>& refs, SizeFn&& size,
     groups.push_back(std::move(group));
     i = j;
   }
+}
+
+// Guard for a cell index that a communication list claims to address.  The
+// Aver/Intp lists are built by the geometry (`AddtoSharedAverComm` /
+// `AddtoSharedIntpComm`) and the consumer writes through them unconditionally,
+// so a list that reaches past the end of its block used to corrupt the heap of
+// whatever allocation happened to follow.  Report it instead: the index is
+// wrong, not the data, and silently skipping it would hide a real geometry bug
+// (see docs/INTP_COMM_OVERFLOW_BUG.md).
+inline void checkCellIndex(std::size_t id, std::size_t n, int blockId, int peerBlockId,
+                           const char* what) {
+  if (id < n) return;
+  std::cerr << "[flbcomm] " << what << ": cell index " << id << " is outside block "
+            << blockId << " (N = " << n << "), neighbour block " << peerBlockId
+            << ".  The Aver/Intp communication list of the geometry is inconsistent.\n";
+  std::exit(1);
 }
 
 }  // namespace flbcomm
