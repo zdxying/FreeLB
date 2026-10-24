@@ -205,9 +205,10 @@ properly"。这条与本 bug 是两件事，不要混在一起。
 
 效果：
 
-- `tests/run_tests.sh --no-cuda` 仍是 **15 PASS / 0 FAIL / 2 SKIP** ——
-  现有用例没有一个走到越界分支（`refblock` 的几何虽然会生成越界索引，但它从不
-  调用 Intp）。
+- 加防护的那个提交上，`tests/run_tests.sh --no-cuda` 仍是 **15 PASS / 0 FAIL /
+  2 SKIP** —— 现有用例没有一个走到越界分支（`refblock` 的几何虽然会生成越界索引，
+  但它从不调用 Intp）。`amr_comm` 合入后基准变为 16 PASS / 2 SKIP（含 CUDA 时
+  18 PASS）。
 - 新建的 `tests/block/amr_comm` 里，`normal/full/all/field-count` 和 `aver-count`
   共 19 个组合全部与单 rank 参考逐位一致；`intp-count` 则被防护抓到并报错：
   `cell index 16900 is outside block 2 (N = 16900), neighbour block 1`。
@@ -215,3 +216,12 @@ properly"。这条与本 bug 是两件事，不要混在一起。
 
 还没做的：修 `AddtoSharedIntpComm` 本身。它会改变 `cavref2d` 等的数值，
 按 `AGENTS.md` §13.4 需要作者决定（见 §10）。
+
+补记（同一分支后续两个提交之后）：
+
+- `cavref2d` 现在**跑不完第一步**——它在第一次 `FullCommunicate(count)` 就撞上
+  `checkCellIndex` 并 `exit(1)`，不再"算完再崩"。这是预期行为：与其在退出时
+  崩溃，不如在越界的那一刻停下。副作用是它不能再当端到端门禁，验证改由
+  `tests/block/amr_comm` 承担。
+- `intp-count` 在 `amr_comm` 里仍然是红的（同一个越界），所以没有加入通过集。
+  修掉几何之后把它加回去。

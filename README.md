@@ -215,13 +215,25 @@ so the two sides agree without negotiating:
   decompositions with fewer than 16384 blocks.
 
 The plans are built once per geometry and reset when the blocks or fields are
-rebuilt.  Their buffers live in the manager and are reused, so a step does not
-allocate.  `ApplyCellDynamicsWithHiddenComm()` shares the partial plan with
-`NormalCommunicate()`; its `CommMode` template argument selects the full or all
-plan instead, so the same hidden schedule drives all three lattice exchanges.
+rebuilt -- every depth, not just the unfiltered one, because a filtered plan
+indexes the same block slots.  Their buffers live in the manager and are reused,
+so a step does not allocate.  `ApplyCellDynamicsWithHiddenComm()` shares the
+partial plan with `NormalCommunicate()`; its `CommMode` template argument selects
+the full or all plan instead, so the same hidden schedule drives all three
+lattice exchanges.
 
 The level-filtered overloads (`NormalCommunicate(count)` and friends, used by
-the adaptive-mesh sub-cycling) still post one message per communicator.
+the adaptive-mesh sub-cycling) coalesce too.  A block takes part when
+`2^deLevel` divides `count`, i.e. when `deLevel <= ctz(count)`, so the
+participating set depends only on the trailing zeros of `count`: there are at
+most `maxLevel + 1` distinct sets, and one plan is built per depth on first
+use.  `flbcomm::activeDepth()` does that reduction.
+
+The coarse/fine `AverageCommunicate()` / `InterpolateCommunicate()` exchanges
+are the exception: they still post one message per communicator, and they keep
+the `MPI_Barrier()` that the sub-cycled path needs.  Their message layout
+differs (four or eight source cells per destination, with a per-cell
+conversion), so coalescing them is a separate change.
 
 Measured with `benchmarks/plain_comm` (120x120, 10x10 blocks, 2 ranks,
 50 blocks per rank, 1000 steps, exchange only):
@@ -236,6 +248,11 @@ Measured with `benchmarks/plain_comm` (120x120, 10x10 blocks, 2 ranks,
 226 communicators per step became 1 message per step.  The 3D benchmark reports
 300 communicators per step for a 4x4x4 block grid on 2 ranks, also coalesced
 into one message.  Run `benchmarks/plain_comm/sweep.sh` to reproduce.
+
+A cell index in an Aver/Intp list that points outside its block is reported by
+`flbcomm::checkCellIndex()` and aborts, instead of writing past the end of the
+block.  The geometry can produce such a list when a refined block's base is
+clipped by the domain edge; see `docs/INTP_COMM_OVERFLOW_BUG.md`.
 
 ## Benchmark
 The following table shows the performance of FreeLB in simulating the lid-driven cavity flow problem(/benchmarks/cavity3d and /benchmarks/cavity3d_cu) with D3Q19 lattice set on a 100x100x100 lattice grid(in million lattice updates per second, MLUPs).
