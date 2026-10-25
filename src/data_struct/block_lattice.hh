@@ -657,6 +657,8 @@ const std::vector<std::vector<T>>& RecvBuffers, const std::vector<DistributedCom
     const std::vector<std::size_t>& recvs = comm.Cells;
     std::size_t bufidx{};
     for (std::size_t id : recvs) {
+      flbcomm::checkCellIndex(id, this->getN(), this->getBlock().getBlockId(),
+                              comm.TargetBlockId, "mpiAverIntpSet");
       std::array<T*, LatSet::q> CellPop = this->template getField<POP<T, LatSet::q>>().getArray(id);
       for (unsigned int iArr = 0; iArr < LatSet::q; ++iArr) {
         *(CellPop[iArr]) = buffer[bufidx];

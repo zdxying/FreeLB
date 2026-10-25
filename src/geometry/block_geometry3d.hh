@@ -23,6 +23,10 @@
 #include <iomanip>
 
 #include "geometry/block_geometry3d.h"
+// shared coarse->fine stencil enumeration (local + MPI paths)
+#include "geometry/intp_stencil.h"
+// shared fine->coarse averaging enumeration (local + MPI paths)
+#include "geometry/aver_stencil.h"
 
 template <typename T>
 Block3D<T>::Block3D(const BasicBlock<T, 3> &baseblock, int olap)
@@ -872,59 +876,46 @@ void BlockGeometry3D<T>::InitMPIAverComm(BlockGeometryHelper3D<T> &GeoHelper) {
     AllMPIComm.AverRecvs.clear();
     AllMPIComm.AverSends.clear();
 
-    // base block of block
-    const BasicBlock<T, 3> &baseblock = block.getBaseBlock();
-    // get block with overlap 1, for Comms
-    BasicBlock<T, 3> baseblock_ext1 = baseblock.getExtBlock(1);
-    // get block with overlap = _overlap, for AllComms
-    BasicBlock<T, 3> baseblock_exto = block.getSelfBlock();
-
     std::uint8_t blocklevel = block.getLevel();
     std::vector<std::pair<int, int>> &nbrs = GeoHelper.getMPIBlockNbrs(block.getBlockId());
 
     for (const std::pair<int, int> &nbr : nbrs) {
       const BasicBlock<T, 3> &nbaseblock = GeoHelper.getAllBasicBlock(static_cast<std::size_t>(nbr.second));
       if (nbaseblock.getLevel() == blocklevel + 1) {
-        // init receiver
+        // init receiver: this block is the COARSE side; it receives averaged
+        // populations for the coarse cells of the shared support
         MPIComm.AverRecvs.emplace_back(nbr.first, nbaseblock.getBlockId());
         DistributedComm &recver = MPIComm.AverRecvs.back();
-        block.getCellIdx(baseblock_ext1, nbaseblock, recver.Cells);
-
         AllMPIComm.AverRecvs.emplace_back(nbr.first, nbaseblock.getBlockId());
         DistributedComm &Allrecver = AllMPIComm.AverRecvs.back();
-        block.getCellIdx(baseblock_exto, nbaseblock, Allrecver.Cells);
+
+        recver.Cells.reserve(512);
+        Allrecver.Cells.reserve(512);
+        // both sides enumerate the same support via aver::BuildAverStencil,
+        // so recv == send / 8 by construction (docs §15.2 / §16); overlaps
+        // come from the constructed blocks (the level rule is the
+        // constructor's decision, not ours)
+        aver::BuildAverStencil<3>(block.getBaseBlock(), nbaseblock,
+                                    block.getOverlap(), block.getOverlap(),
+                                    nullptr, nullptr, &recver.Cells);
+        Allrecver.Cells = recver.Cells;
 
         block.getCommunicator()._NeedMPIComm = true;
       } else if (nbaseblock.getLevel() == blocklevel - 1) {
-        // init sender
-        // virtual coarse block
-        BasicBlock<T, 3> Cblock = block.getCoasenedBlock();
-
-        BasicBlock<T, 3> nbaseblock_ext1 = nbaseblock.getExtBlock(1);
-        int noverlap = nbaseblock.getLevel() == std::uint8_t(0) ? 1 : 2;
-        BasicBlock<T, 3> nbaseblock_exto = nbaseblock.getExtBlock(noverlap);
-
+        // init sender: this block is the FINE side; it sends the fine cells
+        // of the shared support
         MPIComm.AverSends.emplace_back(nbr.first, nbaseblock.getBlockId());
         DistributedComm &sender = MPIComm.AverSends.back();
-        std::vector<std::size_t> VSends;
-        Cblock.getCellIdx(baseblock, nbaseblock_ext1, VSends);
-        sender.Cells.reserve(VSends.size()*8);
-        for (std::size_t vid : VSends) {
-          std::vector<std::size_t> idxs;
-          Cblock.getRefinedCellIdx(vid, idxs);
-          sender.Cells.insert(sender.Cells.end(), idxs.begin(), idxs.end());          
-        }
-
         AllMPIComm.AverSends.emplace_back(nbr.first, nbaseblock.getBlockId());
         DistributedComm &allsender = AllMPIComm.AverSends.back();
-        std::vector<std::size_t> AllVSends;
-        Cblock.getCellIdx(baseblock, nbaseblock_exto, AllVSends);
-        allsender.Cells.reserve(AllVSends.size()*8);
-        for (std::size_t vid : AllVSends) {
-          std::vector<std::size_t> idxs;
-          Cblock.getRefinedCellIdx(vid, idxs);
-          allsender.Cells.insert(allsender.Cells.end(), idxs.begin(), idxs.end());          
-        }
+
+        sender.Cells.reserve(4096);
+        allsender.Cells.reserve(4096);
+        // same support as the receiver side enumerates
+        aver::BuildAverStencil<3>(nbaseblock, block.getBaseBlock(),
+                                    block.getOverlap(), block.getOverlap(),
+                                    nullptr, &sender.Cells, nullptr);
+        allsender.Cells = sender.Cells;
 
         block.getCommunicator()._NeedMPIComm = true;
       } else if (nbaseblock.getLevel() > blocklevel + 1 ||
@@ -949,188 +940,50 @@ void BlockGeometry3D<T>::InitMPIIntpComm(BlockGeometryHelper3D<T> &GeoHelper) {
     AllMPIComm.IntpRecvs.clear();
     AllMPIComm.IntpSends.clear();
 
-    // base block of block
-    const BasicBlock<T, 3> &baseblock = block.getBaseBlock();
-    // get block with overlap 1, for Comms
-    // BasicBlock<T, 3> baseblock_ext1 = baseblock.getExtBlock(1);
-    // get block with overlap = _overlap, for AllComms
-    // BasicBlock<T, 3> baseblock_exto = block.getSelfBlock();
-
     std::uint8_t blocklevel = block.getLevel();
     std::vector<std::pair<int, int>> &nbrs = GeoHelper.getMPIBlockNbrs(block.getBlockId());
 
     for (const std::pair<int, int> &nbr : nbrs) {
       const BasicBlock<T, 3> &nbaseblock = GeoHelper.getAllBasicBlock(static_cast<std::size_t>(nbr.second));
       if (nbaseblock.getLevel() == blocklevel - 1) {
-        // init receiver
-        // virtual coarse block
-        BasicBlock<T, 3> Cblock = block.getCoasenedBlock();
-
+        // init receiver: fine cells written by the coarse->fine stencils
         MPIComm.IntpRecvs.emplace_back(nbr.first, nbaseblock.getBlockId());
         DistributedComm &recver = MPIComm.IntpRecvs.back();
         AllMPIComm.IntpRecvs.emplace_back(nbr.first, nbaseblock.getBlockId());
         DistributedComm &allrecver = AllMPIComm.IntpRecvs.back();
 
-        std::vector<std::size_t> VRecvs;
-        Cblock.getCellIdx(block, nbaseblock, VRecvs);
-
-        recver.Cells.reserve(VRecvs.size()*8);
-        allrecver.Cells.reserve(VRecvs.size()*8);
-        for (std::size_t vid : VRecvs) {
-          std::vector<std::size_t> idxs;
-          Cblock.getRefinedCellIdx(vid, idxs);
-          recver.Cells.insert(recver.Cells.end(), idxs.begin(), idxs.end());
-          allrecver.Cells.insert(allrecver.Cells.end(), idxs.begin(), idxs.end());        
-        }
+        std::vector<std::size_t>& Recvs = recver.Cells;
+        std::vector<std::size_t>& AllRecvs = allrecver.Cells;
+        Recvs.reserve(2048);
+        AllRecvs.reserve(2048);
+        // both sides enumerate the same stencil set from the same two base
+        // blocks (intp::BuildStencil), so recv == send / 8 by construction;
+        // see docs/INTP_COMM_OVERFLOW_BUG.md §14
+        intp::BuildStencil<3>(block.getBaseBlock(), nbaseblock,
+                                block.getOverlap(), block.getOverlap(),
+                                nullptr, nullptr, &Recvs);
+        AllRecvs = Recvs;
 
         block.getCommunicator()._NeedMPIComm = true;
       } else if (nbaseblock.getLevel() == blocklevel + 1) {
-        // init sender
-        BasicBlock<T, 3> nbaseblock_ext2 = nbaseblock.getExtBlock(2);
-        
+        // init sender: the coarse sources of the coarse->fine stencils
         MPIComm.IntpSends.emplace_back(nbr.first, nbaseblock.getBlockId());
         DistributedComm &sender = MPIComm.IntpSends.back();
         AllMPIComm.IntpSends.emplace_back(nbr.first, nbaseblock.getBlockId());
         DistributedComm &allsender = AllMPIComm.IntpSends.back();
 
-        // vox size
-        const T Cvoxsize = block.getVoxelSize();
-        // get intersection
-        const AABB<T, 3> intsec = getIntersection(baseblock, nbaseblock_ext2);
-        // use coarse grid size here, convient for calculating coarse cell index
-        int CNx = static_cast<int>(std::round(intsec.getExtension()[0] / Cvoxsize));
-        int CNy = static_cast<int>(std::round(intsec.getExtension()[1] / Cvoxsize));
-        int CNz = static_cast<int>(std::round(intsec.getExtension()[2] / Cvoxsize));
-        // start index of intsec in block
-        Vector<T, 3> startC = intsec.getMin() - block.getMin();
-        // shift 1 voxel to left bottom for interpolation
-        int startCx = static_cast<int>(std::round(startC[0] / Cvoxsize)) - 1;
-        int startCy = static_cast<int>(std::round(startC[1] / Cvoxsize)) - 1;
-        int startCz = static_cast<int>(std::round(startC[2] / Cvoxsize)) - 1;
-
         std::vector<std::size_t>& Sends = sender.Cells;
         std::vector<std::size_t>& AllSends = allsender.Cells;
+        Sends.reserve(8192);
+        AllSends.reserve(8192);
+        // same stencil set as the receiver side enumerates; the -1 coarse
+        // shift is handled by clamping inside intp::BuildStencil, so the
+        // sent indices always stay inside the coarse block
+        intp::BuildStencil<3>(nbaseblock, block.getBaseBlock(),
+                                block.getOverlap(), block.getOverlap(),
+                                nullptr, &Sends, nullptr);
+        AllSends = Sends;
 
-        Sends.reserve(CNx * CNy * CNz * 64);
-        AllSends.reserve(CNx * CNy * CNz * 64);
-
-        std::size_t XY = block.getNx() * block.getNy();
-        for (int iz = 0; iz < CNz; ++iz) {
-          for (int iy = 0; iy < CNy; ++iy) {
-            for (int ix = 0; ix < CNx; ++ix) {
-              // original
-              std::size_t Cid0 = (iz + startCz) * XY + (iy + startCy) * block.getNx() + ix + startCx;
-              std::size_t Cid1 = Cid0 + 1;
-              std::size_t Cid2 = Cid0 + block.getNx();
-              std::size_t Cid3 = Cid2 + 1;
-              std::size_t Cid4 = Cid0 + XY;
-              std::size_t Cid5 = Cid4 + 1;
-              std::size_t Cid6 = Cid4 + block.getNx();
-              std::size_t Cid7 = Cid6 + 1;
-
-              // shift 1 voxel along +x direction
-              std::size_t Cid0_x = Cid0 + 1;
-              std::size_t Cid1_x = Cid1 + 1;
-              std::size_t Cid2_x = Cid2 + 1;
-              std::size_t Cid3_x = Cid3 + 1;
-              std::size_t Cid4_x = Cid4 + 1;
-              std::size_t Cid5_x = Cid5 + 1;
-              std::size_t Cid6_x = Cid6 + 1;
-              std::size_t Cid7_x = Cid7 + 1;
-
-              // shift 1 voxel along +y direction
-              std::size_t Cid0_y = Cid0 + block.getNx();
-              std::size_t Cid1_y = Cid1 + block.getNx();
-              std::size_t Cid2_y = Cid2 + block.getNx();
-              std::size_t Cid3_y = Cid3 + block.getNx();
-              std::size_t Cid4_y = Cid4 + block.getNx();
-              std::size_t Cid5_y = Cid5 + block.getNx();
-              std::size_t Cid6_y = Cid6 + block.getNx();
-              std::size_t Cid7_y = Cid7 + block.getNx();
-
-              // shift 1 voxel along +z direction
-              std::size_t Cid0_z = Cid0 + XY;
-              std::size_t Cid1_z = Cid1 + XY;
-              std::size_t Cid2_z = Cid2 + XY;
-              std::size_t Cid3_z = Cid3 + XY;
-              std::size_t Cid4_z = Cid4 + XY;
-              std::size_t Cid5_z = Cid5 + XY;
-              std::size_t Cid6_z = Cid6 + XY;
-              std::size_t Cid7_z = Cid7 + XY;
-
-              // 0
-              Sends.insert(Sends.end(), {Cid0, Cid1, Cid2, Cid3, Cid4, Cid5, Cid6, Cid7});
-              AllSends.insert(AllSends.end(), {Cid0, Cid1, Cid2, Cid3, Cid4, Cid5, Cid6, Cid7});
-
-              // 1
-              Sends.insert(Sends.end(), {Cid0_x, Cid1_x, Cid2_x, Cid3_x, Cid4_x, Cid5_x, Cid6_x, Cid7_x});
-              AllSends.insert(AllSends.end(), {Cid0_x, Cid1_x, Cid2_x, Cid3_x, Cid4_x, Cid5_x, Cid6_x, Cid7_x});
-
-              // 2
-              Sends.insert(Sends.end(), {Cid0_y, Cid1_y, Cid2_y, Cid3_y, Cid4_y, Cid5_y, Cid6_y, Cid7_y});
-              AllSends.insert(AllSends.end(), {Cid0_y, Cid1_y, Cid2_y, Cid3_y, Cid4_y, Cid5_y, Cid6_y, Cid7_y});
-
-              // 3
-              std::size_t Cid0_xy = Cid0_y + 1;
-              std::size_t Cid1_xy = Cid1_y + 1;
-              std::size_t Cid2_xy = Cid2_y + 1;
-              std::size_t Cid3_xy = Cid3_y + 1;
-              std::size_t Cid4_xy = Cid4_y + 1;
-              std::size_t Cid5_xy = Cid5_y + 1;
-              std::size_t Cid6_xy = Cid6_y + 1;
-              std::size_t Cid7_xy = Cid7_y + 1;
-
-              Sends.insert(Sends.end(), {Cid0_xy, Cid1_xy, Cid2_xy, Cid3_xy, Cid4_xy, Cid5_xy, Cid6_xy, Cid7_xy});
-              AllSends.insert(AllSends.end(), {Cid0_xy, Cid1_xy, Cid2_xy, Cid3_xy, Cid4_xy, Cid5_xy, Cid6_xy, Cid7_xy});
-
-              // 4
-              Sends.insert(Sends.end(), {Cid0_z, Cid1_z, Cid2_z, Cid3_z, Cid4_z, Cid5_z, Cid6_z, Cid7_z});
-              AllSends.insert(AllSends.end(), {Cid0_z, Cid1_z, Cid2_z, Cid3_z, Cid4_z, Cid5_z, Cid6_z, Cid7_z});
-
-              // 5
-              std::size_t Cid0_xz = Cid0_z + 1;
-              std::size_t Cid1_xz = Cid1_z + 1;
-              std::size_t Cid2_xz = Cid2_z + 1;
-              std::size_t Cid3_xz = Cid3_z + 1;
-              std::size_t Cid4_xz = Cid4_z + 1;
-              std::size_t Cid5_xz = Cid5_z + 1;
-              std::size_t Cid6_xz = Cid6_z + 1;
-              std::size_t Cid7_xz = Cid7_z + 1;
-
-              Sends.insert(Sends.end(), {Cid0_xz, Cid1_xz, Cid2_xz, Cid3_xz, Cid4_xz, Cid5_xz, Cid6_xz, Cid7_xz});
-              AllSends.insert(AllSends.end(), {Cid0_xz, Cid1_xz, Cid2_xz, Cid3_xz, Cid4_xz, Cid5_xz, Cid6_xz, Cid7_xz});
-
-              // 6
-              std::size_t Cid0_yz = Cid0_z + block.getNx();
-              std::size_t Cid1_yz = Cid1_z + block.getNx();
-              std::size_t Cid2_yz = Cid2_z + block.getNx();
-              std::size_t Cid3_yz = Cid3_z + block.getNx();
-              std::size_t Cid4_yz = Cid4_z + block.getNx();
-              std::size_t Cid5_yz = Cid5_z + block.getNx();
-              std::size_t Cid6_yz = Cid6_z + block.getNx();
-              std::size_t Cid7_yz = Cid7_z + block.getNx();
-
-              Sends.insert(Sends.end(), {Cid0_yz, Cid1_yz, Cid2_yz, Cid3_yz, Cid4_yz, Cid5_yz, Cid6_yz, Cid7_yz});
-              AllSends.insert(AllSends.end(), {Cid0_yz, Cid1_yz, Cid2_yz, Cid3_yz, Cid4_yz, Cid5_yz, Cid6_yz, Cid7_yz});
-
-              // 7
-              std::size_t Cid0_xyz = Cid0_yz + 1;
-              std::size_t Cid1_xyz = Cid1_yz + 1;
-              std::size_t Cid2_xyz = Cid2_yz + 1;
-              std::size_t Cid3_xyz = Cid3_yz + 1;
-              std::size_t Cid4_xyz = Cid4_yz + 1;
-              std::size_t Cid5_xyz = Cid5_yz + 1;
-              std::size_t Cid6_xyz = Cid6_yz + 1;
-              std::size_t Cid7_xyz = Cid7_yz + 1;
-
-              Sends.insert(Sends.end(), {
-                Cid0_xyz, Cid1_xyz, Cid2_xyz, Cid3_xyz, Cid4_xyz, Cid5_xyz, Cid6_xyz, Cid7_xyz});
-              AllSends.insert(AllSends.end(), {
-                Cid0_xyz, Cid1_xyz, Cid2_xyz, Cid3_xyz, Cid4_xyz, Cid5_xyz, Cid6_xyz, Cid7_xyz});
-              
-            }
-          }
-        }
         block.getCommunicator()._NeedMPIComm = true;
       } else if (nbaseblock.getLevel() > blocklevel + 1 ||
                  nbaseblock.getLevel() < blocklevel - 1) {
@@ -1157,22 +1010,15 @@ const BasicBlock<T, 3>& baseblock_extx, Block3D<T>& block, Block3D<T> *nblock){
   // ------ add to Comms
   Comms.emplace_back(nblock->getBlockId());
   SharedComm &comm = Comms.back();
-  // virtual coarse nblock
-  BasicBlock<T, 3> nCblock = nblock->getCoasenedBlock();
-  // get overlapped coarse cells
-  std::vector<std::size_t> Recvs;
-  std::vector<std::size_t> VSends;
-  block.getCellIdx(baseblock_extx, nblock->getBaseBlock(), Recvs);
-  nCblock.getCellIdx(nblock->getBaseBlock(), baseblock_extx, VSends);
-  // get real send cell index
-  std::vector<std::size_t> RSends;
-  RSends.reserve(VSends.size()*8);
-  for(std::size_t vid : VSends){
-    std::vector<std::size_t> idxs;
-    nCblock.getRefinedCellIdx(vid, idxs);
-    RSends.insert(RSends.end(), idxs.begin(), idxs.end());
-  }
-  comm.setRecvSendIdx(Recvs, RSends);
+  // The support enumeration lives in aver::BuildAverStencil: one definition
+  // shared with the MPI path, so both sides of a cross-level exchange mean
+  // the same thing by "the fine cells that take part" -- including for block
+  // pairs whose intersection is not a whole multiple of the level ratio
+  // (docs/INTP_COMM_OVERFLOW_BUG.md §15.2).
+  std::vector<std::size_t>& SendRecvs = comm.SendRecvCells;
+  SendRecvs.reserve(2048);
+  aver::BuildAverStencil<3>(block.getBaseBlock(), nblock->getBaseBlock(), block.getOverlap(),
+                            nblock->getOverlap(), &SendRecvs, nullptr, nullptr);
 }
 
 template <typename T>
@@ -1180,81 +1026,14 @@ void BlockGeometry3D<T>::AddtoSharedIntpComm(std::vector<SharedComm> &Comms, Blo
   // ------ add to Comms
   Comms.emplace_back(nblock->getBlockId());
   SharedComm &comm = Comms.back();
-  // vox size
-  const T Cvoxsize = nblock->getVoxelSize();
-  const T Fvoxsize = block.getVoxelSize();
-  // get intersection
-  const AABB<T, 3> intsec = getIntersection(block, nblock->getBaseBlock());
-  int CNx = static_cast<int>(std::round(intsec.getExtension()[0] / Cvoxsize));
-  int CNy = static_cast<int>(std::round(intsec.getExtension()[1] / Cvoxsize));
-  int CNz = static_cast<int>(std::round(intsec.getExtension()[2] / Cvoxsize));
-  // get start index of intsec in nblock
-  Vector<T, 3> startC = intsec.getMin() - nblock->getMin();
-  // shift 1 voxel to left bottom for interpolation
-  int startCx = static_cast<int>(std::round(startC[0] / Cvoxsize)) - 1;
-  int startCy = static_cast<int>(std::round(startC[1] / Cvoxsize)) - 1;
-  int startCz = static_cast<int>(std::round(startC[2] / Cvoxsize)) - 1;
-  // start index of intsec in FBlock
-  Vector<T, 3> startF = intsec.getMin() - block.getMin();
-  int startFx = static_cast<int>(std::round(startF[0] / Fvoxsize));
-  int startFy = static_cast<int>(std::round(startF[1] / Fvoxsize));
-  int startFz = static_cast<int>(std::round(startF[2] / Fvoxsize));
-
+  // The stencil enumeration lives in intp::BuildStencil: one definition
+  // shared with the MPI path, so both sides of a cross-level exchange mean
+  // the same thing by "the coarse cells that take part" (see
+  // docs/INTP_COMM_OVERFLOW_BUG.md §14 and the header for the layouts).
   std::vector<std::size_t>& SendRecvs = comm.SendRecvCells;
-  // (8 + 1) * 8
-  SendRecvs.reserve(CNx*CNy*CNz*72);
-
-  // The eight stencils read a 2x2x2 coarse neighbourhood and write one fine
-  // cell: the base one, then the shifts along +x, +y, +z and their
-  // combinations (see getIntpWeight<D>()).
-  //
-  // Every coordinate is clamped to its own block.  The intersection can end on
-  // the block's last row/column/plane, and then the +1 in that direction lands
-  // one cell past the end -- that index used to address memory belonging to
-  // another block.  The +1 also wrapped around a row end (a legal but wrong
-  // cell), which clamping fixes too: a stencil that reaches the boundary now
-  // reads the boundary cell.
-  const int Cnx = nblock->getNx(), Cny = nblock->getNy(), Cnz = nblock->getNz();
-  const int Fnx = block.getNx(), Fny = block.getNy(), Fnz = block.getNz();
-  auto coarseIdx = [&](int cx, int cy, int cz) {
-    cx = cx < 0 ? 0 : (cx >= Cnx ? Cnx - 1 : cx);
-    cy = cy < 0 ? 0 : (cy >= Cny ? Cny - 1 : cy);
-    cz = cz < 0 ? 0 : (cz >= Cnz ? Cnz - 1 : cz);
-    return (static_cast<std::size_t>(cz) * Cny + cy) * Cnx + cx;
-  };
-  auto fineIdx = [&](int fx, int fy, int fz) {
-    fx = fx < 0 ? 0 : (fx >= Fnx ? Fnx - 1 : fx);
-    fy = fy < 0 ? 0 : (fy >= Fny ? Fny - 1 : fy);
-    fz = fz < 0 ? 0 : (fz >= Fnz ? Fnz - 1 : fz);
-    return (static_cast<std::size_t>(fz) * Fny + fy) * Fnx + fx;
-  };
-
-  for (int iz = 0; iz < CNz; ++iz) {
-    for (int iy = 0; iy < CNy; ++iy) {
-      for (int ix = 0; ix < CNx; ++ix) {
-        const int cx = ix + startCx;
-        const int cy = iy + startCy;
-        const int cz = iz + startCz;
-        const int fx = ix * 2 + startFx;
-        const int fy = iy * 2 + startFy;
-        const int fz = iz * 2 + startFz;
-        for (int shift = 0; shift < 8; ++shift) {
-          const int sx = shift & 1;
-          const int sy = (shift >> 1) & 1;
-          const int sz = (shift >> 2) & 1;
-          SendRecvs.push_back(coarseIdx(cx + sx,     cy + sy,     cz + sz));
-          SendRecvs.push_back(coarseIdx(cx + sx + 1, cy + sy,     cz + sz));
-          SendRecvs.push_back(coarseIdx(cx + sx,     cy + sy + 1, cz + sz));
-          SendRecvs.push_back(coarseIdx(cx + sx + 1, cy + sy + 1, cz + sz));
-          SendRecvs.push_back(coarseIdx(cx + sx,     cy + sy,     cz + sz + 1));
-          SendRecvs.push_back(coarseIdx(cx + sx + 1, cy + sy,     cz + sz + 1));
-          SendRecvs.push_back(coarseIdx(cx + sx,     cy + sy + 1, cz + sz + 1));
-          SendRecvs.push_back(coarseIdx(cx + sx + 1, cy + sy + 1, cz + sz + 1));
-          SendRecvs.push_back(fineIdx(fx + sx, fy + sy, fz + sz));
-        }
-      }
-    }
-  }
+  SendRecvs.reserve(2048);
+  intp::BuildStencil<3>(block.getBaseBlock(), nblock->getBaseBlock(), block.getOverlap(),
+                        nblock->getOverlap(), &SendRecvs, nullptr, nullptr);
 }
 
 template <typename T>

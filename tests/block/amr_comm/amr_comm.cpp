@@ -17,28 +17,15 @@
 //   normal-count / full-count / all-count   level-filtered lattice exchange
 //   field-count                             level-filtered field exchange
 //   aver-count                              fine -> coarse population conversion
+//   intp-count                              coarse -> fine population conversion
 //
-// `intp-count` is NOT here, and the reason is not a one-line fix.  Two
-// independent defects sit behind it:
-//
-//   1. the geometry used to build an Intp recv list one element past the end
-//      of a block (fixed in the geometry; tests/block/comm_index now guards it);
-//   2. the MPI Intp exchange itself does not agree on a message length.  The
-//      sender (InitMPIIntpComm) enumerates the overlap as
-//      baseBlock() n coarseBlock.getExtBlock(2) -- 264 coarse cells for the
-//      block-0/block-2 pair below -- while the receiver enumerates it as
-//      coarsenedBlock() n coarseBlock -- 65 coarse cells for the same pair.
-//      The two counts differ, so the posted and expected buffer sizes differ
-//      (2376 vs 2340 bytes) and MPI reports a heap overflow on receipt.
-//
-// Point 2 is a design disagreement, not an index slip: the two sides do not
-// mean the same thing by "the coarse cells that take part in the
-// interpolation".  Deciding which one is right needs a statement about whether
-// the stencil may read coarse cells outside the coarse block.  Until then this
-// mode cannot be gated, because the single-rank reference (which uses the local
-// exchange) and the two-rank run do not enumerate the same set and a mismatch
-// would not distinguish "fixed" from "both changed".  See
-// docs/INTP_COMM_OVERFLOW_BUG.md §14.
+// intp-count used to be excluded: the MPI Intp exchange built its send and
+// recv lists from two different enumerations of "the coarse cells that take
+// part" (lengths 264 vs 65 coarse units for the block-0/block-2 pair), the
+// posted buffer sizes disagreed and the run hung in the following barrier.
+// Both sides now enumerate one shared stencil set (src/geometry/intp_stencil.h)
+// and the pair invariant send == recv * (4 in 2D / 8 in 3D) holds by
+// construction; see docs/INTP_COMM_OVERFLOW_BUG.md §14.
 //
 // Built with mpic++ (see Makefile).  The parent re-launches itself with
 // MPI_Comm_spawn, the same way plain_comm_mpi and checkpoint_decomp do.
@@ -172,6 +159,8 @@ struct Sim {
       FlagFM->NormalCommunicate(count);
     } else if (mode == "aver-count") {
       Lattice->AverageCommunicate(count);
+    } else if (mode == "intp-count") {
+      Lattice->InterpolateCommunicate(count);
     }
   }
 
@@ -307,7 +296,7 @@ int main(int argc, char* argv[]) {
   // count, deLevel 1 only for even counts, deLevel 2 only for multiples of 4.
   // Aver only gets 1, 2 and 4 so the run stays cheap.
   const char* modes[] = {"normal-count", "full-count", "all-count", "field-count",
-                         "aver-count"};
+                         "aver-count", "intp-count"};
   const std::int64_t counts[] = {1, 2, 3, 4};
   const int nranksList[] = {2};
 

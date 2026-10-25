@@ -1,12 +1,15 @@
 # 跨级通信的已知缺陷（Intp 越界、MPI 收发布局、cazsAref2d 启动）
 
-状态：本地 Intp 越界**已修**（§13，`tests/block/comm_index` 守护）；
-MPI 的 Intp/Aver 收发布局**未修**（§14、§15）｜更新：2026-10-24
+状态：本地 Intp 越界**已修**（§13）；MPI 的 Intp 收发布局**已修**（§16，
+`intp::BuildStencil`）；本地 Aver 收发长度**已修**（§17，`aver::BuildAverStencil`，
+`cazsAref2d` OMP 全程跑通）；MPI Aver 已过验证（`amr_comm` 575 项含双 rank
+逐位一致），`cazsAref2d` MPI 尚有输出步后的 truncate 待查（§17.4）｜
+更新：2026-10-25
 
 > 本文记录跨级（粗↔细）通信里发现的一组缺陷：现象、复现、根因、实测证据、
 > 影响范围，以及已修/未修的边界。读之前先看 §0 的结论表。
 >
-> 已修部分有测试守护；未修部分都需要先定语义（见 §14.5、§15.4），属于设计判断
+> 已修部分有测试守护；未修部分都需要先定语义（见 §15.4），属于设计判断
 > 而非补丁。
 
 ## 0.0 结论一览
@@ -14,11 +17,12 @@ MPI 的 Intp/Aver 收发布局**未修**（§14、§15）｜更新：2026-10-24
 | 缺陷 | 范围 | 状态 | 守护 |
 | --- | --- | --- | --- |
 | Intp 索引越界（本地） | 2D/3D 几何 | **已修** | `tests/block/comm_index`（103 万对 stencil） |
-| `cavref2d` 堆破坏 | 本地 Intp | **已修** | 同上；`amr_comm` 回归 475 项 |
-| MPI Intp 收发布局不一致 | MPI 路径 | 未修 | 无（`intp-count` 排除在 `amr_comm` 外） |
+| `cavref2d` 堆破坏 | 本地 Intp | **已修** | 同上；`amr_comm` 回归 575 项 |
+| MPI Intp 收发布局不一致 | MPI 路径 | **已修** | `amr_comm` `intp-count`（单/双 rank 逐位一致）；`comm_index` 静态检查 |
 | `cazsAref2d` 未 init MPI | 示例 | **已修** | 无自动测试 |
-| `cazsAref2d` Aver 长度不符 | 示例 + `SharedComm` | 未修 | 无 |
-| `cazsblock2d` 未 init MPI | 示例 | 未修 | 无 |
+| `cazsAref2d` Aver 长度不符 | 示例 + `SharedComm` | **本地已修**（§17） | `amr_comm` aver-count；`cazsAref2d` OMP 全程 |
+| `cazsblock2d` 未 init MPI | 示例 | **已修**（§17.5） | 无自动测试 |
+| `cazsAref2d` MPI 输出步后 truncate | MPI 路径 | 未修（§17.4） | 无 |
 
 ## 0. 一句话（指 §11 之前记录的原始缺陷，现已修复）
 
@@ -310,7 +314,7 @@ Fid_ = Fid + nx;                       // +y；3D 还有 +z 及组合
 | R1 | 探针入库：`tests/block/comm_index`，8 个 2D + 3 个 3D 配置，`CHECK_EQ(badSrc,0)` / `CHECK_EQ(badDst,0)` | 修复前 FAIL（记录越界数），证明测试确实覆盖 |
 | R2 | 修 2D `AddtoSharedIntpComm`：四个 `Fid*` 过钳制 | `comm_index` + `amr_comm` PASS |
 | R3 | 修 3D 同函数：八个 `Fid*`（`+x/+y/+z` 及全部组合） | 同上；3D 三种配置都要覆盖 |
-| R4 | `amr_comm` 把 `intp-count` 加回 `modes[]`，删掉排除说明 | 475 → 约 520 项全绿 |
+| R4 | `amr_comm` 把 `intp-count` 加回 `modes[]`，删掉排除说明 | 475 → 575 项全绿（实际） |
 | R5 | `cavref2d` 取新基线（能跑完、不崩溃、末帧稳定） | 新旧 sha256 都记录，说明必然不同 |
 
 门禁最后要跑 `bash tests/run_tests.sh`：预期 **19 PASS / 0 FAIL / 0 SKIP**
@@ -332,12 +336,12 @@ Fid_ = Fid + nx;                       // +y；3D 还有 +z 及组合
 - 不改 `checkCellIndex` 的"报告 + `exit(1)`"行为。
 - 不修 `cazsAref2d` 的 `LoadBalancing` 崩溃（独立问题，见 §9）。
 
-## 14. MPI 的 Intp 交换：收发两侧对不上（未修，设计层）
+## 14. MPI 的 Intp 交换：收发两侧对不上（已修，见 §16；本节为历史记录）
 
 §13 的索引钳制已经完成（提交 `[fix] geometry: keep the Intp stencil inside
 its block`），`tests/block/comm_index` 覆盖 2D/3D 共 11 个几何、约 103 万对
 stencil，本地路径不再产生越界索引。**但 MPI 的 Intp 交换仍然不工作**，这是
-第二个、独立的缺陷，性质不同。
+第二个、独立的缺陷，性质不同。**（本节为历史记录，修复见 §16。）**
 
 ### 14.1 症状
 
@@ -407,22 +411,20 @@ MPI 就会报长度错误，所以实际表现是整轮失败。
 这个问题在本地路径里被 §13 的钳制**掩盖**了（钳制后总是取块内边单元），所以
 本地能跑、MPI 不能。选哪条路会改变数值，需要作者定。
 
-### 14.6 当前处置
+### 14.6 当前处置（已过时，见 §16）
 
-- `tests/block/amr_comm` 的 `intp-count` 保持排除，注释里写明两条缺陷与实测数字。
-- `checkCellIndex()` 只覆盖本地路径；MPI 路径的症状是 MPI 层报 heap overflow。
-- 这条路径**从未被任何算例实际使用**：`cazsAref2d` 编译通过后仍在
-  `LoadBalancing` 崩（§9），`cavref2d` 是单进程（走本地路径），`amr_comm`
-  历史上把 `intp-count` 排除。也就是说 MPI + Intp 至今是死代码。
+- ~~`tests/block/amr_comm` 的 `intp-count` 保持排除~~ 已加入通过集（§16.4）。
+- `checkCellIndex()` 现在覆盖本地与 MPI 的接收 unpack 两处。
+- 这条路径此前从未被任何算例实际使用，`amr_comm` 的 `intp-count` 是
+  第一个真实消费者。
 
-### 14.7 将来要修时的入口
+### 14.7 将来要修时的入口（已执行，见 §16）
 
-1. 先定 §14.5 的语义（外扩 or 钳制），并写进 `docs/`。
+1. 先定 §14.5 的语义（外扩 or 钳制），并写进 `docs/`。→ §16.2
 2. 按该语义同时改 `InitMPIIntpComm` 的收发两侧，保证同一块对的两个
-   `Cells.size()` 满足 `send == recv`。
-3. 3D 版（`block_geometry3d.hh` 的 `InitMPIIntpComm`）同构，一并改。
-4. 验证：把 `intp-count` 加回 `amr_comm`，单 rank 参照与双 rank 必须逐位一致。
-   若两者本就用了不同的粗单元集合，需先让本地路径也走同一套枚举。
+   `Cells.size()` 满足 `send == recv`。→ §16.3
+3. 3D 版（`block_geometry3d.hh` 的 `InitMPIIntpComm`）同构，一并改。→ §16.3
+4. 验证：把 `intp-count` 加回 `amr_comm`，单 rank 参照与双 rank 必须逐位一致。→ §16.4
 
 ## 15. `cazsAref2d` 的启动阻塞：一串前后相继的问题
 
@@ -443,7 +445,7 @@ MPI 就会报长度错误，所以实际表现是整轮失败。
 - **注意**：`examples/cazsblock2d`（`cazsblock2d.cpp:167`）是同样的
   `int main()`，同样没 init，**未修**。
 
-### 15.2 未修：`AddtoSharedAverComm` 的收发长度对不上
+### 15.2 已修（§17）：`AddtoSharedAverComm` 的收发长度对不上
 
 修好 15.1 后，程序在构建几何时退出：
 
@@ -513,6 +515,163 @@ for (std::size_t rid : Recvs) {
 ### 15.5 相关
 
 - 15.2 与 §14 是同一类问题的两种表现：**两侧对"哪些单元参与跨级通信"的定义不一致**。
-  §14 在 Intp 的 MPI 路径，15.2 在 Aver 的本地路径（`SharedComm`）。
+  §14 在 Intp 的 MPI 路径（已修，见 §16），15.2 在 Aver 的本地路径（`SharedComm`），
+  仍未修——修法应照 §16.3 的"两侧同一枚举"。
 - `tests/block/comm_index` 目前不覆盖 `SharedComm` 的构造（它只扫已构建的
   列表）；如果将来修 15.2，应把 `setRecvSendIdx` 的调用比例也纳入检查。
+
+## 16. MPI 的 Intp 交换：已修（2026-10-25）
+
+### 16.1 复现（修复前）
+
+§14.1 记录的是 ASan 下的 heap overflow。在修复前的当前树上（提交
+`3efe560` 之后）实际表现为**挂起**：把 `intp-count` 临时加回 `amr_comm`
+跑双 rank，单 rank 通过、双 rank 死等——gdb 落在 `MPI_Barrier`
+（`MPIInterpolateCommunicate` 开头的 `mpi().barrier()`）下面的
+inter-communicator allreduce，一个 rank 停在消息匹配上。崩溃还是挂起
+取决于 MPI 实现与时序，根因同一。
+
+独立探针（未入仓库）双 rank 打印 `InitMPIIntpComm` 两侧枚举结果，
+复现并**扩展**了 §14.2 的数字：
+
+| 块对 | 发送端粗单元 | 接收端细单元 | 备注 |
+| --- | --- | --- | --- |
+| 0 → 2 | 66（=264 模板源） | 260 | 长度不符（§14.2 的 2376 vs 2340 B） |
+| 1 → 2 | 65 | 260 | 字节数巧合一致，集合完全不同 |
+| 3 → 2 | 65 | **0** | 接收端没有生成该块对的列表 |
+| 4 → 2 | 64 | **0** | 同上 |
+
+即除长度不符外，还有"只有单侧列表"的块对——§14.2 的表格只列了两对
+RECV，没有点破这一点。另：发送端索引无钳制，贴域边界时 `startC - 1`
+会取到负坐标下溢成巨大的 `size_t`。
+
+### 16.2 语义决策（§14.5 的回答）
+
+**插值模板在粗块边界外不允许有源点**：粗源一律钳制到粗块 full 范围
+（含 halo），边界处退化为取边单元。与 §13 本地路径已接受的语义一致，
+单 rank 参考就是这个语义，MPI 路径必须与它一致。外扩方案（模板在边界
+处仍有完整 2×2 支撑）被否决：它要求本地路径也改回外扩枚举并跨块取数，
+而"钳制"已由 `comm_index` 证明可测、可解释。
+
+### 16.3 改法：一个枚举定义，四个消费点
+
+新增 `src/geometry/intp_stencil.h`：`intp::BuildStencil<D>()` 是
+"哪些粗单元参与 Intp"的唯一官方定义，本地与 MPI、2D 与 3D 都从它出：
+
+- 支撑域 = `intersection(细 full 块, 粗 base 块)` 按粗单元计数；
+- 每个粗单元按 `getIntpWeight<D>()` 的行序展开 4（3D 8）个 stencil，
+  每个 stencil 读钳制后的 2×2（2×2×2）粗邻域、写一个细单元；
+- 钳制边界是 **full 块（含 halo）**，与 §13 一致。
+
+四处消费：
+
+| 调用点 | 布局 |
+| --- | --- |
+| `AddtoSharedIntpComm`（2D/3D，本地路径） | `[4 粗源, 1 细目标] × stencil` |
+| `InitMPIIntpComm` 发送侧（2D/3D） | 每粗单元 4 stencil × 4 粗源 |
+| `InitMPIIntpComm` 接收侧（2D/3D） | 每 stencil 1 细目标 |
+
+收发两侧在**同一对 base 块**上调用同一函数，`send == recv × SrcNum`
+由构造保证（base 块重建 full 块的方式与 `Block2D(base, olap)` 相同，
+两侧结果逐位相同）。老的 `getExtBlock(2)`、`startC - 1`、
+`getCoasenedBlock` 枚举全部删除。
+
+护栏：`mpiAverIntpSet`（接收 unpack）加 `flbcomm::checkCellIndex`；
+发送端索引由 BuildStencil 钳制生成，amr_comm 双 rank 全量运行验证。
+
+### 16.4 验证
+
+| 验证 | 结果 |
+| --- | --- |
+| 独立探针：`BuildStencil` vs 修前 `AddtoSharedIntpComm` 手写枚举，amr_comm 几何 | 4 块对**逐位相等**（5120 项/对）——本地路径索引不变 |
+| `tests/block/comm_index`（本地 11 几何 + 新增 MPI Intp 静态检查） | 44 项全过 |
+| `tests/block/amr_comm` 含 `intp-count` | **575 项全绿**：intp 四个 count 双 rank 与单 rank 逐位一致（该路径修复前从未跑通） |
+| 双 rank 恒等式探针 | 4 块对 `send == recv*4` 全部成立（含修前单侧为 0 的 3→2、4→2） |
+
+限制：`amr_comm` 只有 2D；3D 的 Intp 只有 `comm_index` 的静态检查
+（枚举一致 + 索引在界内），没有数值门禁。
+
+### 16.5 不变式（给后续维护）
+
+1. 任何对 `intp::BuildStencil` 的改动都是**数值变更**：本地单 rank 参考
+   与 MPI 双 rank 同时改变，`amr_comm` 无法区分"两个一起改对"与
+   "两个一起改错"——需按 AGENTS.md §5 取 per-configuration checksum。
+2. 新增跨级通信路径时必须复用 `intp::BuildStencil`，不得再手写枚举；
+   `comm_index` 的 MPI 检查按"recv == send × SrcNum + 索引在界内"
+   审计每个块对。
+3. §15.2（Aver 的 `SharedComm` 长度不符）仍是同类问题的未修实例，
+   修法应同样走"两侧同一枚举"的路子。→ 已照此执行，见 §17。
+
+## 17. Aver 收发统一 + 两个 CA 算例的并行（2026-10-25）
+
+### 17.1 本地 Aver 长度不符（§15.2）的修复
+
+新增 `src/geometry/aver_stencil.h`：`aver::BuildAverStencil<D>(CBase, FBase,
+coarseOverlap, fineOverlap, ...)` 是"哪些细单元喂给一个粗单元"的唯一官方
+定义，与 §16 的 Intp 同构：
+
+- 支撑域 = `intersection(粗 FULL 块, 细 base 块)` 按粗单元计数——粗侧含
+  朝向细块的 overlap 环（交换写的就是这个环），细侧止于 base；
+- 每个粗单元的细源 = 粗化细帧（锚点 `FBase.min - 0.5*Fvox`，格距
+  `2*Fvox`）中该粗单元的 2×2（2×2×2）邻域，`loc*2 + off` 后**钳制到细化
+  网格边界**（邻域触界语义，与 Intp 一致）；
+- 三种布局（本地 `[4 细源,1 粗目标]×N`、MPI Sends、MPI Recvs）同一函数
+  产出，`send == recv * SrcNum` 由构造保证。
+
+接入 6 处：`AddtoSharedAverComm`（2D/3D 本地）与 `InitMPIAverComm` 收发
+（2D/3D）。旧的 `getCoasenedBlock + getRefinedCellIdx` 两帧枚举删除。
+规整几何（amr_comm）上新旧本地枚举**逐位相等**（独立探针，4 对 320 项）。
+
+`cazsAref2d` 的病态几何（细块 22×62 vs 粗块 42×42，交集非 1:4 整数倍）
+正是旧代码 `recvs=10 sends=72` 的来源；新枚举下该几何 20 个块对收发全部
+满足恒等式（探针实测 bad=0），OMP **50000 步完整跑通**（此前几何构建即
+退出）。§15.3 的"假阳性映射写法"已作废。
+
+### 17.2 overlap 的真相（两次踩坑记录）
+
+- overlap 不是级别规则（`lv!=0?2:1` 只适用于直接构造路径）；helper 路径
+  （本仓库全部用例）下所有块 overlap = helper._Overlap = 1。按级别规则
+  传参会把 amr_comm 的 aver/intp 搞挂（17028 越界），已回退。
+- overlap 必须取**本块 Block2D::getOverlap()**；Aver 的 MPI 分支两侧都用
+  自己块的真实值即可（两侧的真实值在本仓库所有几何里相同）。
+- Intp 的 `BuildStencil` 已扩展为双 overlap 签名（fine/coarse 各一个），
+  本地与 MPI 共 6 处调用点各自传真实值。
+
+### 17.3 Intp 源索引的钳制补丁
+
+Aver 的细化邻域 `loc*2+off` 在支撑域贴边时会越过细化网格（17028 = 第 130
+行的根源），已钳制到 `nCmesh*2 - 1`。对内部 stencil 是空操作（逐位对比
+探针确认规整几何不变）。
+
+### 17.4 `cazsAref2d` MPI 的剩余问题（未修）
+
+修复后 MPI 双 rank：越过旧死点与 truncate（step 1000 输出正常、Solid% 与
+OMP 同量级），但在输出步（OutputStep=1000）后的 field 层 Aver/Intp 交换
+（`runAverIntpPlan`）出现 `MPI_ERR_TRUNCATE`。Aver/Intp 的 20 个块对收发
+计数已探针验证全部满足恒等式，truncate 来自 count 过滤（`activeDepth`）
+下收发双侧激活子集与请求配对的某一环，尚未定位。这是 MPI + AMR + 本算例
+的最后一个已知问题。
+
+### 17.5 `cazsblock2d` 的 MPI 并行（顺带修复）
+
+`main()` 加 `mpi().init`（同 §15.1），几何从直接构造
+`BlockGeometry2D(Ni, Nj, Thread_Num, ...)`（无 rank 分配，MPI 下每 rank
+块集为空 → 空跑）换成 Helper + `AdaptiveOptimization + LoadBalancing`。
+实测：OMP 2000 步正常；MPI np=2 完整跑完 2000 步。已知差异：块缝处 CA
+捕获序列不同导致 16/91204 格的 State 差异（Conc 同位差 0.19），属 AMR
+块缝上 CA 算法的串行假设，非通信错误。
+
+### 17.6 验证汇总
+
+| 验证 | 结果 |
+| --- | --- |
+| `aver::BuildAverStencil` vs 旧本地枚举（规整几何，逐位） | 4 对 320 项相等 |
+| `cazsAref2d` 几何 20 块对收发恒等式（探针，np=2） | bad=0 |
+| `amr_comm` aver-count / intp-count（np=2 vs 单 rank） | 逐位一致 |
+| `cazsAref2d` OMP 50000 步 | 完整跑完，"Calculation Complete!" |
+| `cazsblock2d` OMP 2000 步 / MPI np=2 2000 步 | 均完整跑完（块缝 16 格差异已记录） |
+| `comm_index` | 44 项全过 |
+
+限制：`cazsAref2d` MPI 的 truncate 未修（§17.4）；3D Aver/Intp 仍只有
+`comm_index` 静态检查无数值门禁；`cazsAref2d` 的 50000 步 OMP 结果是本
+几何的首个基线（旧代码从未跑通过），无"修复前基线"可对比。

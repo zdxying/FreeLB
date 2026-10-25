@@ -91,9 +91,65 @@ static Verdict scanBlock(const BLOCK& b, const GEO& geo, std::size_t kSrc) {
   return v;
 }
 
-static void report(const char* name, const Verdict& v) {
-  std::printf("[comm_index] %-30s pairs=%-7ld badSrc=%-5ld badDst=%-5ld %s\n", name,
-              v.pairs, v.badSrc, v.badDst, v.bad() ? "FAIL" : "ok");
+// MPI Intp pair invariant: for every (fine block, coarse block) pair the recv
+// list on the fine side and the send list on the coarse side must describe the
+// same stencil set, i.e. recv == send / kSrc, and every coarse source must
+// stay inside the coarse block and every fine target inside the fine block.
+// Both lists are produced by intp::BuildStencil, so a violation means the
+// enumeration itself broke (docs/INTP_COMM_OVERFLOW_BUG.md §14).
+static Verdict scanMPIIntp(const BlockGeometry2D<T>& geo) {
+  Verdict v;
+  const std::size_t kSrc = flbcomm::AverSrcNum(2);
+  for (const auto& b : geo.getBlocks()) {
+    for (const DistributedComm& r : b.getCommunicator().MPIComm.IntpRecvs) {
+      const auto& cblk = geo.getBlock(static_cast<int>(geo.findBlockIndex(r.TargetBlockId)));
+      for (std::size_t id : r.Cells)
+        if (id >= b.getN()) ++v.badDst;
+      v.pairs += r.Cells.size();
+    }
+    for (const DistributedComm& s : b.getCommunicator().MPIComm.IntpSends) {
+      const auto& fblk = geo.getBlock(static_cast<int>(geo.findBlockIndex(s.TargetBlockId)));
+      // every recv entry of the fine block appears kSrc times in our send list
+      std::size_t recvTotal = 0;
+      for (const DistributedComm& r : fblk.getCommunicator().MPIComm.IntpRecvs)
+        if (r.TargetBlockId == b.getBlockId()) recvTotal += r.Cells.size();
+      if (s.Cells.size() != recvTotal * kSrc) ++v.badSrc;
+      for (std::size_t id : s.Cells)
+        if (id >= b.getN()) ++v.badSrc;
+      v.pairs += s.Cells.size();
+    }
+  }
+  return v;
+}
+
+static Verdict scanMPIIntp3D(const BlockGeometry3D<T>& geo) {
+  Verdict v;
+  const std::size_t kSrc = flbcomm::AverSrcNum(3);
+  for (const auto& b : geo.getBlocks()) {
+    for (const DistributedComm& r : b.getCommunicator().MPIComm.IntpRecvs) {
+      const auto& cblk = geo.getBlock(static_cast<int>(geo.findBlockIndex(r.TargetBlockId)));
+      for (std::size_t id : r.Cells)
+        if (id >= b.getN()) ++v.badDst;
+      v.pairs += r.Cells.size();
+    }
+    for (const DistributedComm& s : b.getCommunicator().MPIComm.IntpSends) {
+      const auto& fblk = geo.getBlock(static_cast<int>(geo.findBlockIndex(s.TargetBlockId)));
+      std::size_t recvTotal = 0;
+      for (const DistributedComm& r : fblk.getCommunicator().MPIComm.IntpRecvs)
+        if (r.TargetBlockId == b.getBlockId()) recvTotal += r.Cells.size();
+      if (s.Cells.size() != recvTotal * kSrc) ++v.badSrc;
+      for (std::size_t id : s.Cells)
+        if (id >= b.getN()) ++v.badSrc;
+      v.pairs += s.Cells.size();
+    }
+  }
+  return v;
+}
+
+static void report(const char* name, const Verdict& v, const Verdict& m) {
+  std::printf("[comm_index] %-30s pairs=%-7ld badSrc=%-5ld badDst=%-5ld mpiSrc=%-5ld mpiDst=%-5ld %s\n",
+              name, v.pairs, v.badSrc, v.badDst, m.badSrc, m.badDst,
+              (v.bad() || m.bad()) ? "FAIL" : "ok");
 }
 
 // ---------------------------------------------------------------------------
@@ -117,9 +173,12 @@ static void run2D(const char* name, int ni, int nj, int blockLen, RefineFn&& ref
     v.badSrc += p.badSrc;
     v.badDst += p.badDst;
   }
-  report(name, v);
+  const Verdict m = scanMPIIntp(geo);
+  report(name, v, m);
   CHECK_EQ(v.badSrc, 0);
   CHECK_EQ(v.badDst, 0);
+  CHECK_EQ(m.badSrc, 0);
+  CHECK_EQ(m.badDst, 0);
 }
 
 template <typename RefineFn>
@@ -140,9 +199,12 @@ static void run3D(const char* name, int n, int blockLen, RefineFn&& refine) {
     v.badSrc += p.badSrc;
     v.badDst += p.badDst;
   }
-  report(name, v);
+  const Verdict m = scanMPIIntp3D(geo);
+  report(name, v, m);
   CHECK_EQ(v.badSrc, 0);
   CHECK_EQ(v.badDst, 0);
+  CHECK_EQ(m.badSrc, 0);
+  CHECK_EQ(m.badDst, 0);
 }
 
 int main(int argc, char* argv[]) {
