@@ -74,33 +74,6 @@ void BlockField<FieldType, FloatType, Dim>::constructInDevice() {
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
 template <typename buffer_type>
-void BlockField<FieldType, FloatType, Dim>::mpiNormalSend(
-  std::vector<MPI_Request>& SendRequests, std::vector<buffer_type>& SendBuffers,
-  const std::vector<DistributedComm>& MPISends) {
-  // add to send buffer
-  for (std::size_t i = 0; i < MPISends.size(); ++i) {
-    const DistributedComm& comm = MPISends[i];
-    buffer_type& buffer = SendBuffers[i];
-    buffer.resize(comm.Cells.size() * array_dim);
-    const std::vector<std::size_t>& sends = comm.Cells;
-    std::size_t bufidx{};
-    for (unsigned int iArr = 0; iArr < array_dim; ++iArr) {
-      const auto& Array = FieldType::getField(iArr);
-      for (std::size_t id : sends) {
-        buffer[bufidx] = Array[id];
-        ++bufidx;
-      }
-    }
-    // non-blocking send
-    MPI_Request request;
-    mpi().iSend(
-      buffer.data(), buffer.size(), comm.TargetRank, &request, comm.TargetBlockId);
-    SendRequests.push_back(request);
-  }
-}
-
-template <typename FieldType, typename FloatType, unsigned int Dim>
-template <typename buffer_type>
 void BlockField<FieldType, FloatType, Dim>::packSend(
   std::size_t commIdx, buffer_type& buffer, std::size_t offset, bool all) {
   const std::vector<DistributedComm>& sends =

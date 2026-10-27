@@ -79,11 +79,6 @@ class BlockField : public FieldType {
 #endif
 
 #ifdef MPI_ENABLED
-  // send data for mpi normal communication
-  template <typename buffer_type>
-  void mpiNormalSend(std::vector<MPI_Request>& SendRequests, 
-    std::vector<buffer_type>& SendBuffers, const std::vector<DistributedComm>& MPISends);
-
   // Pack one communicator (all array_dim components) into a coalesced buffer.
   // all selects the wider AllMPIComm cell set.
   template <typename buffer_type>

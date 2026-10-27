@@ -235,6 +235,16 @@ the `MPI_Barrier()` that the sub-cycled path needs.  Their message layout
 differs (four or eight source cells per destination, with a per-cell
 conversion), so coalescing them is a separate change.
 
+One caveat on the partial exchange: on a block that touches the domain edge, the
+comm list misses one cell of the edge it shares with a same-level neighbour (the
+interior blocks are covered completely).  A multi-block run driven by
+`NormalCommunicate()` therefore drifts away from `NormalFullCommunicate()` from
+the fourth step on and eventually diverges, even on one rank.  `cazsAref2d` and
+`openboundary2d` are affected; `cavity2d`/`cavity3d`/`couette2d` use
+`NormalFullCommunicate()` and are not.  This is a pre-existing defect, still
+unfixed and not yet traced to a single line —
+see `docs/INTP_COMM_OVERFLOW_BUG.md` §18.
+
 Measured with `benchmarks/plain_comm` (120x120, 10x10 blocks, 2 ranks,
 50 blocks per rank, 1000 steps, exchange only):
 

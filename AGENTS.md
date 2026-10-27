@@ -154,7 +154,11 @@ No top-level library build: each directory is a target whose `Makefile` ends in
 - A plan dies when what it indexes is rebuilt: every `BlockLatticeManager::Init`
   overload and every `BlockFieldManager` rebuild/assignment must reset it. A
   missed site reads stale block indices — silent corruption, not a crash.
-- The level-filtered `(count)` overloads are not coalesced.
+- The level-filtered `(count)` overloads coalesce too: `2^deLevel | count` reduces
+  to `deLevel <= ctz(count)`, so there are at most `maxLevel + 1` participating
+  sets and one plan is cached per depth (`flbcomm::activeDepth()`). The
+  coarse/fine Aver/Intp exchanges are the exception — one message per
+  communicator, and they keep the `MPI_Barrier()` the sub-cycled path needs.
 - Send buffers must outlive `MPI_Waitall`; the plan owns them for this reason.
 - No bare `MPI_Barrier` "to be safe": it synchronises ranks without taking part
   in matching. If a call needs one, say why.
@@ -192,20 +196,17 @@ No top-level library build: each directory is a target whose `Makefile` ends in
   `vtkoutput/vtidata/`), `vtuSurface` for surfaces, `FLBplot` for a `.dat`
   series.
 - `flbckpt` serializes fields plus the step counter only; geometry, BCs and
-  tasks are replayed by the example. A restart therefore needs the same
-  parameters and the same block set (the rank count may differ). Write only at
-  a quiescent point (comms finished, before the next `Stream()`). An
-  incompatible geometry, block set or precision is a hard error, never a silent
-  load.
+  tasks are replayed by the example, so a restart needs the same parameters and
+  the same block set (rank count may differ). Write only at a quiescent point
+  (comms finished, before the next `Stream()`). Format and rejection rules:
+  `README.md` ("Checkpoint / Restart").
 - New examples ship `Restart = 0` and `CheckpointStep = 0`.
 
 ## 9. Legacy
 
-The PopLattice path is frozen: `data_struct/lattice.h(hh)`, `lbm/buoyancy.h`,
-`lbm/legacy_collision.h`, `ca/zhu_stefanescu2d_legacy.h(hh)`,
-`ca/zhu_stefanescu3d_legacy.h(hh)` and `examples/legacy/*`. It is not wrapped by
-`freelb.h`. `lbm/cell_dynamics.h` has no consumer. Do not extend it, do not fix
-it for a new feature, and do not let an active header include it.
+The PopLattice path is frozen; the file list and why it is not in `freelb.h`
+are in `README.md` ("Umbrella headers: `freelb.h` / `freelb.hh`"). Do not extend
+it, do not fix it for a new feature, and do not let an active header include it.
 
 ## 10. Tests and gates
 
@@ -220,11 +221,12 @@ it.
 
 | Change | Required |
 | --- | --- |
-| `docs/`, `README.md` | commands and links in the text resolve |
+| `docs/`, `README.md` | no regression run — only make sure commands and links in the text resolve |
 | one example, test, or local fix | that target builds and runs |
 | `src/` (not CUDA/MPI/IO) | `make test-cpu` (17 PASS / 2 SKIP) or `make test` (19 PASS) |
-| `src/parallel`, MPI paths | above + `block/plain_comm_mpi`, `block/refblock`, `block/amr_comm`, `block/comm_index`, `block/checkpoint_decomp`, `feature/hidden_comm` |
+| `src/parallel`, MPI paths | above + `block/plain_comm_mpi`, `block/refblock`, `block/amr_comm`, `block/comm_index`, `block/checkpoint_decomp`, `feature/hidden_comm`, `block/normal_comm_correctness` |
 | numerics, boundaries, equilibrium | above + `regression/cavity2d`, checksum change explained |
+| `InitComm()` / `SharedComm` cell lists | above + `block/normal_comm_correctness --strict`, which is the acceptance condition for the known gap in `docs/INTP_COMM_OVERFLOW_BUG.md` §18 |
 | CUDA, FP16, containers | `make test` 19/19, plus a manual `make FP16=1` run of `tests/cuda/checkpoint` |
 | checkpoint / restart | `feature/checkpoint`, `block/checkpoint_decomp`, `cuda/checkpoint` |
 | headers, includes | `tools/check_headers.sh` |
@@ -248,9 +250,8 @@ gate silently.
 ```
 [type] area: imperative summary, lowercase, no trailing period
 
-- why
-- what changed and how
-- what remains open
+- (example) 'why', 'what' and 'how'...
+- ...
 
 Verified: <command> (<counts>)
 ```

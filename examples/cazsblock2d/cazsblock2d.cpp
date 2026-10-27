@@ -267,7 +267,8 @@ int main(int argc, char* argv[]) {
   using TEMPFIELDPACK = TypePack<TEMPFIELDS, TEMPFIELDREFS>;
   ValuePack TEMPInitValues(TempConv.getLatRhoInit(), T{}, TempConv.getLatRhoInit(),
                            TempConv.getLattice_gbeta());
-  using TEMPCELL = Cell<T, LatSet1, ExtractFieldPack<TEMPFIELDPACK>::mergedpack>;  BlockLatticeManager<T, LatSet1, TEMPFIELDPACK> THLattice(
+  using TEMPCELL = Cell<T, LatSet1, ExtractFieldPack<TEMPFIELDPACK>::mergedpack>;
+  BlockLatticeManager<T, LatSet1, TEMPFIELDPACK> THLattice(
     Geo, TEMPInitValues, TempConv, &NSLattice.getField<VELOCITY<T, 2>>());
 
   // --------------------- CA ---------------------

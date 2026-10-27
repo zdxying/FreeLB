@@ -1,16 +1,17 @@
-# 跨级通信的已知缺陷（Intp 越界、MPI 收发布局、cazsAref2d 启动）
+# 通信的已知缺陷（Intp 越界、MPI 收发布局、cazsAref2d 启动、同层 partial 漏刷）
 
 状态：本地 Intp 越界**已修**（§13）；MPI 的 Intp 收发布局**已修**（§16，
 `intp::BuildStencil`）；本地 Aver 收发长度**已修**（§17，`aver::BuildAverStencil`，
 `cazsAref2d` OMP 全程跑通）；MPI Aver 已过验证（`amr_comm` 575 项含双 rank
-逐位一致），`cazsAref2d` MPI 尚有输出步后的 truncate 待查（§17.4）｜
-更新：2026-10-25
+逐位一致），`cazsAref2d` MPI 尚有输出步后的 truncate 待查（§17.4）；
+同层级 partial 通信漏刷 halo**未修**（§18，根因未定位）｜更新：2026-10-27
 
 > 本文记录跨级（粗↔细）通信里发现的一组缺陷：现象、复现、根因、实测证据、
-> 影响范围，以及已修/未修的边界。读之前先看 §0 的结论表。
+> 影响范围，以及已修/未修的边界。读之前先看 §0.0 的结论表。
 >
 > 已修部分有测试守护；未修部分都需要先定语义（见 §15.4），属于设计判断
-> 而非补丁。
+> 而非补丁。§18 是同层（非跨级）路径的缺陷，因为属于同一套 `SharedComm`
+> 枚举，一并记在这里。
 
 ## 0.0 结论一览
 
@@ -23,6 +24,7 @@
 | `cazsAref2d` Aver 长度不符 | 示例 + `SharedComm` | **本地已修**（§17） | `amr_comm` aver-count；`cazsAref2d` OMP 全程 |
 | `cazsblock2d` 未 init MPI | 示例 | **已修**（§17.5） | 无自动测试 |
 | `cazsAref2d` MPI 输出步后 truncate | MPI 路径 | 未修（§17.4） | 无 |
+| 同层 partial 通信漏刷 halo | 2D/3D 几何，单 rank 可复现 | 未修（§18，根因未定位） | `tests/block/normal_comm_correctness`（默认只报告） |
 
 ## 0. 一句话（指 §11 之前记录的原始缺陷，现已修复）
 
@@ -270,6 +272,8 @@ properly"。这条与本 bug 是两件事，不要混在一起。
 
 - **同层级**走 `getCellIdx` + `ExcludeCornerIdx`，两侧同一套 AABB 取交，边界
   由几何保证；**Aver** 走 `getCellIdx` + `getRefinedCellIdx`，同样如此。
+  （注意：这一句只说明"索引不会越界"。"取交"本身在每个方向少算最后一格，
+  导致同层通信漏掉边界格——那是另一个缺陷，见 §18。）
 - 只有 **Intp** 绕开几何库手工算索引（`AddtoSharedIntpComm`），为凑够 4/8 个
   插值源点而**无条件**做 `+1`。两条失效条件必须同时成立：细块 base 被域边界
   裁剪，且交集落在细块最后一行/列——此时 `+1` 恰好落到 `ny`/`nx`，越界一个元素。
@@ -675,3 +679,171 @@ OMP 同量级），但在输出步（OutputStep=1000）后的 field 层 Aver/Int
 限制：`cazsAref2d` MPI 的 truncate 未修（§17.4）；3D Aver/Intp 仍只有
 `comm_index` 静态检查无数值门禁；`cazsAref2d` 的 50000 步 OMP 结果是本
 几何的首个基线（旧代码从未跑通过），无"修复前基线"可对比。
+
+## 18. 同层级 partial 通信漏刷 halo（未修）
+
+### 18.1 一句话
+
+多块分解下用 `NormalCommunicate()` 驱动，轨迹会在**第 4 步**起偏离
+`NormalFullCommunicate()` 并最终发散，`np=1` 即可复现。实测表明
+**内部块（不贴域边界）的 comm 覆盖是完整的**，只有贴域边界的块在它与同层
+邻居共享的边上少覆盖 1 格。根因尚未定位到具体一行（§18.3 记录了已否定
+的三个假设）。
+
+范围：2D 与 3D、单 rank 即可复现、与 AMR 无关。本节只记录，未修——修法
+会改变数值结果，按 AGENTS.md §13.4 需作者决定。
+
+### 18.2 现象与实测
+
+`tests/block/normal_comm_correctness` 比较同一分解下 `NormalCommunicate()`
+与 `NormalFullCommunicate()` 的内层校验和。固定网格分块，`np=1`：
+
+| 网格 | 首次出现内层差异的步 | 首次差异位置 |
+| --- | --- | --- |
+| 1x1（无界面） | 不出现 | — |
+| 2x1 | 第 4 步 | block 0 `(1,2)` |
+| 1x2 | 第 4 步 | block 0 `(1,1)` |
+| 3x3 | 第 4 步 | block 0 `(1,1)` |
+| 6x6 | 第 4 步 | block 5 `(20,1)` |
+
+200 步后的相对差（`--strict` 下失败，RC=1）：
+
+```
+2x1   5.5e+53   完全发散
+1x2   3.3e-4    稳定但有偏差
+6x6   5.1e+32
+```
+
+`1x1` 逐位相同（没有 halo，两条路径无事可做），这是本测试唯一恒过的一项。
+
+3x3 分解的差异分布（第 4 步，全块统计）：
+
+| 格类型 | 有差异 / 总数 |
+| --- | --- |
+| 角格（块四角） | 23 / 36 |
+| 非角 overlap 格 | 663 / 1440 |
+| 内层 | 476 / 14400 |
+
+内层从第 4 步起被污染，所以这个缺陷不是"只在 halo 上脏"，而是会进入解。
+
+按 comm 覆盖统计（3x3，第 0 步，`ol=1`）可以看清缺失的分布。`miss` 指该
+边未被任何 `SharedComm` 目标覆盖的格数，整边 42 表示那条边没有同层邻居
+（正常）：
+
+```
+BLOCK 0 EDGE   miss L/R/T/B = 42/1/42/1
+BLOCK 1 EDGE   miss L/R/T/B =  1/1/42/0
+BLOCK 2 EDGE   miss L/R/T/B =  1/42/42/1
+BLOCK 3 EDGE   miss L/R/T/B = 42/0/1/1
+BLOCK 4 INTER  miss L/R/T/B =  0/0/0/0     <- 内部块，无缺失
+BLOCK 5 EDGE   miss L/R/T/B =  0/42/1/1
+BLOCK 6 EDGE   miss L/R/T/B = 42/1/1/42
+BLOCK 7 EDGE   miss L/R/T/B =  1/1/0/42
+BLOCK 8 EDGE   miss L/R/T/B =  1/42/1/42
+```
+
+两条可直接读出的事实：
+
+- **内部块（block 4）没有任何缺失**；
+- **贴域边界的块在它与同层邻居共享的边上少覆盖 1 格**，位置在坐标轴起点端。
+
+### 18.3 根因（未定位）
+
+**结论：根因尚未定位。** 本节只记录已确证的现象与被排除的假设，避免下一个人
+重复同一条弯路。
+
+已确证：
+
+1. **缺陷真实存在**。`tests/block/normal_comm_correctness` 在 `--strict` 下
+   三个多块几何全部失败（§18.2）。
+2. **内部块没有缺失**。3x3 分解中不贴域边界的 block 4，四个方向的 comm
+   覆盖率为 `0/0/0/0`。
+3. **贴域边界的块才有缺失**，且缺在它与同层邻居共享的边上，位置固定：
+   `miss L/R/T/B = 1` 的那一条边（详见 §18.2）。
+4. **被误摘的格在 `2x1` 下没有生成 corner comm**（`nComms == 1`），在 3x3
+   下部分块有单格 comm（`pairs==1`），部分没有——两者都有缺失。
+
+已排除的假设（都实测过，不是推理）：
+
+| 假设 | 实测结果 |
+| --- | --- |
+| `ExcludeCornerIdx()` 摘了格却没建 corner comm | 否。3x3 的 block 1 上它 `excluded=0`（空操作）；`2x1` 同理 |
+| `getLocIdxRange()` 的 `round()` 少算一格 | 否。`intsec y=[0,120)` → `1..120` 与「格 j 覆盖 `[j-1,j)`」一致 |
+| `getExtBlock(1)` 在域边界不向外扩 | 否。内部块与贴域块都从 40×40 扩到 42×42 |
+| `getCellIdx()` 给出的格数不足 | 否。内部块、贴域块每条边都是 40 格，与几何相符 |
+| 每条共享边都缺一格 | 否。内部块零缺失 |
+| 坐标帧错配（`whichCorner` 按 base Mesh=40 解码 ext1 帧 id） | 未获支持。`id=39` 在两种帧下都解成 `(39,0)`；且 `ExcludeCornerIdx()` 在贴域块上 `excluded=0` |
+
+一条值得注意但不构成结论的事实：贴域块的 `base` 帧 Mesh 是 `[40,40]`，而
+通信列表用的是 `ext1`/块自身帧 `[42,42]`，两套帧同时存在于 `InitComm()` 的
+上下文里。上面已排除"帧错配导致 `whichCorner` 判错"这条（实测不符），但
+"两套帧混用"本身仍是这个函数最复杂的地方，排查时值得优先看清每个 id 归属
+哪一帧。
+
+建议接下来做的事：
+
+- 在 `InitComm()` 里对贴域块打印 `Recvs` 的完整 id、`CornerRecvs`、以及
+  `whichCorner()` 的输入帧，确认角格判定到底用的哪套 Mesh；
+- 对照 `AllComms`（`getSelfBlock()`，也是 42 帧）是否同样受影响——若只
+  `Comms` 受影响而 `AllComms` 不受，说明差异在帧的选择而非算术；
+- 修好之前不要改 `getLocIdxRange()` 或 `getExtBlock()`：上面已排除它们。
+
+> 本节迁移自一份未入库的 checkpoint 计划文档的「已知限制 3」（该文档只在
+> 本地存在，故此处不给路径）。原文三处说法经实测不成立：
+>
+> 1. "从第 5 步起" → 实为**第 4 步**（2x1/1x2/3x3/6x6 一致）。
+> 2. "根因是 `InitComm()` 把边 comm 的角格摘给单独的 corner comm，而方向集
+>    不覆盖" → 多处 `ExcludedCornerIdx()` 是空操作，且缺失与是否建了 corner
+>    comm 不相关。
+> 3. 行号 `470-489` → 实为 `469-495`。
+>
+> 迁移过程中我自己也先后否定了三个猜测（`getLocIdxRange` 的 `round()`、
+> `getExtBlock()` 不扩边、坐标帧错配），都记录在上面的排除表里。
+
+另有一项独立未确认：为什么两条路径会在**不同方向**上分歧（`NormalFull`
+复制全部 q 个方向，`Normal` 只复制 `CommDirection` 里的）。实测差异方向
+全在 `popDirs` 之外，与「`Stream()` 之后陈旧值传播」的解释一致，但未做
+逐方向对照验证。
+
+### 18.4 影响范围
+
+走本地 partial 路径（`Communicate()` 第一个动作即 `NormalCommunicate()`）
+且是多块分解的示例：
+
+| 示例 | 调用点 | 受影响 |
+| --- | --- | --- |
+| `cazsAref2d` | `NSLattice.Communicate(count)` @ `cazsArefblock2d.cpp:398,406` | 是 |
+| `openboundary2d` | `NSLattice.Communicate(count)` @ `openbd2d.cpp:189` | 是（`thread_num=4` → 4 块） |
+| `cazsblock2d` | `getField<POP>().Communicate(count)` @ `cazsblock2d.cpp:424,434` | 否，走 field 路径，复制全部 `array_dim` |
+| `cavity2d` / `cavity3d` / `couette2d` / `cavref2d` | `NormalFullCommunicate()` | 否 |
+
+MPI 侧**预计同源，但未实测**：`DirSends`/`DirRecvs` 的 cell 列表取自
+`SharedComm`（`block_geometry2d.hh:626-635`），方向由同一个 `Direction` 经
+`getCommPopDir()` 展开；hidden comm 建立在 partial 之上。按代码路径推断同样
+受影响，但没有对应的 MPI 用例证据——`normal_comm_correctness` 只跑单进程。
+
+### 18.5 守护与如何修
+
+守护：`tests/block/normal_comm_correctness`。它默认**只报告不失败**
+（`--strict` 才转失败），因为一旦默认失败，`make test` 会长期红。修好
+之后应以 `--strict` 作为通过条件。
+
+修法前提：§18.3 尚未把根因定位到具体一行，**现阶段不应据此改代码**。§18.3
+末尾列了下一步该查的三件事，先做那些。
+
+唯一可以确定的方向是改在**几何层**而不是消费侧：`NormalCommunicate()` /
+`NormalFullCommunicate()` 都忠实遍历 `Comm.Comms`，列表里没有的格它们不会
+写，所以在消费侧加逻辑只会掩盖问题。
+
+连带影响：`getLocIdxRange()` 有 4 个调用点
+（`basic_geometry.hh:489/515/570/599`——`forEach` 两个、`getCellIdx` 两个），
+任何改换算语义的方案都会波及所有基于 AABB 的几何标记，不只是通信。若最终只
+需要修通信，应新增一条独立的枚举路径，不要让 `forEach` 跟着变。
+
+不论哪种修法都会改变数值结果：`cazsAref2d`、`openboundary2d` 受影响；
+`cavity2d`/`cavity3d`/`couette2d` 用 `NormalFullCommunicate()` 且为单块，
+应不受影响。按 AGENTS.md §13.4/§5 需要先取 per-configuration checksum，并把
+`regression/cavity2d` 当"未误伤"的证据。
+
+不要照原文的思路改 `CornerRecvs` 的守卫：实测那里是空操作，改它不会让缺失
+的格被覆盖。
