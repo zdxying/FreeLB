@@ -4,7 +4,8 @@ FreeLB is a C++17 LBM solver (single-phase, free surface, CA solidification,
 runtime AMR; CPU/OpenMP/MPI and single-GPU CUDA). One author, personal project.
 Pre-2026 code is hand-written and is the reference for *structure and
 terminology* — do not modernize it unless asked. This file is the reference for
-*process*.
+*process*: if a doc, a header or a script already describes a thing, point to it
+and do not restate it here — the restatement is the copy that goes stale.
 
 Read this before touching `src/`. If this file and the code disagree, the code
 wins for local style; report the mismatch instead of choosing silently.
@@ -12,21 +13,22 @@ wins for local style; report the mismatch instead of choosing silently.
 ## 1. Working agreement
 
 - Author: what to build, the acceptance criterion, the trade-offs. Agent: plan,
-  code and evidence (quote real command output) — state and audit the plan
-  before editing anything non-trivial.
+  code and evidence (quote real command output). Before a non-trivial edit, state
+  the plan in at most five lines: which files change, which §10 row you will run.
 - Change what the task needs and nothing else: no drive-by refactors, no
   reformatting, no renaming sprees. A genuinely needed new abstraction is fine —
-  justify it in the plan.
+  justify it in the plan. Pruning a doc you are already editing is not a drive-by
+  (§11).
 - Say what you could not verify. "Not tested" is fine; "should work" is not.
-- Code, comments, docs and commit messages in English; discuss in the author's
-  language.
+- Code, comments, commit messages and this file in English; `docs/*.md` in
+  Chinese, like the rest of the corpus. Talk to the author in Chinese.
 - Done means: exercised by a real run (not just compiled), the §10 row run, new
   behaviour covered by a test or checksum, and stale comments/docs updated.
 
 ## 2. Where things are
 
-**Simulation assembly** — every example follows this shape; `examples/cavity2d`
-is the reference:
+**Simulation assembly** — every example has these types; `examples/cavity2d` is
+the reference for the assembly, not for the loop schedule:
 
 ```cpp
 using FIELDS = TypePack<RHO<T>, VELOCITY<T, LatSet::d>, POP<T, LatSet::q>>;
@@ -36,6 +38,11 @@ using NSTask   = tmp::TaskSelector<tmp::TupleWrapper<...>, std::uint8_t, CELL>;
 NSLattice.ApplyCellDynamics<NSTask>(FlagFM);                         // dispatch per cell
 ```
 
+The schedule is a choice, not part of the shape: `cavity2d` runs the hidden step
+in its main loop, `couette2d` the plain sequence above. Per-example call sites:
+`docs/INTP_COMM_OVERFLOW_BUG.md` §18.6; why the two are not interchangeable:
+`docs/PARTIAL_COMM_PLAN.md` §6.
+
 `BlockLatticeManager` owns the blocks, `BlockFieldManager` owns one field type
 across all blocks, `BlockLattice` is one block, `Cell` is one cell view.
 
@@ -44,6 +51,7 @@ across all blocks, `BlockLattice` is one block, `Cell` is one cell view.
 | lattice sets, `c`/`w`/`opp` | `lbm/lattice_set.h` |
 | moments, equilibrium, force terms | `lbm/moment.h`, `equilibrium.h`, `force.h` |
 | collision schemes (BGK, MRT, LES, force, bounce-back) | `lbm/collision*.h` |
+| boundary conditions (bounce-back variants, `anti_pressure`) | `boundary/*.h` |
 | free surface, non-Newtonian | `lbm/freeSurface*.h`, `nonNewtonian.h` |
 | units ↔ lattice, `BaseConverter` | `lbm/unit_converter.h` |
 | cell / field types, POP containers, policies | `data_struct/cell.h`, `field.h`, `pop_policy.h` |
@@ -61,18 +69,16 @@ then `geometry`/`boundary`/`lbm`, then the `parallel` glue, then `io`.
 `parallel/comm_plan.h` is itself a leaf. No edge points back up: a utility that
 only logs on rank 0 includes `utils/mpi_macros.h`, not `parallel/mpi_manager.h`.
 
-**Include what you use.** A header should compile on its own — whether it builds
-may not depend on include order elsewhere. Not a thinness rule: a
-self-contained header may still pull in a lot; do not move definitions into a
-`.h` for this. Exempt: pure include lists that exist to define order
-(`freelb.h`, `geometry/geometry.h`, `lbm/lbm.h`) and `__CUDACC__`-only files
-(`utils/cuda_device.h`), where g++ is not the judge.
+**Include what you use.** A header should compile on its own; whether it builds
+may not depend on include order elsewhere. Not a thinness rule: a self-contained
+header may still pull in a lot; do not move definitions into a `.h` for this.
+Exempt: the pure include lists that exist to define order (`freelb.h`,
+`geometry/geometry.h`, `lbm/lbm.h`).
 
-`tools/check_headers.sh` sweeps this, plus untracked headers, and fails only on
-failures beyond the recorded baseline (`cuda_device.h` needs `nvcc`;
-`mpi_manager.h` misses `<cstdint>`). A change must not add one. When you fix a
-baseline entry the script names it — delete that line; never add one to silence
-a failure.
+`tools/check_headers.sh` sweeps this, plus untracked headers, and fails only
+beyond the baseline recorded in the script (which names each exception and why).
+A change must not add one; when you fix a baseline entry the script names it —
+delete that line, never add one to silence a failure.
 
 ## 3. Style
 
@@ -90,9 +96,9 @@ the file you edit.
 | file | `snake_case` | `block_lattice.hh` |
 
 - New code follows the table. Do not mass-rename names that predate it.
-- `.h` declares, `.hh` defines; header-only is fine for small templates. A new
-  file gets the license block, a `// filename` line, `#pragma once`, then
-  includes spelled from `src/`. Two-space indent, no tabs.
+- A new file gets the license block, a `// filename` line, `#pragma once`, then
+  includes spelled from `src/`; header-only is fine for small templates.
+  Two-space indent, no tabs.
 - Policy template parameter over a runtime `if` in a cell loop, and over a new
   virtual class. Kernel-callable code is `__any__`: no allocation, no
   `std::vector`, no per-cell branch on `Thread_Num`. `LatSet::q/d/cs2` are
@@ -108,29 +114,30 @@ the file you edit.
 
 ## 4. Build
 
-No top-level library build: each directory is a target whose `Makefile` ends in
-`include $(ROOT)/make.mk`.
+No top-level library build: a target `Makefile` ends in `include $(ROOT)/make.mk`
+(the dispatchers under `benchmarks/*/` and `src/xcore/` end in their own
+recursion instead).
 
-- Required: plain `TARGET = name.exe` (`run_tests.sh` greps that line) and
-  `ROOT`. Options go in `FLAGS`; `_UNROLLFOR` is detected with `findstring` in
-  `FLAGS` only — putting it in `CXXFLAGS` silently disables codegen.
+- Required: plain `TARGET = name.exe` (`run_tests.sh` reads the first matching
+  line) and `ROOT`. Options go in `FLAGS`; `_UNROLLFOR` is detected with
+  `findstring` in `FLAGS` only — putting it in `CXXFLAGS` silently disables
+  codegen.
 - `OUTPUT += <dir>` for anything a target writes, so `make clean` removes it.
 - `make omp`, `make mpi`, `make info` and `make time` exist. `make mpi` sets
   both `CXXC` and `-DMPI_ENABLED` — use it, not one of the two by hand.
-- CUDA arch: `-arch=native`, or a cross-build that keeps PTX,
-  `-gencode arch=compute_$(ARCH),code=[sm_$(ARCH),compute_$(ARCH)]`. Wrong:
-  `code=sm_XX`-only ("no kernel image available for execution on the device")
-  and `-rdc=true` (nothing here needs relocatable device code; it only changes
-  how an arch mismatch is reported). On "named symbol not found", check
-  `ARCH`/`-gencode` before suspecting `-lcudadevrt` — `nvcc` links it itself.
-- xcore is optional: a missing `libxcore.a` must still build on the
-  `std::allocator` fallback behind `-DXCORE_ENABLED`. Never require it.
+- CUDA arch: `-arch=native`, or a cross-build that keeps PTX. The exact
+  `-gencode` form, the two ways to get it wrong and why `-rdc=true` is not needed
+  are in `examples/cavity2d_cu/Makefile`; `docs/FP16_PLAN.md` records the
+  "named symbol not found" misdiagnosis that follows, which is not a missing
+  `-lcudadevrt` — `nvcc` links that itself.
+- xcore is optional: never require `libxcore.a`. The fallback is described in
+  `README.md` ('Build').
 - A new example copies the closest existing `Makefile` and ships its own `.ini`.
 
 ## 5. Numerics
 
-- `tests/regression/cavity2d` pins a POP checksum. An intentional numeric change
-  says so, updates the baseline in the same commit, and justifies it.
+- An intentional numeric change says so, updates the `tests/regression/cavity2d`
+  baseline in the same commit, and justifies it.
 - Iteration order and floating-point association are part of the result;
   reordering a sum in a hot loop is a numeric change, not a cleanup.
 - Unit conversion stays in `lbm/unit_converter.h`. Never compare a `double`
@@ -146,19 +153,12 @@ No top-level library build: each directory is a target whose `Makefile` ends in
   every MPI-typed member and signature. `mpi()` exists in both builds.
   `MPI_RANK(x)` expands to an early `return` (void functions only); use
   `IF_MPI_RANK` in `main`.
-- Halo exchange is one message per peer rank via `flbcomm::CommPlan`. Both sides
-  derive the order from geometry; the group tag is the smallest tag in it. Dir
-  orders by the `InitComm()` counter tag, full/all by `(receiver block, sender
-  block)`, field shifts by `TagBase = 1 << 14` (safe below 16384 blocks — state
-  the condition, not a guarantee).
-- A plan dies when what it indexes is rebuilt: every `BlockLatticeManager::Init`
-  overload and every `BlockFieldManager` rebuild/assignment must reset it. A
-  missed site reads stale block indices — silent corruption, not a crash.
-- The level-filtered `(count)` overloads coalesce too: `2^deLevel | count` reduces
-  to `deLevel <= ctz(count)`, so there are at most `maxLevel + 1` participating
-  sets and one plan is cached per depth (`flbcomm::activeDepth()`). The
-  coarse/fine Aver/Intp exchanges are the exception — one message per
-  communicator, and they keep the `MPI_Barrier()` the sub-cycled path needs.
+- Halo exchange goes through `flbcomm::CommPlan`; the message layout, the tag
+  ordering and the per-depth plans are in `README.md` ('MPI communication'). The
+  trap the type does not show: a plan dies when what it indexes is rebuilt —
+  every `BlockLatticeManager::Init` overload and every `BlockFieldManager`
+  rebuild/assignment must reset it, for every depth. A missed site reads stale
+  block indices — silent corruption, not a crash.
 - Send buffers must outlive `MPI_Waitall`; the plan owns them for this reason.
 - No bare `MPI_Barrier` "to be safe": it synchronises ranks without taking part
   in matching. If a call needs one, say why.
@@ -170,18 +170,16 @@ No top-level library build: each directory is a target whose `Makefile` ends in
   `constructInDevice()`; `get_devObj()` is what kernels use. The mirror is
   `__device__`-only with one `__any__` constructor for the host temporary, and
   holds pointers only.
-- `copyToDevice()` does not push container rotation state. `cudev::CyclicArray`
-  keeps `start[]` inside the mirror object, so after `normalize()` (checkpoint
-  load, swap, remap) call `refreshDeviceObject()`.
+- `copyToDevice()` does not push container rotation state, so after `normalize()`
+  (checkpoint load, swap, remap) call `refreshDeviceObject()`. Why: `README.md`
+  explains what `cudev::CyclicArray` caches.
 - `check_cuda_status()` covers memcpy/malloc, not launches. Call
   `cudaGetLastError()` (and `cudaDeviceSynchronize()` when timing) at the end of
   a path.
-- FP16 changes only the POP element type (`PopStorage<T>`); RHO/VELOCITY/flag
-  stay `float` and arithmetic stays FP32. `RegPop` + FP16 is the tested path
-  (`tests/cuda/checkpoint` with `FP16=1`). `DirectPop` + FP16 builds only on the
-  CSE path (`-D_UNROLLFOR`), because the loop form of `moment.h` computes
-  `latset::c * cell[i]` and there is no `Vector * PopRef`. `run_tests.sh` never
-  builds FP16, so it always needs a manual run and a stated result.
+- FP16 changes only the POP element type; the scope, the `RegPop` requirement and
+  the `DirectPop`/CSE limitation are in `docs/FP16_PLAN.md`. `run_tests.sh` never
+  builds FP16, so the path always needs a manual `make FP16=1` run of
+  `tests/cuda/checkpoint` and a stated result.
 - New GPU work needs a CPU or `--base` reference proving the answer did not
   change. "It runs" is not a verification.
 
@@ -191,15 +189,14 @@ No top-level library build: each directory is a target whose `Makefile` ends in
   hard-coded per example (run it from its own directory). `;` starts a comment;
   inline comments are *not* stripped.
 - A new key must use `getValueOr(section, key, default)`. `getValue` exits when
-  the key is absent, so never use it for a key old `.ini` files may lack.
+  the key is absent, so it is only for a key that every `.ini` in the tree
+  already has.
 - Writers: `vtmo` / `vtino` for structured grids (`vtkoutput/`,
   `vtkoutput/vtidata/`), `vtuSurface` for surfaces, `FLBplot` for a `.dat`
   series.
-- `flbckpt` serializes fields plus the step counter only; geometry, BCs and
-  tasks are replayed by the example, so a restart needs the same parameters and
-  the same block set (rank count may differ). Write only at a quiescent point
-  (comms finished, before the next `Stream()`). Format and rejection rules:
-  `README.md` ("Checkpoint / Restart").
+- Write a checkpoint only at a quiescent point (comms finished, before the next
+  `Stream()`). What `flbckpt` stores, and what a restart therefore requires, is in
+  `README.md` ('Checkpoint / Restart').
 - New examples ship `Restart = 0` and `CheckpointStep = 0`.
 
 ## 9. Legacy
@@ -211,23 +208,21 @@ it, do not fix it for a new feature, and do not let an active header include it.
 ## 10. Tests and gates
 
 `tests/<category>/<name>/` (categories `block`, `cuda`, `feature`, `io`,
-`regression`) is run by `tests/run_tests.sh`. Contract: `TARGET = name.exe`,
-`ROOT`, `include make.mk`, and a real exit code —
-`return flbtest::summary(...)`. A test that only prints is not a test. MPI
-targets set `CXXC := mpic++` and `-DMPI_ENABLED`; a multi-rank test spawns its
-own child with `MPI_Comm_spawn` (NULL-terminated `argv`) and needs a launcher
-entry in `run_tests.sh`. CUDA targets set `CXXC := nvcc` and are skipped without
-it.
+`regression`) is run by `tests/run_tests.sh` — build, run and exit status; the
+mechanics are in `README.md` ('Test'). MPI targets set `CXXC := mpic++` and
+`-DMPI_ENABLED`; a multi-rank test spawns its own child with `MPI_Comm_spawn`
+(NULL-terminated `argv`) and needs a launcher entry in `run_tests.sh`. CUDA
+targets set `CXXC := nvcc`.
 
 | Change | Required |
 | --- | --- |
 | `docs/`, `README.md` | no regression run — only make sure commands and links in the text resolve |
 | one example, test, or local fix | that target builds and runs |
-| `src/` (not CUDA/MPI/IO) | `make test-cpu` (17 PASS / 2 SKIP) or `make test` (19 PASS) |
+| `src/` (not CUDA/MPI/IO) | `make test-cpu`, or `make test` with a GPU; quote the summary line, never a fixed count. A change confined to one function, with no header or interface touched, needs only its target plus the test that covers it — say which of the two you took |
 | `src/parallel`, MPI paths | above + `block/plain_comm_mpi`, `block/refblock`, `block/amr_comm`, `block/comm_index`, `block/checkpoint_decomp`, `feature/hidden_comm`, `block/normal_comm_correctness` |
 | numerics, boundaries, equilibrium | above + `regression/cavity2d`, checksum change explained |
-| `InitComm()` / `SharedComm` cell lists | above + `block/normal_comm_correctness --strict`, which is the acceptance condition for the known gap in `docs/INTP_COMM_OVERFLOW_BUG.md` §18 |
-| CUDA, FP16, containers | `make test` 19/19, plus a manual `make FP16=1` run of `tests/cuda/checkpoint` |
+| `InitComm()` / `SharedComm` cell lists | above + `block/normal_comm_correctness --strict`. The defect it guards (`docs/INTP_COMM_OVERFLOW_BUG.md` §18) is unfixed, so `--strict` is red by construction: record the count and say so, do not read it as a new regression |
+| CUDA, FP16, containers | `make test` all green (`--no-cuda` when there is no GPU), plus a manual `make FP16=1` run of `tests/cuda/checkpoint` |
 | checkpoint / restart | `feature/checkpoint`, `block/checkpoint_decomp`, `cuda/checkpoint` |
 | headers, includes | `tools/check_headers.sh` |
 | `make.mk`, xcore, `tools/cse` | root `make`, then an example with and without xcore |
@@ -240,6 +235,17 @@ gate silently.
 - Decisions live in `docs/<TOPIC>_PLAN.md`: status/date/target on line 3, the
   decision and its evidence, measured tables, an explicit rejected-and-why
   section. Update the status line when the state changes.
+- A doc states the present, not its own history. Keep the decision, its evidence,
+  the invariants, the open defects and the guard that pins each one; a completed
+  fix shrinks to one line (commit + guard) or to a row in a commit index, and the
+  narrative around it is deleted — `git log` already carries it. "Rejected and
+  why" is a decision, not history: keep it.
+- New material names its exit condition: in its first sentence, the commit, test
+  or measurement that will make it obsolete. A section without one is a
+  changelog entry, which belongs in the commit message.
+- Editing a doc is when you prune it. Growth is justified only by a new open
+  defect or a new invariant, and the commit message says which; otherwise the
+  edit comes out shorter. Past ~400 lines, prune before adding.
 - Component design docs sit next to the component (`tools/cse/DESIGN.md`).
 - `README.md` is user-facing, not a changelog; fix a claim your change invalidates
   in the same commit.
@@ -274,4 +280,6 @@ reasoning genuinely needs more room, put it in a
 6. Weakening a test or skipping a gate row.
 
 Otherwise proceed and report. Two defensible designs that differ in performance
-or public API: present the trade-off with measurements, do not pick silently.
+or public API: with the author present, present the trade-off with measurements;
+in an unattended run, take the one that keeps current numerics and public API,
+record the alternative in one line, and continue.

@@ -53,10 +53,10 @@ The umbrella therefore reaches neither `data_struct/lattice.h(hh)` nor
 The legacy path is pending removal together with `examples/legacy/`.
 
 Every header is self-contained (compiles on its own), with two exceptions, both
-verified by the sweeps in `AGENTS.md`: `utils/cuda_device.h` needs `nvcc` (it
-includes `cuda.h`), and `parallel/mpi_manager.h` misses `<cstdint>` for
-`std::uint8_t` when compiled alone under `-DMPI_ENABLED`.  Two dead headers with
-zero references, `data_struct/tree.h` and `utils/exception.h`, were removed
+recorded in the baseline of `tools/check_headers.sh`: `utils/cuda_device.h` needs
+`nvcc` (it includes `cuda.h`), and `parallel/mpi_manager.h` misses `<cstdint>`
+for `std::uint8_t` when compiled alone under `-DMPI_ENABLED`.  Two dead headers
+with zero references, `data_struct/tree.h` and `utils/exception.h`, were removed
 rather than wrapped.
 
 
@@ -235,15 +235,28 @@ the `MPI_Barrier()` that the sub-cycled path needs.  Their message layout
 differs (four or eight source cells per destination, with a per-cell
 conversion), so coalescing them is a separate change.
 
-One caveat on the partial exchange: on a block that touches the domain edge, the
-comm list misses one cell of the edge it shares with a same-level neighbour (the
-interior blocks are covered completely).  A multi-block run driven by
-`NormalCommunicate()` therefore drifts away from `NormalFullCommunicate()` from
-the fourth step on and eventually diverges, even on one rank.  `cazsAref2d` and
-`openboundary2d` are affected; `cavity2d`/`cavity3d`/`couette2d` use
-`NormalFullCommunicate()` and are not.  This is a pre-existing defect, still
-unfixed and not yet traced to a single line —
-see `docs/INTP_COMM_OVERFLOW_BUG.md` §18.
+One caveat on the partial exchange: `NormalCommunicate()` refreshes each halo
+cell only in the populations `getCommPopDir()` selects for the neighbour it came
+from.  Those are the populations the interior pulls from the halo, but the halo
+cell is collided too (`ApplyCellDynamics` covers the overlap ring), and no proper
+subset of the populations is closed: a collision mixes all q into every output,
+and the cyclic rotation carries the unrefreshed slots around the ring -- including
+the parts of the ring that no comm writes.  How far that reaches depends on the
+loop order.  With `Collide → Stream → Communicate` the block interfaces stay
+bit-identical to `NormalFullCommunicate()` in the 2-D runs measured so far and the
+residual sits on domain-boundary cells; with `Stream → Collide → Communicate` --
+the order the hidden step uses -- the error spreads from the interfaces inward
+within a few steps (one rank is enough).  Every proper subset fails: dropping a
+single non-rest population changes the interior solution, and refreshing only the
+corner cells changes nothing (measured; see §18.3 of the document below).
+`cazsAref2d` and `openboundary2d` (partial, collide first) and
+`cavity2d`/`cavity3d` (hidden comm, built on partial) are affected;
+`couette2d`/`cavref2d` use `NormalFullCommunicate()` and are not.  A single-block
+run (no comm at all) confirms `NormalFullCommunicate()` is the correct reference
+here, so the defect is in the partial path, not in the full one.  Pre-existing,
+still unfixed — the usable range, the refuted subsets and the cost of exchanging
+all q in the hidden step are in `docs/PARTIAL_COMM_PLAN.md`; the defect history is
+`docs/INTP_COMM_OVERFLOW_BUG.md` §18.
 
 Measured with `benchmarks/plain_comm` (120x120, 10x10 blocks, 2 ranks,
 50 blocks per rank, 1000 steps, exchange only):
