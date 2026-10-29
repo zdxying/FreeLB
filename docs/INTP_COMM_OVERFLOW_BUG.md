@@ -4,7 +4,8 @@
 `intp::BuildStencil`）；本地 Aver 收发长度**已修**（§17，
 `aver::BuildAverStencil`）；`cazsAref2d` MPI 输出步后的 `MPI_ERR_TRUNCATE`
 **未修**（§17.4）；同层 partial 只刷流入方向**未修**（§18），用它的适用条件见
-`docs/PARTIAL_COMM_PLAN.md`（2D 同层已定，3D 未测，AMR 禁止）｜更新：2026-10-28
+`docs/PARTIAL_COMM_PLAN.md`（2D 同层已定，3D 未测，AMR 禁止）；`cazsAref2d` 运行时
+细化的两个既存缺陷**未修**，且不在任何测试里（§17.7）｜更新：2026-10-29
 
 > 本文是三次修复的唯一记录：Intp 手写枚举越界、MPI Intp 收发布局、Aver
 > 收发布局。修完的缺陷只留根因一句话和"当初为什么这么改"；复现步骤、ASan
@@ -39,8 +40,9 @@
 | MPI Intp 收发布局不一致 | MPI 路径 | **已修**（§16） | `amr_comm` `intp-count`；`comm_index` 静态检查 |
 | `cazsAref2d` 未 init MPI | 示例 | **已修**（§15.1） | 无自动测试 |
 | `cazsblock2d` 未 init MPI | 示例 | **已修**（§17.5） | 无自动测试 |
-| `cazsAref2d` Aver 收发长度不符 | 示例 + `SharedComm` | **已修**（§17.1） | `amr_comm` `aver-count`；`cazsAref2d` OMP 全程 |
+| `cazsAref2d` Aver 收发长度不符 | 示例 + `SharedComm` | **已修**（§17.1） | `amr_comm` `aver-count`（"OMP 全程"不能当门禁，见 §17.7） |
 | `cazsAref2d` MPI 输出步后 truncate | MPI 路径 | 未修（§17.4） | 无 |
+| `cazsAref2d` 细化后间歇失败（16 线程 3/7；≤8 线程必失败） | AMR 运行时细化路径 | **未修**，与分支无关（§17.7） | 无 |
 | 同层 partial 通信漏刷 halo | 2D/3D 几何，单 rank 可复现 | 未修（§18，含义见 `PARTIAL_COMM_PLAN.md`） | `tests/block/normal_comm_correctness`（默认只报告） |
 
 ## 0.1 提交索引（本文与分支的关系）
@@ -233,7 +235,8 @@ ratio=7.2`（`setRecvSendIdx` 只接受 1:1 / 1:4 / 1:8）。根因是两次 `ge
 接入 6 处：`AddtoSharedAverComm`（2D/3D 本地）与 `InitMPIAverComm` 收发（2D/3D），
 旧的"粗化块 + 细化帧"两帧枚举（`getCoasenedBlock` + `getRefinedCellIdx`）删除。规整
 几何（`amr_comm`）上新旧本地枚举逐位相等（4 对 320 项）。`cazsAref2d` 的病态几何在新
-枚举下 20 个块对全部满足恒等式（`bad=0`），OMP **50000 步完整跑通**。
+枚举下 20 个块对全部满足恒等式（`bad=0`），OMP 也能越过几何构建进入主循环——但
+"跑完 50000 步"是**间歇**的（本机 16 线程 3/7，≤8 线程 0/6），原因见 §17.7。
 
 > **更正（2026-10-28）**：上一版写"细侧止于 base"，不准确。支撑域确实止于细 base，
 > 但邻域采样 `loc*2 + off` 被钳进细化网格 `nCmesh*2 - 1`（`aver_stencil.h:118,155`），
@@ -280,12 +283,36 @@ MPI np=2 完整跑完 2000 步。已知差异：块缝处 CA 捕获序列不同�
 | `aver::BuildAverStencil` vs 旧本地枚举（规整几何，逐位） | 4 对 320 项相等 |
 | `cazsAref2d` 几何 20 块对收发恒等式（探针，np=2） | bad=0 |
 | `amr_comm` aver-count / intp-count（np=2 vs 单 rank） | 逐位一致 |
-| `cazsAref2d` OMP 50000 步 | 完整跑完，"Calculation Complete!" |
+| `cazsAref2d` OMP 50000 步 | 间歇跑完：16 线程 3/7、≤8 线程 0/6（§17.7）；旧代码连几何都构建不出 |
 | `cazsblock2d` OMP 2000 步 / MPI np=2 2000 步 | 均完整跑完（块缝 16 格差异已记录） |
 
 限制：`cazsAref2d` MPI 的 truncate 未修（§17.4）；3D Aver/Intp 仍只有 `comm_index`
-的静态检查，无数值门禁；`cazsAref2d` 的 50000 步 OMP 结果是本几何的首个基线（旧代码
-从未跑通过），无"修复前基线"可对比。
+的静态检查，无数值门禁；`cazsAref2d` 的 OMP 运行只能证明"能启动"，不能证明数值——
+细化后的间歇失败是既存缺陷（§17.7），且它不在任何测试里。
+
+### 17.7 `cazsAref2d` 运行时细化的两个既存缺陷（未修）
+
+§17.1 的"能跑"只到主循环；细化之后再走一段会间歇退出。2026-10-29 在 tip 与 `05c9adf`
+上重跑，两个缺陷都在**合并基线 `ff01afd` 的同一份代码**里，与本分支无关
+（`git diff 05c9adf HEAD -- src/` 只剩 `field_struct` 中 `#ifdef MPI_ENABLED` 内的删除，
+`examples/` 无改动）。
+
+- **16 线程，不确定**：`Thread_Num=16`、`TotalStep=50000` 下 tip 7 次跑完 3 次、
+  `05c9adf` 14 次跑完 3 次。失败都在细化（第 1000 步）之后：第 1014 步
+  `[BlockCA2d] Error ... deltaf: 1.2774`（`src/ca/zhu_stefanescu2d.hh:125`），或第 1649
+  步 `Ceq > 1`；两个块同时在 stderr 报错、行文交错（`Apply_SimpleCapture` 是
+  `#pragma omp parallel for` over `BlockZS`），同一二进制的两次运行落在不同分支——竞态。
+  把 `RefineCheckStep` 设为 1e9（关掉动态细化、保留初始两级几何）后 3/3 全过：主循环与
+  初始跨级通信干净，问题在"运行时细化 + 重初始化"。
+- **≤8 线程，必失败且确定**：1/2/4 线程共 6 次全部在同一位置退出，`[ERROR] AABB<T, D>:
+  min > max`，来自 `DynamicBlockLatticeHelper2D::PopFieldInit()`
+  （`block_lattice.hh:2105`）——用**新**块号索引旧块列表：
+  `for (iblock < BlockGeo.getBlockNum())` 之后取
+  `BlockGeoHelper.getAllOldBasicBlock(iblock)`，探针实测越界那次 `n_old = 12`、
+  `n_new = 22`，越界读到的 `BasicBlock` 再取 AABB 就 `exit(1)`。16 线程时两次细化的块数
+  恰好相同（32/32）才绕开。
+
+两条都不在任何测试里，`cazsAref2d` 因此不能当门禁，`aver-count`/`intp-count` 才是。
 
 ## 18. 同层级 partial 通信：只刷流入方向（未修）
 
@@ -416,13 +443,24 @@ partial 正确。
 加密几何上，partial 的 `DirSends` / `DirRecvs` 索引建在 helper 的
 `overlap = (level != 0) ? 2 : 1` 帧里（`block_geometry2d.hh:586`，同文件 `:131`、
 `:186`、`:985` 同一规则），而运行块用 `overlap = _overlap = helper.getOverlap()` = 1
-（`block_geometry2d.hh:120-133`，`useHelperOlap = true`）：
+（`block_geometry2d.hh:120-133`，`useHelperOlap = true`）。**该缺陷在合并基线
+`ff01afd` 上逐配置相同，不是本分支引入的**：两棵树的构造路径逐行相同，同一探针对照。
 
-- 55 个发送 / 102 个接收索引 ≥ 块的 `N`：`packNormalSend` 越界读
-  （`block_lattice.hh:215`），`unpackNormalRecv` 越界写（`:231`）；
-- 283 个 Dir 打包格不在 `_collideFirst` 里，即**先打包、后碰撞**，发出去的是碰撞前的
-  值；
+`comm_index` 的 8 个几何、np=4 下的实测（计数随几何变化）：
+
+| 配置 | send ≥ N | recv ≥ N | 打包格在环外 |
+| --- | --- | --- | --- |
+| lv2 inset | 39 | 70 | 148 |
+| lv2 at corner | 6 | 6 | 55 |
+| lv3 inset | 41 | 69 | 145 |
+| uniform / ring refined | 0 | 0 | 0 |
+
+- 越界索引由 `packNormalSend`（`block_lattice.hh:215`）读、`unpackNormalRecv`（`:231`）写；
+- 打包格不在 `_collideFirst` 里，即**先打包、后碰撞**，发出去的是碰撞前的值；
 - 同一几何上 `MPIComm` 的计数为 0——那条路径不受影响。
+
+（早先记录的 `55 发 / 102 收 / 283 格` 来自一个未入库、几何未注明的探针，已无法复现；
+上表取代它。）
 
 用 `useHelperOlap = false` 重建运行几何后两侧集合一致，原因由此钉死在上面的 overlap
 帧错位上。这与 §14（Intp 收发布局）和 §15.2（Aver 收发长度）是同一类错误的第三次
