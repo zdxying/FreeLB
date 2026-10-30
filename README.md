@@ -26,7 +26,7 @@ The author also used files modified from [palabos](https://palabos.unige.ch/) pr
   > - 'src/offLattice/marchingCube.h' 
   > - 'src/offLattice/marchingCube.hh'
 
-This code is written in C++ for clarity and efficiency, methods of LB and CA are stored in classes in ./src folder, specificlly, the declaration of the methods are in .h files and the implementations are in .hh files. To implement the simulation, one should prepare an .ini file storing simulation parameters and write his/her own .cpp/.cu file which calls the methods of this code, also, defines the initial and boundary conditions. There are some examples in ./examples folder, which can be used as a reference.
+This code is written in C++ for clarity and efficiency, methods of LB and CA are stored in classes in ./src folder, specificlly, the declaration of the methods are in .h files and the implementations are in .hh files. To implement the simulation, one should prepare an .ini file storing simulation parameters and write his/her own .cpp/.cu file which calls the methods of this code, also, defines the initial and boundary conditions. There are some examples in ./examples folder, which can be used as a reference. The module map, data model and dependency direction are in `docs/ARCHITECTURE.md`.
 
 ### Umbrella headers: `freelb.h` / `freelb.hh`
 
