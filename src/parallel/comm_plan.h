@@ -52,6 +52,22 @@ inline constexpr int AllTag = 3;
 // flight while a lattice exchange is pending (the hidden step), and MPI matches
 // on (communicator, source, tag), so the ranges must not overlap.
 inline constexpr int FieldTagBase = 1 << 14;
+// Each field manager reserves two slots (normal and all) from this range.  The
+// bases are handed out in construction order, which every rank must follow
+// identically: the application builds the same field managers everywhere.
+inline constexpr int FieldTagSpace = 1 << 12;
+
+inline int allocateFieldTagBase() {
+  static int next = FieldTagBase;
+  const int base = next;
+  next += 2;
+  if (next > FieldTagBase + FieldTagSpace) {
+    std::cerr << "[flbcomm] field tag range exhausted (FieldTagSpace = "
+              << FieldTagSpace << ").\n";
+    std::exit(1);
+  }
+  return base;
+}
 
 // Shape of an Aver/Intp communication list: each entry is `SrcNum` source
 // cells followed by one destination cell, so a pair is `Stride` long.  The

@@ -189,7 +189,7 @@ void BlockField<FieldType, FloatType, Dim>::mpiSet(int& reqidx,
 template <typename FieldType, typename FloatType, unsigned int Dim>
 BlockFieldManager<FieldType, FloatType, Dim>::BlockFieldManager(
   BlockGeometry<FloatType, Dim>& blockgeometry)
-    : _BlockGeo(blockgeometry) {
+    : _BlockGeo(blockgeometry), _tagBase(flbcomm::allocateFieldTagBase()) {
   for (Block<FloatType, Dim>& block : _BlockGeo.getBlocks()) {
     _Fields.emplace_back(block);
   }
@@ -199,7 +199,7 @@ BlockFieldManager<FieldType, FloatType, Dim>::BlockFieldManager(
 template <typename FieldType, typename FloatType, unsigned int Dim>
 BlockFieldManager<FieldType, FloatType, Dim>::BlockFieldManager(
   BlockGeometry<FloatType, Dim>& blockgeometry, datatype initvalue)
-    : _BlockGeo(blockgeometry) {
+    : _BlockGeo(blockgeometry), _tagBase(flbcomm::allocateFieldTagBase()) {
   for (Block<FloatType, Dim>& block : _BlockGeo.getBlocks()) {
     _Fields.emplace_back(block, initvalue);
   }
@@ -209,7 +209,8 @@ BlockFieldManager<FieldType, FloatType, Dim>::BlockFieldManager(
 template <typename FieldType, typename FloatType, unsigned int Dim>
 BlockFieldManager<FieldType, FloatType, Dim>::BlockFieldManager(
   const BlockFieldManager& blockFManager)
-    : _Fields(blockFManager._Fields), _BlockGeo(blockFManager._BlockGeo) {
+    : _Fields(blockFManager._Fields), _BlockGeo(blockFManager._BlockGeo),
+      _tagBase(blockFManager._tagBase) {
 #ifdef __CUDACC__
   std::size_t FieldNum = _Fields.size();
   dev_Fields = cuda_malloc<cudev_BlockFieldType*>(FieldNum);
@@ -221,7 +222,8 @@ BlockFieldManager<FieldType, FloatType, Dim>::BlockFieldManager(
 template <typename FieldType, typename FloatType, unsigned int Dim>
 BlockFieldManager<FieldType, FloatType, Dim>::BlockFieldManager(
   BlockFieldManager&& blockFManager) noexcept
-    : _Fields(std::move(blockFManager._Fields)), _BlockGeo(blockFManager._BlockGeo) {
+    : _Fields(std::move(blockFManager._Fields)), _BlockGeo(blockFManager._BlockGeo),
+      _tagBase(blockFManager._tagBase) {
 #ifdef __CUDACC__
   dev_Fields = blockFManager.dev_Fields;
   constructInDevice();
@@ -661,9 +663,9 @@ void BlockFieldManager<FieldType, FloatType, Dim>::forEach(
 // Build the coalesced plan for MPINormalCommunicate() (all == false) or
 // AllMPINormalCommunicate() (all == true).  Same ordering rule as the lattice
 // full exchange: the links are keyed by (receiver block, sender block), which
-// is the same pair on both ends and unique per link.  The tag is that block id
-// (a send uses the receiving block's id, a receive its own) shifted by TagBase,
-// so this plan can be in flight while a lattice exchange is pending.
+// is the same pair on both ends and unique per link.  The tag comes from this
+// manager's reserved range, so the plan can be in flight while another field
+// or a lattice exchange is pending.
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::initFieldPlan(bool all,
                                                                 std::size_t depth) {
@@ -675,19 +677,8 @@ void BlockFieldManager<FieldType, FloatType, Dim>::initFieldPlan(bool all,
   // Field exchanges use their own tag range so that a field exchange may be
   // in flight while a lattice exchange is posted (the hidden step): both are
   // then pending on MPI_COMM_WORLD, and MPI matches on (communicator, source,
-  // tag) alone, so the tag ranges must not overlap on a shared peer.
-  //
-  // The three lattice exchanges use the small constants DirTag/FullTag/AllTag.
-  // Field tags therefore start at FieldTagBase, which must stay above every
-  // lattice tag; this lets a field exchange be in flight while a lattice
-  // exchange is pending (the hidden step).
-  //
-  // FieldTagBase = 1 << 14 also covers block ids below 16384, far beyond the
-  // decompositions this code is built for.  It is NOT a guarantee for arbitrary
-  // sizes: a decomposition with more than 16384 blocks pushes the field tag past
-  // the 32767 MPI only guarantees as a minimum for MPI_TAG_UB.  The geometry
-  // setup checks this bound; raise FieldTagBase only together with that check.
-  static constexpr int TagBase = flbcomm::FieldTagBase;
+  // tag) alone.  Each manager owns two slots; normal and all use +0/+1, so two
+  // field managers can also be in flight at the same time.
   flbcomm::CommPlan<buffer_type>& plan = all ? _allPlans[depth] : _normalPlans[depth];
   flbcomm::buildPlan<buffer_type>(
     _Fields.size(), static_cast<std::size_t>(_BlockGeo.getMaxLevel()), depth,
@@ -697,7 +688,7 @@ void BlockFieldManager<FieldType, FloatType, Dim>::initFieldPlan(bool all,
       const int self = _Fields[bi].getBlock().getBlockId();
       for (std::size_t ci = 0; ci < comms.size(); ++ci) {
         const int peerBlock = comms[ci].TargetBlockId;
-        const int tag = TagBase + (send ? peerBlock : self);
+        const int tag = _tagBase + (all ? 1 : 0);
         const int receiver = send ? peerBlock : self;
         const int sender = send ? self : peerBlock;
         refs.push_back(flbcomm::CommRef{

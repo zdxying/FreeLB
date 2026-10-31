@@ -133,13 +133,17 @@ class BlockFieldManager {
   // blockstructure
   // obj of _BlockGeo should not be destroyed
   BlockGeometry<FloatType, Dim>& _BlockGeo;
+  // MPI tag range owned by this manager: the normal and all plans use
+  // _tagBase + 0/1.  Bases are allocated in construction order; see
+  // flbcomm::allocateFieldTagBase().
+  int _tagBase{};
 
 #ifdef MPI_ENABLED
   // Coalesced plans for MPINormalCommunicate() / AllMPINormalCommunicate():
   // one message per peer.  Same ordering rule as the lattice full exchange --
-  // the refs are ordered by (receiver block, sender block) -- but the tags are
-  // shifted by TagBase (see initFieldPlan() in field_struct.hh) so that a field
-  // exchange can be in flight while a lattice exchange is posted.
+  // the refs are ordered by (receiver block, sender block) -- but each manager
+  // owns a tag range (_tagBase + 0/1) so that a field exchange can be in flight
+  // while another field or a lattice exchange is posted.
   //
   // One plan per active depth (flbcomm::activeDepth()), like the lattice: the
   // (count) overloads use the lower entries, the unfiltered calls the last.
