@@ -27,32 +27,55 @@
 #include <cstddef>
 #include <vector>
 
+// Thread_Num
+#include "head.h"
 #include "parallel/comm_plan.h"
 #include "parallel/mpi_manager.h"
 
 namespace flbcomm {
 
-// Post one coalesced plan: pack each ref into its peer group, post the sends,
-// then post the receives.  The group buffers belong to the plan, so they stay
-// valid until finishRecvs()/finishPlan().
-template <typename Plan, typename PackFn>
-void postPlan(Plan& plan, std::vector<MPI_Request>& sendRequests,
-              std::vector<MPI_Request>& recvRequests, PackFn&& pack) {
-  sendRequests.resize(plan.Send.size());
+// Post every receive of a plan.  Receives go first so the peers can make
+// progress while this rank is still packing its sends.
+template <typename Plan>
+void postRecvs(Plan& plan, std::vector<MPI_Request>& recvRequests) {
   recvRequests.resize(plan.Recv.size());
-  for (std::size_t g = 0; g < plan.Send.size(); ++g) {
-    auto& group = plan.Send[g];
-    for (const CommRef& ref : group.Refs) {
-      pack(ref, group.Buffer, ref.Offset);
-    }
-    mpi().iSend(group.Buffer.data(), static_cast<int>(group.Buffer.size()),
-                group.TargetRank, &sendRequests[g], group.Tag);
-  }
   for (std::size_t g = 0; g < plan.Recv.size(); ++g) {
     auto& group = plan.Recv[g];
     mpi().iRecv(group.Buffer.data(), static_cast<int>(group.Buffer.size()),
                 group.TargetRank, &recvRequests[g], group.Tag);
   }
+}
+
+// Pack every send group, then post the sends.  Packing is the expensive part
+// and touches only disjoint group buffers, so it runs in parallel; MPI itself
+// stays on the calling thread (MPI_THREAD_FUNNELED).
+template <typename Plan, typename PackFn>
+void postSends(Plan& plan, std::vector<MPI_Request>& sendRequests, PackFn&& pack) {
+  sendRequests.resize(plan.Send.size());
+  const int groups = static_cast<int>(plan.Send.size());
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(Thread_Num) schedule(static)
+#endif
+  for (int g = 0; g < groups; ++g) {
+    auto& group = plan.Send[g];
+    for (const CommRef& ref : group.Refs) {
+      pack(ref, group.Buffer, ref.Offset);
+    }
+  }
+  for (std::size_t g = 0; g < plan.Send.size(); ++g) {
+    auto& group = plan.Send[g];
+    mpi().iSend(group.Buffer.data(), static_cast<int>(group.Buffer.size()),
+                group.TargetRank, &sendRequests[g], group.Tag);
+  }
+}
+
+// Post receives first, then pack/post the sends.  The group buffers belong to
+// the plan and stay valid until finishRecvs()/finishPlan().
+template <typename Plan, typename PackFn>
+void postPlan(Plan& plan, std::vector<MPI_Request>& sendRequests,
+              std::vector<MPI_Request>& recvRequests, PackFn&& pack) {
+  postRecvs(plan, recvRequests);
+  postSends(plan, sendRequests, pack);
 }
 
 // Wait for every send of a posted plan.  Kept separate so the hidden step can
@@ -64,13 +87,20 @@ inline void waitSends(std::vector<MPI_Request>& sendRequests) {
   }
 }
 
-// Wait for each receive in turn and unpack it.  The caller may interleave work
-// between waitSends() and this call (the hidden step does).
+// Wait for all receives, then unpack the groups in parallel.  MPI waits stay
+// outside the parallel region; only disjoint buffer reads/writes run inside it.
 template <typename Plan, typename UnpackFn>
 void finishRecvs(Plan& plan, std::vector<MPI_Request>& recvRequests, UnpackFn&& unpack) {
-  for (std::size_t g = 0; g < plan.Recv.size(); ++g) {
-    const CommGroup<typename Plan::BufferType>& group = plan.Recv[g];
-    MPI_Wait(&recvRequests[g], MPI_STATUS_IGNORE);
+  if (!recvRequests.empty()) {
+    MPI_Waitall(static_cast<int>(recvRequests.size()), recvRequests.data(),
+                MPI_STATUSES_IGNORE);
+  }
+  const int groups = static_cast<int>(plan.Recv.size());
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(Thread_Num) schedule(static)
+#endif
+  for (int g = 0; g < groups; ++g) {
+    const auto& group = plan.Recv[g];
     for (const CommRef& ref : group.Refs) {
       unpack(ref, group.Buffer, ref.Offset);
     }

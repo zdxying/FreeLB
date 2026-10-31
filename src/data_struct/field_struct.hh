@@ -766,9 +766,6 @@ void BlockFieldManager<FieldType, FloatType, Dim>::MPINormalCommunicate() {
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::MPINormalCommunicate(
   std::int64_t count) {
-  // The barrier belongs to the sub-cycled path, not to the exchange; the
-  // unfiltered overload has none.  Keep it for every count overload.
-  mpi().barrier();
   const std::size_t depth =
     flbcomm::activeDepth(count, static_cast<std::size_t>(_BlockGeo.getMaxLevel()));
   runFieldPlan(planFor(false, depth), false);
@@ -787,9 +784,6 @@ void BlockFieldManager<FieldType, FloatType, Dim>::MPINormalCommunicate(
 template <typename FieldType, typename FloatType, unsigned int Dim>
 template <bool Coarse, bool All>
 void BlockFieldManager<FieldType, FloatType, Dim>::runAverIntpPlan(std::int64_t count) {
-  // The barrier belongs to the sub-cycled path, not to the exchange: every
-  // Aver/Intp overload has one, filtered or not.
-  mpi().barrier();
   const int maxLevel = static_cast<int>(_BlockGeo.getMaxLevel());
   const int depth =
     count < 0 ? maxLevel
@@ -798,10 +792,10 @@ void BlockFieldManager<FieldType, FloatType, Dim>::runAverIntpPlan(std::int64_t 
   auto active = [&](const BlockField<FieldType, FloatType, Dim>& blockF) {
     return maxLevel - static_cast<int>(blockF.getBlock().getLevel()) <= depth;
   };
-  std::vector<std::vector<std::vector<datatype>>> SendBuffers(
-    _Fields.size(), std::vector<std::vector<datatype>>{});
-  std::vector<std::vector<std::vector<datatype>>> RecvBuffers(
-    _Fields.size(), std::vector<std::vector<datatype>>{});
+  auto& SendBuffers = Coarse ? _averSendBuffers : _intpSendBuffers;
+  auto& RecvBuffers = Coarse ? _averRecvBuffers : _intpRecvBuffers;
+  SendBuffers.resize(_Fields.size());
+  RecvBuffers.resize(_Fields.size());
   std::size_t iblock{};
   // --- send data ---
   std::vector<MPI_Request> SendRequests;
@@ -891,7 +885,6 @@ void BlockFieldManager<FieldType, FloatType, Dim>::AllMPIIntpCommunicate() {
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::AllMPINormalCommunicate(
   std::int64_t count) {
-  mpi().barrier();
   const std::size_t depth =
     flbcomm::activeDepth(count, static_cast<std::size_t>(_BlockGeo.getMaxLevel()));
   runFieldPlan(planFor(true, depth), true);

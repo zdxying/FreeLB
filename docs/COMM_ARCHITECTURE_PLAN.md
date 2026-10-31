@@ -1,6 +1,6 @@
 # 通信架构评审：MPI、OpenMP 与混合模式
 
-状态：步骤 0/1/2 已实施（`ba22f02`、`2e859f6`、`0cc16d9`、本提交）；normal/all plan 的 runner 与 builder 已统一，Aver/Intp 仍未计划化｜日期：2026-10-31｜目标：记录同层通信的现状、瓶颈与剩余改进顺序；跨层 Aver/Intp 只做对照，不取代 `PARTIAL_COMM_PLAN.md` / `INTP_COMM_OVERFLOW_BUG.md`
+状态：步骤 0/1/2 与 P1 已实施（`ba22f02`、`2e859f6`、`0cc16d9`、`eb63358`，P1 为本次提交）；normal/all plan 的 runner/builder 已统一；P1 的 recv-first、并行 pack/unpack、plain 重叠、hidden 碰撞并行、barrier 清理和 hybrid 已落地；Aver/Intp 只做了 buffer 复用，仍未计划化｜日期：2026-10-31｜目标：记录同层通信的现状、瓶颈与剩余改进顺序；跨层 Aver/Intp 只做对照，不取代 `PARTIAL_COMM_PLAN.md` / `INTP_COMM_OVERFLOW_BUG.md`
 
 > 退出条件：§7 的 P0/P1 项落地并由 §10 的测试覆盖后，本文压缩为 `docs/ARCHITECTURE.md` §2 的一段现状说明；在那之前，本文是通信改动的决策依据。
 
@@ -161,6 +161,8 @@ runPlan() / hidden             pack → Isend/Irecv → wait → unpack
 | P0-3 overlap 单一来源 | `Init(GeoHelper)`、两个构造函数、`InitMPIComm/InitMPIAverComm` 用同一个函数决定 block overlap | `block/comm_index`、`block/amr_comm` 的 `intp-count/aver-count` |
 
 ### P1：效率
+
+实施状态：1/2/3/5/6 已实施；4 只做了 buffer 复用（去掉每次调用的三层 vector 分配），Aver/Intp 仍逐 comm 发消息，尚未按 peer 合并。
 
 1. **recv 先 post，再 pack**：`runPlan` 和 hidden 都改；先 post 全部 `Irecv`，再打包发送。
 2. **pack/unpack 按 group 并行**：group 之间 buffer 不相交，可做 OpenMP；group 内保持串行。

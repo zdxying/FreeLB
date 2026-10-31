@@ -145,6 +145,12 @@ class BlockFieldManager {
   // (count) overloads use the lower entries, the unfiltered calls the last.
   std::vector<flbcomm::CommPlan<buffer_type>> _normalPlans;
   std::vector<flbcomm::CommPlan<buffer_type>> _allPlans;
+  // Scratch buffers for the cross-level Aver/Intp exchanges; reused across
+  // calls.  The per-comm message layout is unchanged.
+  std::vector<std::vector<std::vector<typename FieldType::value_type>>> _averSendBuffers;
+  std::vector<std::vector<std::vector<typename FieldType::value_type>>> _averRecvBuffers;
+  std::vector<std::vector<std::vector<typename FieldType::value_type>>> _intpSendBuffers;
+  std::vector<std::vector<std::vector<typename FieldType::value_type>>> _intpRecvBuffers;
   flbcomm::CommPlan<buffer_type>& planFor(bool all, std::size_t depth);
   void initFieldPlan(bool all, std::size_t depth);
   void runFieldPlan(flbcomm::CommPlan<buffer_type>& plan, bool all);

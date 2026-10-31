@@ -1089,11 +1089,10 @@ void BlockLatticeManager<T, LatSet, TypePack>::MPINormalAllCommunicate() {
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::MPIAverageCommunicate() {
-  mpi().barrier();
-  std::vector<std::vector<std::vector<T>>> SendBuffers(
-    BlockLats.size(), std::vector<std::vector<T>>{});
-  std::vector<std::vector<std::vector<T>>> RecvBuffers(
-    BlockLats.size(), std::vector<std::vector<T>>{});
+  auto& SendBuffers = _averSendBuffers;
+  auto& RecvBuffers = _averRecvBuffers;
+  SendBuffers.resize(BlockLats.size());
+  RecvBuffers.resize(BlockLats.size());
   std::size_t iblock{};
   // --- send data ---
   std::vector<MPI_Request> SendRequests;
@@ -1133,11 +1132,10 @@ void BlockLatticeManager<T, LatSet, TypePack>::MPIAverageCommunicate() {
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::MPIInterpolateCommunicate() {
-  mpi().barrier();
-  std::vector<std::vector<std::vector<T>>> SendBuffers(
-    BlockLats.size(), std::vector<std::vector<T>>{});
-  std::vector<std::vector<std::vector<T>>> RecvBuffers(
-    BlockLats.size(), std::vector<std::vector<T>>{});
+  auto& SendBuffers = _intpSendBuffers;
+  auto& RecvBuffers = _intpRecvBuffers;
+  SendBuffers.resize(BlockLats.size());
+  RecvBuffers.resize(BlockLats.size());
   std::size_t iblock{};
   // --- send data ---
   std::vector<MPI_Request> SendRequests;
@@ -1178,9 +1176,6 @@ void BlockLatticeManager<T, LatSet, TypePack>::MPIInterpolateCommunicate() {
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::MPINormalCommunicate(std::int64_t count) {
-  // The barrier is part of the sub-cycled path, not of the exchange: the
-  // unfiltered overloads do not have one.  Keep it for every count overload.
-  mpi().barrier();
   const std::size_t depth =
     flbcomm::activeDepth(count, static_cast<std::size_t>(getMaxLevel()));
   runPlan(planFor(flbcomm::CommMode::Partial, depth), flbcomm::CommMode::Partial);
@@ -1188,7 +1183,6 @@ void BlockLatticeManager<T, LatSet, TypePack>::MPINormalCommunicate(std::int64_t
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::MPINormalFullCommunicate(std::int64_t count) {
-  mpi().barrier();
   const std::size_t depth =
     flbcomm::activeDepth(count, static_cast<std::size_t>(getMaxLevel()));
   runPlan(planFor(flbcomm::CommMode::Full, depth), flbcomm::CommMode::Full);
@@ -1196,7 +1190,6 @@ void BlockLatticeManager<T, LatSet, TypePack>::MPINormalFullCommunicate(std::int
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::MPINormalAllCommunicate(std::int64_t count) {
-  mpi().barrier();
   const std::size_t depth =
     flbcomm::activeDepth(count, static_cast<std::size_t>(getMaxLevel()));
   runPlan(planFor(flbcomm::CommMode::All, depth), flbcomm::CommMode::All);
@@ -1204,11 +1197,10 @@ void BlockLatticeManager<T, LatSet, TypePack>::MPINormalAllCommunicate(std::int6
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::MPIAverageCommunicate(std::int64_t count) {
-  mpi().barrier();
-  std::vector<std::vector<std::vector<T>>> SendBuffers(
-    BlockLats.size(), std::vector<std::vector<T>>{});
-  std::vector<std::vector<std::vector<T>>> RecvBuffers(
-    BlockLats.size(), std::vector<std::vector<T>>{});
+  auto& SendBuffers = _averSendBuffers;
+  auto& RecvBuffers = _averRecvBuffers;
+  SendBuffers.resize(BlockLats.size());
+  RecvBuffers.resize(BlockLats.size());
   std::size_t iblock{};
   // --- send data --- send data to lower level, deLevel+1
   std::vector<MPI_Request> SendRequests;
@@ -1253,11 +1245,10 @@ void BlockLatticeManager<T, LatSet, TypePack>::MPIAverageCommunicate(std::int64_
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::MPIInterpolateCommunicate(std::int64_t count) {
-  mpi().barrier();
-  std::vector<std::vector<std::vector<T>>> SendBuffers(
-    BlockLats.size(), std::vector<std::vector<T>>{});
-  std::vector<std::vector<std::vector<T>>> RecvBuffers(
-    BlockLats.size(), std::vector<std::vector<T>>{});
+  auto& SendBuffers = _intpSendBuffers;
+  auto& RecvBuffers = _intpRecvBuffers;
+  SendBuffers.resize(BlockLats.size());
+  RecvBuffers.resize(BlockLats.size());
   std::size_t iblock{};
   // --- send data --- send data to higher level, deLevel-1
   std::vector<MPI_Request> SendRequests;
@@ -1366,10 +1357,12 @@ void BlockLatticeManager<T, LatSet, TypePack>::initFullPlan(bool all, std::size_
 // same for the three exchanges, which differ in which cells and populations
 // they carry.
 template <typename T, typename LatSet, typename TypePack>
-void BlockLatticeManager<T, LatSet, TypePack>::runPlan(
-  flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode) {
-  flbcomm::runPlan(
-    plan,
+void BlockLatticeManager<T, LatSet, TypePack>::postPlanExchange(
+  flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode,
+  std::vector<MPI_Request>& sendRequests,
+  std::vector<MPI_Request>& recvRequests) {
+  flbcomm::postPlan(
+    plan, sendRequests, recvRequests,
     [&](const flbcomm::CommRef& r, buffer_type& buffer, std::size_t offset) {
       if (Mode == flbcomm::CommMode::Partial) {
         BlockLats[r.Block].packNormalSend(r.Comm, buffer, offset);
@@ -1377,7 +1370,15 @@ void BlockLatticeManager<T, LatSet, TypePack>::runPlan(
         BlockLats[r.Block].packFullSend(r.Comm, buffer, offset,
                                         Mode == flbcomm::CommMode::All);
       }
-    },
+    });
+}
+
+template <typename T, typename LatSet, typename TypePack>
+void BlockLatticeManager<T, LatSet, TypePack>::finishPlanExchange(
+  flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode,
+  std::vector<MPI_Request>& recvRequests) {
+  flbcomm::finishRecvs(
+    plan, recvRequests,
     [&](const flbcomm::CommRef& r, const buffer_type& buffer, std::size_t offset) {
       if (Mode == flbcomm::CommMode::Partial) {
         BlockLats[r.Block].unpackNormalRecv(r.Comm, buffer, offset);
@@ -1386,6 +1387,16 @@ void BlockLatticeManager<T, LatSet, TypePack>::runPlan(
                                           Mode == flbcomm::CommMode::All);
       }
     });
+}
+
+template <typename T, typename LatSet, typename TypePack>
+void BlockLatticeManager<T, LatSet, TypePack>::runPlan(
+  flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode) {
+  std::vector<MPI_Request> sendRequests;
+  std::vector<MPI_Request> recvRequests;
+  postPlanExchange(plan, Mode, sendRequests, recvRequests);
+  flbcomm::waitSends(sendRequests);
+  finishPlanExchange(plan, Mode, recvRequests);
 }
 #endif
 
@@ -1418,48 +1429,47 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
   // --- 1. collide the cells adjacent to the overlap ---
   // Every block does this before any halo is touched, so the values packed
   // below are always post-collision values of the neighbour's inner cells.
-  for (std::size_t i = 0; i < BlockLats.size(); ++i) {
+#if defined(_OPENMP) && !defined(_HIDDEN_PROFILE) && !defined(SingleBlock_OMP)
+#pragma omp parallel for num_threads(Thread_Num) schedule(static)
+#endif
+  for (int i = 0; i < static_cast<int>(BlockLats.size()); ++i) {
     BlockLats[i].template ApplyCellDynamicsWithHiddenCommFirst<CELLDYNAMICS,
       typename FieldType::array_type>(BFM.getBlockField(i).getField(0));
   }
 
-  // --- 1b. pack every block's outgoing values, post one message per rank ---
-  // The buffers live in the manager (and are reused), so they outlive the
-  // non-blocking sends until the MPI_Waitall below.
-  std::vector<MPI_Request> SendRequests(planRef.Send.size());
-  std::vector<MPI_Request> RecvRequests(planRef.Recv.size());
+  // --- 1b. post receives first, then pack/post this rank's sends ---
+  // postSends() packs in parallel and posts the sends serially; the plan owns
+  // the buffers until the wait below.
+  std::vector<MPI_Request> SendRequests;
+  std::vector<MPI_Request> RecvRequests;
 #ifdef _HIDDEN_PROFILE
-  const double _p0 = MPI_Wtime();
-#endif
-  for (std::size_t g = 0; g < planRef.Send.size(); ++g) {
-    flbcomm::CommGroup<buffer_type>& group = planRef.Send[g];
-    for (const flbcomm::CommRef& r : group.Refs) {
-      if constexpr (Mode == flbcomm::CommMode::Partial) {
-        BlockLats[r.Block].packNormalSend(r.Comm, group.Buffer, r.Offset);
-      } else {
-        BlockLats[r.Block].packFullSend(r.Comm, group.Buffer, r.Offset, All);
-      }
-    }
-    mpi().iSend(group.Buffer.data(), static_cast<int>(group.Buffer.size()),
-                group.TargetRank, &SendRequests[g], group.Tag);
-  }
-#ifdef _HIDDEN_PROFILE
-  g_hiddenCommProfile.send += MPI_Wtime() - _p0;
   const double _r0 = MPI_Wtime();
 #endif
-  for (std::size_t g = 0; g < planRef.Recv.size(); ++g) {
-    flbcomm::CommGroup<buffer_type>& group = planRef.Recv[g];
-    mpi().iRecv(group.Buffer.data(), static_cast<int>(group.Buffer.size()),
-                group.TargetRank, &RecvRequests[g], group.Tag);
-  }
+  flbcomm::postRecvs(planRef, RecvRequests);
 #ifdef _HIDDEN_PROFILE
   g_hiddenCommProfile.recv += MPI_Wtime() - _r0;
+  const double _p0 = MPI_Wtime();
+#endif
+  flbcomm::postSends(
+    planRef, SendRequests,
+    [&](const flbcomm::CommRef& r, buffer_type& buffer, std::size_t offset) {
+      if constexpr (Mode == flbcomm::CommMode::Partial) {
+        BlockLats[r.Block].packNormalSend(r.Comm, buffer, offset);
+      } else {
+        BlockLats[r.Block].packFullSend(r.Comm, buffer, offset, All);
+      }
+    });
+#ifdef _HIDDEN_PROFILE
+  g_hiddenCommProfile.send += MPI_Wtime() - _p0;
 #endif
 
   // --- 2. collide the remaining interior cells ---
   // The overlap is still stale at this point, exactly as with a normal
   // communicate (all cells are collided before the halos are refreshed).
-  for (std::size_t i = 0; i < BlockLats.size(); ++i) {
+#if defined(_OPENMP) && !defined(_HIDDEN_PROFILE) && !defined(SingleBlock_OMP)
+#pragma omp parallel for num_threads(Thread_Num) schedule(static)
+#endif
+  for (int i = 0; i < static_cast<int>(BlockLats.size()); ++i) {
     BlockLats[i].template ApplyCellDynamicsWithHiddenCommLast<CELLDYNAMICS,
       typename FieldType::array_type>(BFM.getBlockField(i).getField(0));
   }
@@ -1467,10 +1477,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
 #ifdef _HIDDEN_PROFILE
   const double _w0 = MPI_Wtime();
 #endif
-  if (!SendRequests.empty()) {
-    MPI_Waitall(static_cast<int>(SendRequests.size()), SendRequests.data(),
-                MPI_STATUSES_IGNORE);
-  }
+  flbcomm::waitSends(SendRequests);
 #ifdef _HIDDEN_PROFILE
   g_hiddenCommProfile.waitall += MPI_Wtime() - _w0;
   g_hiddenCommProfile.sendRequests += static_cast<long>(SendRequests.size());
@@ -1502,17 +1509,15 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
 #endif
 
   // 3b. neighbours on other ranks: wait for the coalesced messages and unpack
-  for (std::size_t g = 0; g < planRef.Recv.size(); ++g) {
-    MPI_Wait(&RecvRequests[g], MPI_STATUS_IGNORE);
-    const flbcomm::CommGroup<buffer_type>& group = planRef.Recv[g];
-    for (const flbcomm::CommRef& r : group.Refs) {
+  flbcomm::finishRecvs(
+    planRef, RecvRequests,
+    [&](const flbcomm::CommRef& r, const buffer_type& buffer, std::size_t offset) {
       if constexpr (Mode == flbcomm::CommMode::Partial) {
-        BlockLats[r.Block].unpackNormalRecv(r.Comm, group.Buffer, r.Offset);
+        BlockLats[r.Block].unpackNormalRecv(r.Comm, buffer, offset);
       } else {
-        BlockLats[r.Block].unpackFullRecv(r.Comm, group.Buffer, r.Offset, All);
+        BlockLats[r.Block].unpackFullRecv(r.Comm, buffer, offset, All);
       }
-    }
-  }
+    });
 #ifdef _HIDDEN_PROFILE
   g_hiddenCommProfile.set += MPI_Wtime() - _s0;
 #endif
@@ -1525,95 +1530,77 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
 
 }
 
-// Although the new communication scheme of populations is efficient, it did not communicate all directions,
-// when you use other post-stream processors(after stream and before communication) in cells to be communicated, 
-// if they might use invalid pop in one direction to get pop in anohter direction which will not be communicated
-// e.g. the half-way bounce-back boundary condition, 
-// then you should use Lattice.getField<POP<T, LatSet::q>>().Communicate() instead
 template <typename T, typename LatSet, typename TypePack>
-void BlockLatticeManager<T, LatSet, TypePack>::NormalCommunicate() {
-#ifndef SingleBlock_OMP
-#pragma omp parallel for num_threads(Thread_Num)
-#endif
-  for (BLOCKLATTICE& BLat : BlockLats) {
-    normalCommunicate(BLat);
-  }
+template <flbcomm::CommMode Mode>
+void BlockLatticeManager<T, LatSet, TypePack>::normalCommunicateOverlapped(
+  std::size_t depth) {
 #ifdef MPI_ENABLED
-  MPINormalCommunicate();
+  flbcomm::CommPlan<buffer_type>& plan = planFor(Mode, depth);
+  std::vector<MPI_Request> sendRequests;
+  std::vector<MPI_Request> recvRequests;
+  postPlanExchange(plan, Mode, sendRequests, recvRequests);
 #endif
-}
-
-template <typename T, typename LatSet, typename TypePack>
-void BlockLatticeManager<T, LatSet, TypePack>::NormalCommunicate(std::int64_t count) {
 #ifndef SingleBlock_OMP
 #pragma omp parallel for num_threads(Thread_Num)
 #endif
-  for (auto& BLat : BlockLats) {
-    if (count % (static_cast<int>(std::pow(2, int(getMaxLevel() - BLat.getLevel())))) == 0){
+  for (int i = 0; i < static_cast<int>(BlockLats.size()); ++i) {
+    BLOCKLATTICE& BLat = BlockLats[i];
+    const std::size_t deLevel =
+      static_cast<std::size_t>(getMaxLevel() - BLat.getLevel());
+    if (deLevel > depth) continue;
+    if constexpr (Mode == flbcomm::CommMode::Partial) {
       normalCommunicate(BLat);
-    }
-  }
-#ifdef MPI_ENABLED
-  MPINormalCommunicate(count);
-#endif
-}
-
-
-template <typename T, typename LatSet, typename TypePack>
-void BlockLatticeManager<T, LatSet, TypePack>::NormalFullCommunicate() {
-#ifndef SingleBlock_OMP
-#pragma omp parallel for num_threads(Thread_Num)
-#endif
-  for (BLOCKLATTICE& BLat : BlockLats) {
-    normalFullCommunicate(BLat);
-  }
-#ifdef MPI_ENABLED
-  MPINormalFullCommunicate();
-#endif
-}
-
-template <typename T, typename LatSet, typename TypePack>
-void BlockLatticeManager<T, LatSet, TypePack>::NormalFullCommunicate(std::int64_t count) {
-#ifndef SingleBlock_OMP
-#pragma omp parallel for num_threads(Thread_Num)
-#endif
-  for (auto& BLat : BlockLats) {
-    if (count % (static_cast<int>(std::pow(2, int(getMaxLevel() - BLat.getLevel())))) == 0){
+    } else if constexpr (Mode == flbcomm::CommMode::Full) {
       normalFullCommunicate(BLat);
-    }
-  }
-#ifdef MPI_ENABLED
-  MPINormalFullCommunicate(count);
-#endif
-}
-
-
-template <typename T, typename LatSet, typename TypePack>
-void BlockLatticeManager<T, LatSet, TypePack>::NormalAllCommunicate() {
-#ifndef SingleBlock_OMP
-#pragma omp parallel for num_threads(Thread_Num)
-#endif
-  for (BLOCKLATTICE& BLat : BlockLats) {
-    normalAllCommunicate(BLat);
-  }
-#ifdef MPI_ENABLED
-  MPINormalAllCommunicate();
-#endif
-}
-
-template <typename T, typename LatSet, typename TypePack>
-void BlockLatticeManager<T, LatSet, TypePack>::NormalAllCommunicate(std::int64_t count) {
-#ifndef SingleBlock_OMP
-#pragma omp parallel for num_threads(Thread_Num)
-#endif
-  for (auto& BLat : BlockLats) {
-    if (count % (static_cast<int>(std::pow(2, int(getMaxLevel() - BLat.getLevel())))) == 0){
+    } else {
       normalAllCommunicate(BLat);
     }
   }
 #ifdef MPI_ENABLED
-  MPINormalAllCommunicate(count);
+  flbcomm::waitSends(sendRequests);
+  finishPlanExchange(plan, Mode, recvRequests);
 #endif
+}
+
+// Although the new communication scheme of populations is efficient, it did not communicate all directions,
+// when you use other post-stream processors(after stream and before communication) in cells to be communicated,
+// if they might use invalid pop in one direction to get pop in anohter direction which will not be communicated
+// e.g. the half-way bounce-back boundary condition,
+// then you should use Lattice.getField<POP<T, LatSet::q>>().Communicate() instead
+template <typename T, typename LatSet, typename TypePack>
+void BlockLatticeManager<T, LatSet, TypePack>::NormalCommunicate() {
+  normalCommunicateOverlapped<flbcomm::CommMode::Partial>(
+    static_cast<std::size_t>(getMaxLevel()));
+}
+
+template <typename T, typename LatSet, typename TypePack>
+void BlockLatticeManager<T, LatSet, TypePack>::NormalCommunicate(std::int64_t count) {
+  normalCommunicateOverlapped<flbcomm::CommMode::Partial>(
+    flbcomm::activeDepth(count, static_cast<std::size_t>(getMaxLevel())));
+}
+
+template <typename T, typename LatSet, typename TypePack>
+void BlockLatticeManager<T, LatSet, TypePack>::NormalFullCommunicate() {
+  normalCommunicateOverlapped<flbcomm::CommMode::Full>(
+    static_cast<std::size_t>(getMaxLevel()));
+}
+
+template <typename T, typename LatSet, typename TypePack>
+void BlockLatticeManager<T, LatSet, TypePack>::NormalFullCommunicate(std::int64_t count) {
+  normalCommunicateOverlapped<flbcomm::CommMode::Full>(
+    flbcomm::activeDepth(count, static_cast<std::size_t>(getMaxLevel())));
+}
+
+template <typename T, typename LatSet, typename TypePack>
+void BlockLatticeManager<T, LatSet, TypePack>::NormalAllCommunicate() {
+  normalCommunicateOverlapped<flbcomm::CommMode::All>(
+    static_cast<std::size_t>(getMaxLevel()));
+}
+
+template <typename T, typename LatSet, typename TypePack>
+void BlockLatticeManager<T, LatSet, TypePack>::NormalAllCommunicate(std::int64_t count) {
+  normalCommunicateOverlapped<flbcomm::CommMode::All>(
+    flbcomm::activeDepth(count, static_cast<std::size_t>(getMaxLevel())));
 }
 
 

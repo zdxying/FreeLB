@@ -339,12 +339,33 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   std::vector<flbcomm::CommPlan<buffer_type>> _dirPlans;
   std::vector<flbcomm::CommPlan<buffer_type>> _fullPlans;
   std::vector<flbcomm::CommPlan<buffer_type>> _allPlans;
+  // Scratch buffers for the cross-level Aver/Intp exchanges.  They are reused
+  // across calls; the per-comm message layout is unchanged.
+  std::vector<std::vector<std::vector<T>>> _averSendBuffers;
+  std::vector<std::vector<std::vector<T>>> _averRecvBuffers;
+  std::vector<std::vector<std::vector<T>>> _intpSendBuffers;
+  std::vector<std::vector<std::vector<T>>> _intpRecvBuffers;
   flbcomm::CommPlan<buffer_type>& planFor(flbcomm::CommMode Mode, std::size_t depth);
   void initDirPlan(std::size_t depth);
   void initFullPlan(bool all, std::size_t depth);
+  // Post the receives/sends of a plan, and wait/unpack the receives.  Split so
+  // the plain path can run the shared-memory copy while the messages are in
+  // flight; hidden uses the same pieces around its collision split.
+  void postPlanExchange(flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode,
+                        std::vector<MPI_Request>& sendRequests,
+                        std::vector<MPI_Request>& recvRequests);
+  void finishPlanExchange(flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode,
+                          std::vector<MPI_Request>& recvRequests);
   // Post the sends and receives of a plan, wait and unpack.
   void runPlan(flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode);
 #endif
+
+  // Shared copy + MPI exchange.  The plan is posted first, then the local halo
+  // is refreshed while the messages are in flight, then the receives are
+  // waited/unpacked.  `depth` is the sub-cycled depth (maxLevel for the
+  // unfiltered call).
+  template <flbcomm::CommMode Mode>
+  void normalCommunicateOverlapped(std::size_t depth);
 
  public:
   template <typename... FIELDPTRTYPES>
