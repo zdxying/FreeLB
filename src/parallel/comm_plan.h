@@ -40,6 +40,18 @@ namespace flbcomm {
 // only needs to know which plan and which pack/unpack to use.
 enum class CommMode { Partial, Full, All };
 
+// Cross-level exchanges.  Aver (fine -> coarse) and Intp (coarse -> fine) have
+// their own cell lists and message layout; the All variants use the wider
+// overlap set.  Each is a separate call, so it only needs one tag slot.
+enum class CrossMode { Aver, Intp, AllAver, AllIntp };
+
+inline constexpr bool crossIsAll(CrossMode mode) {
+  return mode == CrossMode::AllAver || mode == CrossMode::AllIntp;
+}
+inline constexpr bool crossIsAver(CrossMode mode) {
+  return mode == CrossMode::Aver || mode == CrossMode::AllAver;
+}
+
 // One message per peer rank is posted per plan, so the MPI tag only has to
 // distinguish concurrently pending exchanges, not individual links.  The links
 // inside a plan are ordered by CommRef::Order.  Keeping the tags small also
@@ -48,19 +60,40 @@ enum class CommMode { Partial, Full, All };
 inline constexpr int DirTag = 1;
 inline constexpr int FullTag = 2;
 inline constexpr int AllTag = 3;
+inline constexpr int AverTag = 4;
+inline constexpr int IntpTag = 5;
+inline constexpr int AllAverTag = 6;
+inline constexpr int AllIntpTag = 7;
+
+inline constexpr int crossTag(CrossMode mode) {
+  return mode == CrossMode::Aver      ? AverTag
+         : mode == CrossMode::Intp    ? IntpTag
+         : mode == CrossMode::AllAver ? AllAverTag
+                                      : AllIntpTag;
+}
+
 // Field plans start here, above every lattice tag.  A field exchange can be in
 // flight while a lattice exchange is pending (the hidden step), and MPI matches
 // on (communicator, source, tag), so the ranges must not overlap.
 inline constexpr int FieldTagBase = 1 << 14;
-// Each field manager reserves two slots (normal and all) from this range.  The
-// bases are handed out in construction order, which every rank must follow
-// identically: the application builds the same field managers everywhere.
+// Each field manager reserves six slots (normal, all, aver, intp, all-aver,
+// all-intp).  The bases are handed out in construction order, which every rank
+// must follow identically: the application builds the same field managers
+// everywhere.
+inline constexpr int FieldTagStride = 6;
 inline constexpr int FieldTagSpace = 1 << 12;
+
+inline constexpr int fieldTagSlot(CrossMode mode) {
+  return mode == CrossMode::Aver      ? 2
+         : mode == CrossMode::Intp    ? 3
+         : mode == CrossMode::AllAver ? 4
+                                      : 5;
+}
 
 inline int allocateFieldTagBase() {
   static int next = FieldTagBase;
   const int base = next;
-  next += 2;
+  next += FieldTagStride;
   if (next > FieldTagBase + FieldTagSpace) {
     std::cerr << "[flbcomm] field tag range exhausted (FieldTagSpace = "
               << FieldTagSpace << ").\n";
@@ -74,6 +107,16 @@ inline int allocateFieldTagBase() {
 // lists are built by AddtoSharedAverComm() / AddtoSharedIntpComm().
 inline constexpr std::size_t AverSrcNum(std::size_t dim) { return dim == 2 ? 4 : 8; }
 inline constexpr std::size_t AverPairStride(std::size_t dim) { return dim == 2 ? 5 : 9; }
+
+// Elements in one cross-level message.  A send packs q (or a field's array_dim)
+// values per AverSrcNum source cells; a receive takes every listed cell.
+inline std::size_t crossSendElements(std::size_t cells, std::size_t dim,
+                                     std::size_t q) {
+  return cells / AverSrcNum(dim) * q;
+}
+inline std::size_t crossRecvElements(std::size_t cells, std::size_t q) {
+  return cells * q;
+}
 
 // Level filter for the sub-cycled exchange.  A block whose `deLevel`
 // (maxLevel - level) satisfies 2^deLevel | count takes part, which is the same
@@ -164,26 +207,36 @@ void buildGroups(std::vector<CommRef>& refs,
   }
 }
 
-// Generic plan builder shared by the lattice and field managers.  The caller
-// supplies the block level (for the sub-cycled depth filter) and a link
-// provider that appends this block's CommRefs for the send or receive side.
-// The provider owns the manager-specific tag/order/size policy; the engine owns
-// the depth filter, grouping, offsets and buffer sizing.
-template <typename buffer_type, typename LevelFn, typename LinkFn>
-void buildPlan(std::size_t blockCount, std::size_t maxLevel, std::size_t depth,
-               LevelFn&& levelOf, LinkFn&& linksForBlock,
+// Per-side variant for exchanges whose send and receive sets are filtered
+// differently (the cross-level Aver/Intp sub-cycling).  `active(block, send)`
+// decides whether that side of the block contributes refs.
+template <typename buffer_type, typename ActiveFn, typename LinkFn>
+void buildPlan(std::size_t blockCount, ActiveFn&& active, LinkFn&& linksForBlock,
                CommPlan<buffer_type>& plan) {
   std::vector<CommRef> sendRefs;
   std::vector<CommRef> recvRefs;
   for (std::size_t bi = 0; bi < blockCount; ++bi) {
-    const std::size_t level = static_cast<std::size_t>(levelOf(bi));
-    if (level > maxLevel || maxLevel - level > depth) continue;
-    linksForBlock(bi, true, sendRefs);
-    linksForBlock(bi, false, recvRefs);
+    if (active(bi, true)) linksForBlock(bi, true, sendRefs);
+    if (active(bi, false)) linksForBlock(bi, false, recvRefs);
   }
   buildGroups(sendRefs, plan.Send);
   buildGroups(recvRefs, plan.Recv);
   plan.Ready = true;
+}
+
+// Same-level variant: a block takes part on both sides when it is within
+// `depth` of the finest level.  depth == maxLevel is the unfiltered exchange.
+template <typename buffer_type, typename LevelFn, typename LinkFn>
+void buildPlan(std::size_t blockCount, std::size_t maxLevel, std::size_t depth,
+               LevelFn&& levelOf, LinkFn&& linksForBlock,
+               CommPlan<buffer_type>& plan) {
+  buildPlan<buffer_type>(
+    blockCount,
+    [&](std::size_t bi, bool) {
+      const std::size_t level = static_cast<std::size_t>(levelOf(bi));
+      return level <= maxLevel && maxLevel - level <= depth;
+    },
+    linksForBlock, plan);
 }
 
 // Guard for the tag budget.  Lattice plans use the small constants above, but

@@ -236,23 +236,29 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
 
 #ifdef MPI_ENABLED
 
-  void mpiAverSend(std::vector<MPI_Request>& SendRequests,
-  std::vector<std::vector<T>>& SendBuffers, const std::vector<DistributedComm>& MPISends);
-
-  void mpiIntpSend(std::vector<MPI_Request>& SendRequests, 
-  std::vector<std::vector<T>>& SendBuffers, const std::vector<DistributedComm>& MPISends);
+  // Elements this block contributes to a cross-level message.  Aver and Intp
+  // pack the same layout: AverSrcNum source cells per q values.
+  std::size_t crossSendSize(const DistributedComm& comm) const {
+    return flbcomm::crossSendElements(comm.Cells.size(), LatSet::d, LatSet::q);
+  }
+  std::size_t crossRecvSize(const DistributedComm& comm) const {
+    return flbcomm::crossRecvElements(comm.Cells.size(), LatSet::q);
+  }
 
   template <typename buffer_type>
-  void mpiFullRecv(std::vector<MPI_Request>& RecvRequests, 
-  std::vector<buffer_type>& RecvBuffers, const std::vector<DistributedComm>& MPIRecvs);
+  void packAverSend(const DistributedComm& comm, buffer_type& buffer,
+                    std::size_t offset);
+  template <typename buffer_type>
+  void packIntpSend(const DistributedComm& comm, buffer_type& buffer,
+                    std::size_t offset);
+  template <typename buffer_type>
+  void unpackCrossRecv(const DistributedComm& comm, const buffer_type& buffer,
+                       std::size_t offset);
 
-  void mpiAverIntpSet(int& reqidx, std::vector<MPI_Request>& RecvRequests,
-  const std::vector<std::vector<T>>& RecvBuffers, const std::vector<DistributedComm>& MPIRecvs);
-
-  template <unsigned int D>
+  template <unsigned int D, typename buffer_type>
   void popIntp(T OmegaC, const std::vector<std::size_t>& sends, 
   const GenericArray<T>& RhoArr, const GenericArray<Vector<T, LatSet::d>>& UArr, std::size_t i,
-  std::vector<T>& buffer, std::size_t& bufidx);
+  buffer_type& buffer, std::size_t& bufidx);
   
 #endif
 };
@@ -339,15 +345,18 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   std::vector<flbcomm::CommPlan<buffer_type>> _dirPlans;
   std::vector<flbcomm::CommPlan<buffer_type>> _fullPlans;
   std::vector<flbcomm::CommPlan<buffer_type>> _allPlans;
-  // Scratch buffers for the cross-level Aver/Intp exchanges.  They are reused
-  // across calls; the per-comm message layout is unchanged.
-  std::vector<std::vector<std::vector<T>>> _averSendBuffers;
-  std::vector<std::vector<std::vector<T>>> _averRecvBuffers;
-  std::vector<std::vector<std::vector<T>>> _intpSendBuffers;
-  std::vector<std::vector<std::vector<T>>> _intpRecvBuffers;
+  // Cross-level Aver/Intp plans, one entry per active depth.  They use the
+  // offset-based pack/unpack and the AverTag/IntpTag slots.
+  std::vector<flbcomm::CommPlan<buffer_type>> _averPlans;
+  std::vector<flbcomm::CommPlan<buffer_type>> _intpPlans;
   flbcomm::CommPlan<buffer_type>& planFor(flbcomm::CommMode Mode, std::size_t depth);
+  flbcomm::CommPlan<buffer_type>& crossPlanFor(flbcomm::CrossMode mode, std::size_t depth);
   void initDirPlan(std::size_t depth);
   void initFullPlan(bool all, std::size_t depth);
+  void initCrossPlan(flbcomm::CrossMode mode, std::size_t depth);
+  void runCrossPlan(flbcomm::CrossMode mode, std::size_t depth);
+  const std::vector<DistributedComm>& crossComms(flbcomm::CrossMode mode,
+                                                 std::size_t block, bool send);
   // Post the receives/sends of a plan, and wait/unpack the receives.  Split so
   // the plain path can run the shared-memory copy while the messages are in
   // flight; hidden uses the same pieces around its collision split.

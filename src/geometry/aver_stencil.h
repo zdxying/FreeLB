@@ -51,9 +51,9 @@
 //        -- consumed by averCommunicate / BlockFieldManager::AverCommunicate
 //        (stride AverSrcNum + 1, sources = neighbour/fine side).
 //   mpi send (Sends): per coarse cell SrcNum fine ids, fine ids only
-//        -- consumed by mpiAverSend (buffer = Cells.size() / SrcNum * q).
+//        -- consumed by packAverSend (buffer = Cells.size() / SrcNum * q).
 //   mpi recv (Recvs): per coarse cell 1 coarse id, coarse ids only
-//        -- consumed by mpiFullRecv (buffer = Cells.size() * q).
+//        -- consumed by unpackCrossRecv (buffer = Cells.size() * q).
 
 #pragma once
 

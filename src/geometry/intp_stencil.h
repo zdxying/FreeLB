@@ -40,9 +40,9 @@
 //   local (SendRecvCells): per stencil [SrcNum coarse ids..., 1 fine id],
 //        NumStencils per coarse unit  -- consumed by popIntpCommunicate.
 //   mpi send (Sends): per coarse unit NumStencils * SrcNum coarse ids,
-//        stencil-major  -- consumed by mpiIntpSend / popIntp.
+//        stencil-major  -- consumed by packIntpSend / popIntp.
 //   mpi recv (Recvs): per coarse unit NumStencils fine ids, one per stencil
-//        in the same shift order  -- consumed by mpiFullRecv / mpiAverIntpSet.
+//        in the same shift order  -- consumed by unpackCrossRecv.
 
 #pragma once
 

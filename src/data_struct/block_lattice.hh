@@ -550,133 +550,90 @@ T BlockLattice<T, LatSet, TypePack>::getTolU(int shift) {
 
 
 template <typename T, typename LatSet, typename TypePack>
-void BlockLattice<T, LatSet, TypePack>::mpiAverSend(std::vector<MPI_Request>& SendRequests,
-std::vector<std::vector<T>>& SendBuffers, const std::vector<DistributedComm>& MPISends) {
+template <typename buffer_type>
+void BlockLattice<T, LatSet, TypePack>::packAverSend(
+  const DistributedComm& comm, buffer_type& buffer, std::size_t offset) {
   static constexpr std::size_t SendSize = flbcomm::AverSrcNum(LatSet::d);
 
   const T OmegaF = this->getOmega();
   const GenericArray<T>& RhoArr = this->template getField<GenericRho>().getField(0);
   const GenericArray<Vector<T, LatSet::d>>& UArr = this->template getField<VELOCITY<T, LatSet::d>>().getField(0);
 
-  // add to send buffer
-  for (std::size_t i = 0; i < MPISends.size(); ++i) {
-    const DistributedComm& comm = MPISends[i];
-    std::vector<T>& buffer = SendBuffers[i];
-    buffer.resize(comm.Cells.size() / SendSize * LatSet::q);
-    const std::vector<std::size_t>& sends = comm.Cells;
-    const std::size_t size = sends.size();
-    std::size_t bufidx{};
+  const std::vector<std::size_t>& sends = comm.Cells;
+  const std::size_t size = sends.size();
+  std::size_t bufidx = offset;
 
-    for (std::size_t i = 0; i < size; i += SendSize) {
-      T averRho = getAverage<T, LatSet::d>(RhoArr, i, sends);
-      Vector<T, LatSet::d> averU = getAverage<T, LatSet::d>(UArr, i, sends);
+  for (std::size_t i = 0; i < size; i += SendSize) {
+    T averRho = getAverage<T, LatSet::d>(RhoArr, i, sends);
+    Vector<T, LatSet::d> averU = getAverage<T, LatSet::d>(UArr, i, sends);
 
-      std::array<T, LatSet::q> feq{};
-      equilibrium::SecondOrder<CellType>::apply(feq, averRho, averU);
+    std::array<T, LatSet::q> feq{};
+    equilibrium::SecondOrder<CellType>::apply(feq, averRho, averU);
 
-      for (unsigned int iArr = 0; iArr < LatSet::q; ++iArr) {
-        T averPop = getAverage<T, LatSet::d>(this->template getField<POP<T, LatSet::q>>().getField(iArr), i, sends);
-        buffer[bufidx] = RefineConverter<T>::getPopC(averPop, feq[iArr], OmegaF);
-        ++bufidx;
-      }
+    for (unsigned int iArr = 0; iArr < LatSet::q; ++iArr) {
+      T averPop = getAverage<T, LatSet::d>(this->template getField<POP<T, LatSet::q>>().getField(iArr), i, sends);
+      buffer[bufidx] = RefineConverter<T>::getPopC(averPop, feq[iArr], OmegaF);
+      ++bufidx;
     }
-    // non-blocking send
-    MPI_Request request;
-    mpi().iSend(buffer.data(), buffer.size(), comm.TargetRank, &request, comm.TargetBlockId);
-    SendRequests.push_back(request);
   }
 }
 
 template <typename T, typename LatSet, typename TypePack>
-void BlockLattice<T, LatSet, TypePack>::mpiIntpSend(std::vector<MPI_Request>& SendRequests, 
-std::vector<std::vector<T>>& SendBuffers, const std::vector<DistributedComm>& MPISends) {
+template <typename buffer_type>
+void BlockLattice<T, LatSet, TypePack>::packIntpSend(
+  const DistributedComm& comm, buffer_type& buffer, std::size_t offset) {
   static constexpr std::size_t SendSize = flbcomm::AverSrcNum(LatSet::d);
 
   const T OmegaC = this->getOmega();
   const GenericArray<T>& RhoArr = this->template getField<GenericRho>().getField(0);
   const GenericArray<Vector<T, LatSet::d>>& UArr = this->template getField<VELOCITY<T, LatSet::d>>().getField(0);
 
-  // add to send buffer
-  for (std::size_t i = 0; i < MPISends.size(); ++i) {
-    const DistributedComm& comm = MPISends[i];
-    std::vector<T>& buffer = SendBuffers[i];
-    buffer.resize(comm.Cells.size() / SendSize * LatSet::q);
-    const std::vector<std::size_t>& sends = comm.Cells;
-    const std::size_t size = sends.size();
-    std::size_t bufidx{};
-    for (std::size_t i = 0; i < size;) {
-      if constexpr (LatSet::d == 2) {
-        popIntp<0>(OmegaC, sends, RhoArr, UArr, i            , buffer, bufidx); 
-        popIntp<1>(OmegaC, sends, RhoArr, UArr, i += SendSize, buffer, bufidx); 
-        popIntp<2>(OmegaC, sends, RhoArr, UArr, i += SendSize, buffer, bufidx); 
-        popIntp<3>(OmegaC, sends, RhoArr, UArr, i += SendSize, buffer, bufidx); 
-        i += SendSize;
-      } else if constexpr (LatSet::d == 3) {
-        popIntp<0>(OmegaC, sends, RhoArr, UArr, i            , buffer, bufidx); 
-        popIntp<1>(OmegaC, sends, RhoArr, UArr, i += SendSize, buffer, bufidx); 
-        popIntp<2>(OmegaC, sends, RhoArr, UArr, i += SendSize, buffer, bufidx); 
-        popIntp<3>(OmegaC, sends, RhoArr, UArr, i += SendSize, buffer, bufidx); 
-        popIntp<4>(OmegaC, sends, RhoArr, UArr, i += SendSize, buffer, bufidx); 
-        popIntp<5>(OmegaC, sends, RhoArr, UArr, i += SendSize, buffer, bufidx); 
-        popIntp<6>(OmegaC, sends, RhoArr, UArr, i += SendSize, buffer, bufidx); 
-        popIntp<7>(OmegaC, sends, RhoArr, UArr, i += SendSize, buffer, bufidx); 
-        i += SendSize;
-      }
+  const std::vector<std::size_t>& sends = comm.Cells;
+  const std::size_t size = sends.size();
+  std::size_t bufidx = offset;
+  for (std::size_t i = 0; i < size;) {
+    if constexpr (LatSet::d == 2) {
+      popIntp<0>(OmegaC, sends, RhoArr, UArr, i            , buffer, bufidx); 
+      popIntp<1>(OmegaC, sends, RhoArr, UArr, i += SendSize, buffer, bufidx); 
+      popIntp<2>(OmegaC, sends, RhoArr, UArr, i += SendSize, buffer, bufidx); 
+      popIntp<3>(OmegaC, sends, RhoArr, UArr, i += SendSize, buffer, bufidx); 
+      i += SendSize;
+    } else if constexpr (LatSet::d == 3) {
+      popIntp<0>(OmegaC, sends, RhoArr, UArr, i            , buffer, bufidx); 
+      popIntp<1>(OmegaC, sends, RhoArr, UArr, i += SendSize, buffer, bufidx); 
+      popIntp<2>(OmegaC, sends, RhoArr, UArr, i += SendSize, buffer, bufidx); 
+      popIntp<3>(OmegaC, sends, RhoArr, UArr, i += SendSize, buffer, bufidx); 
+      popIntp<4>(OmegaC, sends, RhoArr, UArr, i += SendSize, buffer, bufidx); 
+      popIntp<5>(OmegaC, sends, RhoArr, UArr, i += SendSize, buffer, bufidx); 
+      popIntp<6>(OmegaC, sends, RhoArr, UArr, i += SendSize, buffer, bufidx); 
+      popIntp<7>(OmegaC, sends, RhoArr, UArr, i += SendSize, buffer, bufidx); 
+      i += SendSize;
     }
-    // non-blocking send
-    MPI_Request request;
-    mpi().iSend(buffer.data(), buffer.size(), comm.TargetRank, &request, comm.TargetBlockId);
-    SendRequests.push_back(request);
   }
 }
-
 
 template <typename T, typename LatSet, typename TypePack>
 template <typename buffer_type>
-void BlockLattice<T, LatSet, TypePack>::mpiFullRecv(std::vector<MPI_Request>& RecvRequests, 
-std::vector<buffer_type>& RecvBuffers, const std::vector<DistributedComm>& MPIRecvs) {
-  // non-blocking recv
-  for (std::size_t i = 0; i < MPIRecvs.size(); ++i) {
-    const DistributedComm& comm = MPIRecvs[i];
-    buffer_type& buffer = RecvBuffers[i];
-    buffer.resize(comm.Cells.size() * LatSet::q);
-    MPI_Request request;
-    mpi().iRecv(buffer.data(), buffer.size(), comm.TargetRank, &request, this->BlockGeo.getBlockId());
-    RecvRequests.push_back(request);
-  }
-}
-
-
-
-template <typename T, typename LatSet, typename TypePack>
-void BlockLattice<T, LatSet, TypePack>::mpiAverIntpSet(int& reqidx, std::vector<MPI_Request>& RecvRequests,
-const std::vector<std::vector<T>>& RecvBuffers, const std::vector<DistributedComm>& MPIRecvs) {
-  // wait and set field data
-  for (std::size_t i = 0; i < MPIRecvs.size(); ++i) {
-    MPI_Wait(&RecvRequests[i + reqidx], MPI_STATUS_IGNORE);
-    const DistributedComm& comm = MPIRecvs[i];
-    const std::vector<T>& buffer = RecvBuffers[i];
-    const std::vector<std::size_t>& recvs = comm.Cells;
-    std::size_t bufidx{};
-    for (std::size_t id : recvs) {
-      flbcomm::checkCellIndex(id, this->getN(), this->getBlock().getBlockId(),
-                              comm.TargetBlockId, "mpiAverIntpSet");
-      std::array<T*, LatSet::q> CellPop = this->template getField<POP<T, LatSet::q>>().getArray(id);
-      for (unsigned int iArr = 0; iArr < LatSet::q; ++iArr) {
-        *(CellPop[iArr]) = buffer[bufidx];
-        ++bufidx;
-      }
+void BlockLattice<T, LatSet, TypePack>::unpackCrossRecv(
+  const DistributedComm& comm, const buffer_type& buffer, std::size_t offset) {
+  std::size_t bufidx = offset;
+  for (std::size_t id : comm.Cells) {
+    flbcomm::checkCellIndex(id, this->getN(), this->getBlock().getBlockId(),
+                            comm.TargetBlockId, "unpackCrossRecv");
+    std::array<T*, LatSet::q> CellPop = this->template getField<POP<T, LatSet::q>>().getArray(id);
+    for (unsigned int iArr = 0; iArr < LatSet::q; ++iArr) {
+      *(CellPop[iArr]) = buffer[bufidx];
+      ++bufidx;
     }
   }
-  reqidx += MPIRecvs.size();
 }
 
 
 template <typename T, typename LatSet, typename TypePack>
-template <unsigned int D>
+template <unsigned int D, typename buffer_type>
 void BlockLattice<T, LatSet, TypePack>::popIntp(T OmegaC, const std::vector<std::size_t>& sends, 
 const GenericArray<T>& RhoArr, const GenericArray<Vector<T, LatSet::d>>& UArr, std::size_t i, 
-std::vector<T>& buffer, std::size_t& bufidx) {
+buffer_type& buffer, std::size_t& bufidx) {
   
   T averRho = getInterpolation<D, T, LatSet::d>(RhoArr, i, sends);
   Vector<T, LatSet::d> averU = getInterpolation<D, T, LatSet::d>(UArr, i, sends);
@@ -774,6 +731,8 @@ void BlockLatticeManager<T, LatSet, TypePack>::Init() {
   _dirPlans.clear();
   _fullPlans.clear();
   _allPlans.clear();
+  _averPlans.clear();
+  _intpPlans.clear();
 #endif
   for (std::size_t i = 0; i < this->BlockGeo.getBlocks().size(); ++i) {
     BlockLats.emplace_back(this->BlockGeo.getBlock(i), Conv,
@@ -814,6 +773,8 @@ void BlockLatticeManager<T, LatSet, TypePack>::Init(
   _dirPlans.clear();
   _fullPlans.clear();
   _allPlans.clear();
+  _averPlans.clear();
+  _intpPlans.clear();
 #endif
   for (std::size_t i = 0; i < this->BlockGeo.getBlocks().size(); ++i) {
     BlockLats.emplace_back(this->BlockGeo.getBlock(i), Conv,
@@ -1089,88 +1050,14 @@ void BlockLatticeManager<T, LatSet, TypePack>::MPINormalAllCommunicate() {
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::MPIAverageCommunicate() {
-  auto& SendBuffers = _averSendBuffers;
-  auto& RecvBuffers = _averRecvBuffers;
-  SendBuffers.resize(BlockLats.size());
-  RecvBuffers.resize(BlockLats.size());
-  std::size_t iblock{};
-  // --- send data ---
-  std::vector<MPI_Request> SendRequests;
-  for (BLOCKLATTICE& blat : BlockLats) {
-    if (blat.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Sends = blat.getBlock().getCommunicator().MPIComm.AverSends;
-      SendBuffers[iblock].resize(Sends.size(), std::vector<T>{});
-      blat.mpiAverSend(SendRequests, SendBuffers[iblock], Sends);
-    }
-    ++iblock;
-  }
-  // --- receive data ---
-  iblock = 0;
-  std::vector<MPI_Request> RecvRequests;
-  for (BLOCKLATTICE& blat : BlockLats) {
-    if (blat.getBlock().getCommunicator()._NeedMPIComm) {
-      std::vector<DistributedComm>& Recvs = blat.getBlock().getCommunicator().MPIComm.AverRecvs;
-      RecvBuffers[iblock].resize(Recvs.size(), std::vector<T>{});
-      blat.mpiFullRecv(RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
-  // wait for all send requests to complete
-  MPI_Waitall(SendRequests.size(), SendRequests.data(), MPI_STATUSES_IGNORE);
-  // MPI_Waitall(RecvRequests.size(), RecvRequests.data(), MPI_STATUSES_IGNORE);
-  // --- wait and set field data ---
-  iblock = 0;
-  int reqidx{};
-  for (BLOCKLATTICE& blat : BlockLats) {
-    if (blat.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Recvs = blat.getBlock().getCommunicator().MPIComm.AverRecvs;
-      blat.mpiAverIntpSet(reqidx, RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
+  runCrossPlan(flbcomm::CrossMode::Aver,
+               static_cast<std::size_t>(getMaxLevel()));
 }
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::MPIInterpolateCommunicate() {
-  auto& SendBuffers = _intpSendBuffers;
-  auto& RecvBuffers = _intpRecvBuffers;
-  SendBuffers.resize(BlockLats.size());
-  RecvBuffers.resize(BlockLats.size());
-  std::size_t iblock{};
-  // --- send data ---
-  std::vector<MPI_Request> SendRequests;
-  for (BLOCKLATTICE& blat : BlockLats) {
-    if (blat.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Sends = blat.getBlock().getCommunicator().MPIComm.IntpSends;
-      SendBuffers[iblock].resize(Sends.size(), std::vector<T>{});
-      blat.mpiIntpSend(SendRequests, SendBuffers[iblock], Sends);
-    }
-    ++iblock;
-  }
-  // --- receive data ---
-  iblock = 0;
-  std::vector<MPI_Request> RecvRequests;
-  for (BLOCKLATTICE& blat : BlockLats) {
-    if (blat.getBlock().getCommunicator()._NeedMPIComm) {
-      std::vector<DistributedComm>& Recvs = blat.getBlock().getCommunicator().MPIComm.IntpRecvs;
-      RecvBuffers[iblock].resize(Recvs.size(), std::vector<T>{});
-      blat.mpiFullRecv(RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
-  // wait for all send requests to complete
-  MPI_Waitall(SendRequests.size(), SendRequests.data(), MPI_STATUSES_IGNORE);
-  // MPI_Waitall(RecvRequests.size(), RecvRequests.data(), MPI_STATUSES_IGNORE);
-  // --- wait and set field data ---
-  iblock = 0;
-  int reqidx{};
-  for (BLOCKLATTICE& blat : BlockLats) {
-    if (blat.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Recvs = blat.getBlock().getCommunicator().MPIComm.IntpRecvs;
-      blat.mpiAverIntpSet(reqidx, RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
+  runCrossPlan(flbcomm::CrossMode::Intp,
+               static_cast<std::size_t>(getMaxLevel()));
 }
 
 
@@ -1197,98 +1084,14 @@ void BlockLatticeManager<T, LatSet, TypePack>::MPINormalAllCommunicate(std::int6
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::MPIAverageCommunicate(std::int64_t count) {
-  auto& SendBuffers = _averSendBuffers;
-  auto& RecvBuffers = _averRecvBuffers;
-  SendBuffers.resize(BlockLats.size());
-  RecvBuffers.resize(BlockLats.size());
-  std::size_t iblock{};
-  // --- send data --- send data to lower level, deLevel+1
-  std::vector<MPI_Request> SendRequests;
-  for (BLOCKLATTICE& blat : BlockLats) {
-    const int deLevel = static_cast<int>(getMaxLevel() - blat.getLevel()) + 1;
-    if (blat.getLevel() != std::uint8_t(0)) {
-      if ((count % (static_cast<int>(std::pow(2, deLevel))) == 0) && blat.getBlock().getCommunicator()._NeedMPIComm) {
-        const std::vector<DistributedComm>& Sends = blat.getBlock().getCommunicator().MPIComm.AverSends;
-        SendBuffers[iblock].resize(Sends.size(), std::vector<T>{});
-        blat.mpiAverSend(SendRequests, SendBuffers[iblock], Sends);
-      }
-    }
-    ++iblock;
-  }
-  // --- receive data ---
-  iblock = 0;
-  std::vector<MPI_Request> RecvRequests;
-  for (BLOCKLATTICE& blat : BlockLats) {
-    const int deLevel = static_cast<int>(getMaxLevel() - blat.getLevel());
-    if ((count % (static_cast<int>(std::pow(2, deLevel))) == 0) && blat.getBlock().getCommunicator()._NeedMPIComm) {
-      std::vector<DistributedComm>& Recvs = blat.getBlock().getCommunicator().MPIComm.AverRecvs;
-      RecvBuffers[iblock].resize(Recvs.size(), std::vector<T>{});
-      blat.mpiFullRecv(RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
-  // wait for all send requests to complete
-  MPI_Waitall(SendRequests.size(), SendRequests.data(), MPI_STATUSES_IGNORE);
-  // MPI_Waitall(RecvRequests.size(), RecvRequests.data(), MPI_STATUSES_IGNORE);
-  // --- wait and set field data ---
-  iblock = 0;
-  int reqidx{};
-  for (BLOCKLATTICE& blat : BlockLats) {
-    const int deLevel = static_cast<int>(getMaxLevel() - blat.getLevel());
-    if ((count % (static_cast<int>(std::pow(2, deLevel))) == 0) && blat.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Recvs = blat.getBlock().getCommunicator().MPIComm.AverRecvs;
-      blat.mpiAverIntpSet(reqidx, RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
+  runCrossPlan(flbcomm::CrossMode::Aver,
+               flbcomm::activeDepth(count, static_cast<std::size_t>(getMaxLevel())));
 }
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::MPIInterpolateCommunicate(std::int64_t count) {
-  auto& SendBuffers = _intpSendBuffers;
-  auto& RecvBuffers = _intpRecvBuffers;
-  SendBuffers.resize(BlockLats.size());
-  RecvBuffers.resize(BlockLats.size());
-  std::size_t iblock{};
-  // --- send data --- send data to higher level, deLevel-1
-  std::vector<MPI_Request> SendRequests;
-  for (BLOCKLATTICE& blat : BlockLats) {
-    const int deLevel = static_cast<int>(getMaxLevel() - blat.getLevel()) - 1;
-    if (deLevel != -1) {
-      if ((count % (static_cast<int>(std::pow(2, deLevel))) == 0) && blat.getBlock().getCommunicator()._NeedMPIComm) {
-        const std::vector<DistributedComm>& Sends = blat.getBlock().getCommunicator().MPIComm.IntpSends;
-        SendBuffers[iblock].resize(Sends.size(), std::vector<T>{});
-        blat.mpiIntpSend(SendRequests, SendBuffers[iblock], Sends);
-      }
-    }
-    ++iblock;
-  }
-  // --- receive data ---
-  iblock = 0;
-  std::vector<MPI_Request> RecvRequests;
-  for (BLOCKLATTICE& blat : BlockLats) {
-    const int deLevel = static_cast<int>(getMaxLevel() - blat.getLevel());
-    if ((count % (static_cast<int>(std::pow(2, deLevel))) == 0) && blat.getBlock().getCommunicator()._NeedMPIComm) {
-      std::vector<DistributedComm>& Recvs = blat.getBlock().getCommunicator().MPIComm.IntpRecvs;
-      RecvBuffers[iblock].resize(Recvs.size(), std::vector<T>{});
-      blat.mpiFullRecv(RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
-  // wait for all send requests to complete
-  MPI_Waitall(SendRequests.size(), SendRequests.data(), MPI_STATUSES_IGNORE);
-  // MPI_Waitall(RecvRequests.size(), RecvRequests.data(), MPI_STATUSES_IGNORE);
-  // --- wait and set field data ---
-  iblock = 0;
-  int reqidx{};
-  for (BLOCKLATTICE& blat : BlockLats) {
-    const int deLevel = static_cast<int>(getMaxLevel() - blat.getLevel());
-    if ((count % (static_cast<int>(std::pow(2, deLevel))) == 0) && blat.getBlock().getCommunicator()._NeedMPIComm) {
-      const std::vector<DistributedComm>& Recvs = blat.getBlock().getCommunicator().MPIComm.IntpRecvs;
-      blat.mpiAverIntpSet(reqidx, RecvRequests, RecvBuffers[iblock], Recvs);
-    }
-    ++iblock;
-  }
+  runCrossPlan(flbcomm::CrossMode::Intp,
+               flbcomm::activeDepth(count, static_cast<std::size_t>(getMaxLevel())));
 }
 
 #endif
@@ -1350,6 +1153,93 @@ void BlockLatticeManager<T, LatSet, TypePack>::initFullPlan(bool all, std::size_
       }
     },
     plan);
+}
+
+// Cross-level plans.  One message per peer; the refs are keyed by the
+// (receiver block, sender block) pair and each exchange uses a fixed tag.  The
+// send and receive sides are filtered independently because Aver sends from a
+// block one level finer than its neighbour and Intp the other way round.
+template <typename T, typename LatSet, typename TypePack>
+const std::vector<DistributedComm>&
+BlockLatticeManager<T, LatSet, TypePack>::crossComms(flbcomm::CrossMode mode,
+                                                     std::size_t block, bool send) {
+  const auto& comm = BlockLats[block].getBlock().getCommunicator();
+  if (flbcomm::crossIsAver(mode)) {
+    return send ? comm.MPIComm.AverSends : comm.MPIComm.AverRecvs;
+  }
+  return send ? comm.MPIComm.IntpSends : comm.MPIComm.IntpRecvs;
+}
+
+template <typename T, typename LatSet, typename TypePack>
+void BlockLatticeManager<T, LatSet, TypePack>::initCrossPlan(flbcomm::CrossMode mode,
+                                                            std::size_t depth) {
+  const bool aver = flbcomm::crossIsAver(mode);
+  std::vector<flbcomm::CommPlan<buffer_type>>& plans = aver ? _averPlans : _intpPlans;
+  flbcomm::CommPlan<buffer_type>& plan = plans[depth];
+  const std::size_t maxLevel = static_cast<std::size_t>(getMaxLevel());
+  const int tag = flbcomm::crossTag(mode);
+  flbcomm::buildPlan<buffer_type>(
+    BlockLats.size(),
+    [&](std::size_t bi, bool send) {
+      const int deLevel = static_cast<int>(maxLevel - BlockLats[bi].getLevel());
+      if (aver) {
+        return send ? (deLevel + 1 <= static_cast<int>(depth) &&
+                       BlockLats[bi].getLevel() != 0)
+                    : (deLevel <= static_cast<int>(depth));
+      }
+      return send ? (deLevel - 1 <= static_cast<int>(depth) && deLevel != 0)
+                  : (deLevel <= static_cast<int>(depth));
+    },
+    [&](std::size_t bi, bool send, std::vector<flbcomm::CommRef>& refs) {
+      const std::vector<DistributedComm>& comms = crossComms(mode, bi, send);
+      const int self = BlockLats[bi].getBlock().getBlockId();
+      for (std::size_t ci = 0; ci < comms.size(); ++ci) {
+        const int peerBlock = comms[ci].TargetBlockId;
+        const int receiver = send ? peerBlock : self;
+        const int sender = send ? self : peerBlock;
+        refs.push_back(flbcomm::CommRef{
+          bi, ci, 0, comms[ci].TargetRank, tag,
+          flbcomm::LinkKey{receiver, sender, 0, 0},
+          send ? BlockLats[bi].crossSendSize(comms[ci])
+               : BlockLats[bi].crossRecvSize(comms[ci])});
+      }
+    },
+    plan);
+}
+
+template <typename T, typename LatSet, typename TypePack>
+flbcomm::CommPlan<typename BlockLatticeManager<T, LatSet, TypePack>::buffer_type>&
+BlockLatticeManager<T, LatSet, TypePack>::crossPlanFor(flbcomm::CrossMode mode,
+                                                       std::size_t depth) {
+  const bool aver = flbcomm::crossIsAver(mode);
+  std::vector<flbcomm::CommPlan<buffer_type>>& plans = aver ? _averPlans : _intpPlans;
+  const std::size_t maxDepth = static_cast<std::size_t>(getMaxLevel());
+  if (depth > maxDepth) depth = maxDepth;
+  if (plans.size() <= depth) plans.resize(depth + 1);
+  flbcomm::CommPlan<buffer_type>& plan = plans[depth];
+  if (!plan.Ready) initCrossPlan(mode, depth);
+  return plan;
+}
+
+template <typename T, typename LatSet, typename TypePack>
+void BlockLatticeManager<T, LatSet, TypePack>::runCrossPlan(flbcomm::CrossMode mode,
+                                                            std::size_t depth) {
+  flbcomm::CommPlan<buffer_type>& plan = crossPlanFor(mode, depth);
+  const bool aver = flbcomm::crossIsAver(mode);
+  flbcomm::runPlan(
+    plan,
+    [&](const flbcomm::CommRef& r, buffer_type& buffer, std::size_t offset) {
+      const auto& comms = crossComms(mode, r.Block, true);
+      if (aver) {
+        BlockLats[r.Block].packAverSend(comms[r.Comm], buffer, offset);
+      } else {
+        BlockLats[r.Block].packIntpSend(comms[r.Comm], buffer, offset);
+      }
+    },
+    [&](const flbcomm::CommRef& r, const buffer_type& buffer, std::size_t offset) {
+      const auto& comms = crossComms(mode, r.Block, false);
+      BlockLats[r.Block].unpackCrossRecv(comms[r.Comm], buffer, offset);
+    });
 }
 
 // Post a plan: pack every ref into its peer's buffer, one message per peer,

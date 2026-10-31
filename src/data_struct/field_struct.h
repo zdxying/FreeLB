@@ -86,22 +86,22 @@ class BlockField : public FieldType {
   template <typename buffer_type>
   void unpackRecv(std::size_t commIdx, const buffer_type& buffer, std::size_t offset, bool all);
 
-  // send data for mpi average communication
+  // Elements this block contributes to a cross-level message.
+  std::size_t crossSendSize(const DistributedComm& comm) const {
+    return flbcomm::crossSendElements(comm.Cells.size(), Dim, array_dim);
+  }
+  std::size_t crossRecvSize(const DistributedComm& comm) const {
+    return flbcomm::crossRecvElements(comm.Cells.size(), array_dim);
+  }
+
   // Aver (Coarse == true) and Intp (Coarse == false) pack the same layout with
   // a different per-cell conversion.
   template <bool Coarse, typename buffer_type>
-  void mpiAverIntpSend(std::vector<MPI_Request>& SendRequests,
-    std::vector<buffer_type>& SendBuffers, const std::vector<DistributedComm>& MPISends);
-  
-  // recv data for mpi communication
+  void packCrossSend(const DistributedComm& comm, buffer_type& buffer,
+                     std::size_t offset);
   template <typename buffer_type>
-  void mpiRecv(std::vector<MPI_Request>& RecvRequests, 
-    std::vector<buffer_type>& RecvBuffers, const std::vector<DistributedComm>& MPIRecvs);
-
-  // set data for mpi communication
-  template <typename buffer_type>
-  void mpiSet(int& reqidx, std::vector<MPI_Request>& RecvRequests,
-    const std::vector<buffer_type>& RecvBuffers, const std::vector<DistributedComm>& MPIRecvs);
+  void unpackCrossRecv(const DistributedComm& comm, const buffer_type& buffer,
+                       std::size_t offset);
 #endif
 
   // copy assignment operator
@@ -149,15 +149,19 @@ class BlockFieldManager {
   // (count) overloads use the lower entries, the unfiltered calls the last.
   std::vector<flbcomm::CommPlan<buffer_type>> _normalPlans;
   std::vector<flbcomm::CommPlan<buffer_type>> _allPlans;
-  // Scratch buffers for the cross-level Aver/Intp exchanges; reused across
-  // calls.  The per-comm message layout is unchanged.
-  std::vector<std::vector<std::vector<typename FieldType::value_type>>> _averSendBuffers;
-  std::vector<std::vector<std::vector<typename FieldType::value_type>>> _averRecvBuffers;
-  std::vector<std::vector<std::vector<typename FieldType::value_type>>> _intpSendBuffers;
-  std::vector<std::vector<std::vector<typename FieldType::value_type>>> _intpRecvBuffers;
+  // Cross-level Aver/Intp plans, one entry per active depth.
+  std::vector<flbcomm::CommPlan<buffer_type>> _averPlans;
+  std::vector<flbcomm::CommPlan<buffer_type>> _intpPlans;
+  std::vector<flbcomm::CommPlan<buffer_type>> _allAverPlans;
+  std::vector<flbcomm::CommPlan<buffer_type>> _allIntpPlans;
   flbcomm::CommPlan<buffer_type>& planFor(bool all, std::size_t depth);
+  flbcomm::CommPlan<buffer_type>& crossPlanFor(flbcomm::CrossMode mode, std::size_t depth);
   void initFieldPlan(bool all, std::size_t depth);
+  void initCrossPlan(flbcomm::CrossMode mode, std::size_t depth);
   void runFieldPlan(flbcomm::CommPlan<buffer_type>& plan, bool all);
+  void runCrossPlan(flbcomm::CrossMode mode, std::size_t depth);
+  const std::vector<DistributedComm>& crossComms(flbcomm::CrossMode mode,
+                                                 std::size_t block, bool send);
   // Split form used by PostNormalCommunicate() / FinishNormalCommunicate() and
   // the All variants.  The request vectors stay alive between the two calls.
   void postFieldPlan(flbcomm::CommPlan<buffer_type>& plan, bool all,
@@ -174,6 +178,10 @@ class BlockFieldManager {
   void resetCommPlans() {
     _normalPlans.clear();
     _allPlans.clear();
+    _averPlans.clear();
+    _intpPlans.clear();
+    _allAverPlans.clear();
+    _allIntpPlans.clear();
     _normalSendRequests.clear();
     _normalRecvRequests.clear();
     _allSendRequests.clear();
@@ -344,11 +352,6 @@ class BlockFieldManager {
   void AllMPIIntpCommunicate(std::int64_t count);
 
  private:
-  // Shared driver for Aver (Coarse == true) and Intp (Coarse == false);
-  // count < 0 means "no level filter".
-  template <bool Coarse, bool All>
-  void runAverIntpPlan(std::int64_t count);
-
  public:
 #endif
 

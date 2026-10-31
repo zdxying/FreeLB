@@ -632,8 +632,8 @@ void Interpolation(ArrayType& Arr, const ArrayType& nArr,
   }
 }
 
-template <typename FloatType, unsigned int Dim, typename ArrayType>
-void Interpolation(std::vector<typename ArrayType::value_type>& Buffer, std::size_t& Bidx, 
+template <typename FloatType, unsigned int Dim, typename ArrayType, typename BufferType>
+void Interpolation(BufferType& Buffer, std::size_t& Bidx, 
 ArrayType& Arr, const std::vector<std::size_t>& Sends, std::size_t& idx) {
   if constexpr (Dim == 2) {
     Buffer[Bidx++] = getInterpolation<0, FloatType, Dim>(Arr, idx     , Sends);
