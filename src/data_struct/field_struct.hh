@@ -23,6 +23,8 @@
 #pragma once
 
 #include "data_struct/field_struct.h"
+// shared plan post/wait/unpack runner
+#include "parallel/plan_runner.h"
 
 
 // BlockField
@@ -740,40 +742,24 @@ template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::postFieldPlan(
   flbcomm::CommPlan<buffer_type>& plan, bool all,
   std::vector<MPI_Request>& sendRequests, std::vector<MPI_Request>& recvRequests) {
-  sendRequests.resize(plan.Send.size());
-  recvRequests.resize(plan.Recv.size());
-  for (std::size_t g = 0; g < plan.Send.size(); ++g) {
-    flbcomm::CommGroup<buffer_type>& group = plan.Send[g];
-    for (const flbcomm::CommRef& r : group.Refs) {
-      _Fields[r.Block].packSend(r.Comm, group.Buffer, r.Offset, all);
-    }
-    mpi().iSend(group.Buffer.data(), static_cast<int>(group.Buffer.size()),
-                group.TargetRank, &sendRequests[g], group.Tag);
-  }
-  for (std::size_t g = 0; g < plan.Recv.size(); ++g) {
-    flbcomm::CommGroup<buffer_type>& group = plan.Recv[g];
-    mpi().iRecv(group.Buffer.data(), static_cast<int>(group.Buffer.size()),
-                group.TargetRank, &recvRequests[g], group.Tag);
-  }
+  flbcomm::postPlan(
+    plan, sendRequests, recvRequests,
+    [&](const flbcomm::CommRef& r, buffer_type& buffer, std::size_t offset) {
+      _Fields[r.Block].packSend(r.Comm, buffer, offset, all);
+    });
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::finishFieldPlan(
   flbcomm::CommPlan<buffer_type>& plan, bool all,
   std::vector<MPI_Request>& sendRequests, std::vector<MPI_Request>& recvRequests) {
-  if (!sendRequests.empty()) {
-    MPI_Waitall(static_cast<int>(sendRequests.size()), sendRequests.data(),
-                MPI_STATUSES_IGNORE);
-  }
-  for (std::size_t g = 0; g < plan.Recv.size(); ++g) {
-    const flbcomm::CommGroup<buffer_type>& group = plan.Recv[g];
-    MPI_Wait(&recvRequests[g], MPI_STATUS_IGNORE);
-    for (const flbcomm::CommRef& r : group.Refs) {
-      _Fields[r.Block].unpackRecv(r.Comm, group.Buffer, r.Offset, all);
-    }
-  }
+  flbcomm::waitSends(sendRequests);
+  flbcomm::finishRecvs(
+    plan, recvRequests,
+    [&](const flbcomm::CommRef& r, const buffer_type& buffer, std::size_t offset) {
+      _Fields[r.Block].unpackRecv(r.Comm, buffer, offset, all);
+    });
   sendRequests.clear();
-  recvRequests.clear();
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>

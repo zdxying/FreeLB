@@ -28,6 +28,8 @@
 #include "data_struct/block_lattice.h"
 // Equilibrium / equilibrium::SecondOrder used below (MPI refinement path)
 #include "lbm/equilibrium.h"
+// shared plan post/wait/unpack runner (lattice, field and hidden steps)
+#include "parallel/plan_runner.h"
 
 #ifdef MPI_ENABLED
 template <typename T, typename LatSet, typename TypePack>
@@ -1391,42 +1393,24 @@ void BlockLatticeManager<T, LatSet, TypePack>::initFullPlan(bool all, std::size_
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::runPlan(
   flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode) {
-  std::vector<MPI_Request> SendRequests(plan.Send.size());
-  std::vector<MPI_Request> RecvRequests(plan.Recv.size());
-  for (std::size_t g = 0; g < plan.Send.size(); ++g) {
-    flbcomm::CommGroup<buffer_type>& group = plan.Send[g];
-    for (const flbcomm::CommRef& r : group.Refs) {
+  flbcomm::runPlan(
+    plan,
+    [&](const flbcomm::CommRef& r, buffer_type& buffer, std::size_t offset) {
       if (Mode == flbcomm::CommMode::Partial) {
-        BlockLats[r.Block].packNormalSend(r.Comm, group.Buffer, r.Offset);
+        BlockLats[r.Block].packNormalSend(r.Comm, buffer, offset);
       } else {
-        BlockLats[r.Block].packFullSend(r.Comm, group.Buffer, r.Offset,
+        BlockLats[r.Block].packFullSend(r.Comm, buffer, offset,
                                         Mode == flbcomm::CommMode::All);
       }
-    }
-    mpi().iSend(group.Buffer.data(), static_cast<int>(group.Buffer.size()),
-                group.TargetRank, &SendRequests[g], group.Tag);
-  }
-  for (std::size_t g = 0; g < plan.Recv.size(); ++g) {
-    flbcomm::CommGroup<buffer_type>& group = plan.Recv[g];
-    mpi().iRecv(group.Buffer.data(), static_cast<int>(group.Buffer.size()),
-                group.TargetRank, &RecvRequests[g], group.Tag);
-  }
-  if (!SendRequests.empty()) {
-    MPI_Waitall(static_cast<int>(SendRequests.size()), SendRequests.data(),
-                MPI_STATUSES_IGNORE);
-  }
-  for (std::size_t g = 0; g < plan.Recv.size(); ++g) {
-    const flbcomm::CommGroup<buffer_type>& group = plan.Recv[g];
-    MPI_Wait(&RecvRequests[g], MPI_STATUS_IGNORE);
-    for (const flbcomm::CommRef& r : group.Refs) {
+    },
+    [&](const flbcomm::CommRef& r, const buffer_type& buffer, std::size_t offset) {
       if (Mode == flbcomm::CommMode::Partial) {
-        BlockLats[r.Block].unpackNormalRecv(r.Comm, group.Buffer, r.Offset);
+        BlockLats[r.Block].unpackNormalRecv(r.Comm, buffer, offset);
       } else {
-        BlockLats[r.Block].unpackFullRecv(r.Comm, group.Buffer, r.Offset,
+        BlockLats[r.Block].unpackFullRecv(r.Comm, buffer, offset,
                                           Mode == flbcomm::CommMode::All);
       }
-    }
-  }
+    });
 }
 #endif
 

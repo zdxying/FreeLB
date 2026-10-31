@@ -101,6 +101,7 @@ struct CommGroup {
 // per communicator.
 template <typename buffer_type>
 struct CommPlan {
+  using BufferType = buffer_type;
   std::vector<CommGroup<buffer_type>> Send;
   std::vector<CommGroup<buffer_type>> Recv;
   bool Ready = false;
