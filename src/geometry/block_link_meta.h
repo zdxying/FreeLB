@@ -29,6 +29,7 @@
 
 #include "geometry/basic_geometry.h"
 #include "parallel/communicator.h"
+#include "parallel/link_key.h"
 
 namespace flbgeo {
 
@@ -47,27 +48,18 @@ struct SameLevelLink {
   LinkKind Kind{LinkKind::Face};
   std::uint16_t Index{};
   NbrDirection Direction{NbrDirection::NONE};
-  std::uint64_t Order{};
+  flbcomm::LinkKey Order{};
   std::vector<std::size_t> Recv;
   std::vector<std::size_t> PeerSend;
 };
 
-inline std::uint64_t mixLinkKey(std::uint64_t x) {
-  // splitmix64 finalizer: small block/link keys must not collapse into
-  // neighbouring sort keys.
-  x += 0x9e3779b97f4a7c15ull;
-  x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
-  x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
-  return x ^ (x >> 31);
-}
-
-inline std::uint64_t linkOrder(int receiver, int sender, LinkKind kind,
-                               std::uint16_t index) {
-  std::uint64_t h = mixLinkKey(static_cast<std::uint64_t>(receiver));
-  h ^= mixLinkKey(static_cast<std::uint64_t>(sender) + 0x517cc1b727220a95ull);
-  h ^= mixLinkKey((static_cast<std::uint64_t>(kind) << 32) |
-                  static_cast<std::uint32_t>(index));
-  return mixLinkKey(h);
+// Both ends call this with the receiver as `receiver`, so the key is identical
+// without exchanging it.  The four fields keep the order exact: two distinct
+// links can never compare equal, unlike a hash.
+inline flbcomm::LinkKey linkOrder(int receiver, int sender, LinkKind kind,
+                                  std::uint16_t index) {
+  return flbcomm::LinkKey{receiver, sender, static_cast<std::uint16_t>(kind),
+                          index};
 }
 
 // Enumerate the directional links from `self` (receiver) to `nbr` (sender).

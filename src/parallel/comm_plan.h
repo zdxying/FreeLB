@@ -30,6 +30,8 @@
 #include <string>
 #include <vector>
 
+#include "parallel/link_key.h"
+
 namespace flbcomm {
 
 // Which communicator set an exchange uses.  Partial is the direction-filtered
@@ -79,9 +81,9 @@ struct CommRef {
   std::size_t Offset{};
   int Rank{};  // target rank for sends, source rank for receives
   int Tag{};
-  // Packing order inside the group.  The builder picks a key that both sides
-  // can derive from the geometry alone; the refs of a group are sorted by it.
-  std::uint64_t Order{};
+  // Total order inside the group.  The builder picks a key that both sides can
+  // derive from the geometry alone; the refs of a group are sorted by it.
+  LinkKey Order{};
   // Elements this ref contributes to its group buffer.  The engine uses it to
   // compute offsets; managers no longer pass a size lambda to buildGroups().
   std::size_t Size{};

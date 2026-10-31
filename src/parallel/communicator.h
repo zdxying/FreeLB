@@ -26,6 +26,7 @@
 
 #include "utils/nbr_direction.h"
 #include "parallel/mpi_manager.h"
+#include "parallel/link_key.h"
 #include "utils/alias.h"
 // getIntpWeight<T, Dim>() interpolation weights (also used by data_struct/field.h)
 #include "data_struct/interpolation.h"
@@ -514,11 +515,11 @@ struct DistributedComm {
   // Stable order of this link inside a coalesced plan.  The sender and the
   // receiver derive it from the receiver's block ids and link kind/index, so
   // the refs can be packed in the same order without exchanging it.
-  std::uint64_t Order;
+  flbcomm::LinkKey Order{};
 
-  DistributedComm(int rank, int blockid) : TargetRank(rank), TargetBlockId(blockid), Direction(NbrDirection::NONE), Tag(0), Order(0) {}
+  DistributedComm(int rank, int blockid) : TargetRank(rank), TargetBlockId(blockid), Direction(NbrDirection::NONE), Tag(0) {}
   DistributedComm(int rank, int blockid, int tag) : 
-  TargetRank(rank), TargetBlockId(blockid), Direction(NbrDirection::NONE), Tag(tag), Order(0) {}
+  TargetRank(rank), TargetBlockId(blockid), Direction(NbrDirection::NONE), Tag(tag) {}
 };
 
 // a simple collection of SharedComm for one block

@@ -698,11 +698,11 @@ void BlockFieldManager<FieldType, FloatType, Dim>::initFieldPlan(bool all,
       for (std::size_t ci = 0; ci < comms.size(); ++ci) {
         const int peerBlock = comms[ci].TargetBlockId;
         const int tag = TagBase + (send ? peerBlock : self);
-        const std::uint64_t receiver = send ? peerBlock : self;
-        const std::uint64_t sender = send ? self : peerBlock;
+        const int receiver = send ? peerBlock : self;
+        const int sender = send ? self : peerBlock;
         refs.push_back(flbcomm::CommRef{
           bi, ci, 0, comms[ci].TargetRank, tag,
-          (receiver << 32) | (sender & 0xffffffffu),
+          flbcomm::LinkKey{receiver, sender, 0, 0},
           comms[ci].Cells.size() * FieldType::array_dim});
       }
     },
