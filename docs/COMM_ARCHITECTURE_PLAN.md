@@ -164,6 +164,11 @@ runPlan() / hidden             pack → Isend/Irecv → wait → unpack
 
 实施状态：1/2/3/5/6 已实施；4 只做了 buffer 复用（去掉每次调用的三层 vector 分配），Aver/Intp 仍逐 comm 发消息，尚未按 peer 合并。
 
+测量（2026-10-31，i7-11800H / 16 线程，OpenMPI，`OMP_NUM_THREADS=4 mpirun --bind-to none -np 4`，3 次中位数）：
+
+- hidden 2D，120² / 10×10，300 步，full，构建不带 `_HIDDEN_PROFILE`：P1 前 `eb63358` 12.31 MLUPS（10.83–13.37），P1 后 21.34 MLUPS（19.51–21.68），约 +73%。收益主要来自 hidden 两半碰撞的 block 级并行，pack/unpack 也参与了，但未拆分归因。
+- plain 2D，同配置、500 步：partial 24.38 → 24.44，full 20.69 → 19.91，all 22.32 → 20.10 MLUPS。没有稳定收益，full/all 略慢；小 plan 的并行/等待开销抵消了 recv-first 与共享拷贝重叠。不能声称 plain 提升。
+
 1. **recv 先 post，再 pack**：`runPlan` 和 hidden 都改；先 post 全部 `Irecv`，再打包发送。
 2. **pack/unpack 按 group 并行**：group 之间 buffer 不相交，可做 OpenMP；group 内保持串行。
 3. **plain 路径做共享拷贝与 MPI 的重叠**：post recv → 共享拷贝 → wait；hidden 路径把两个碰撞半段改成 block 级并行。

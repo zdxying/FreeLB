@@ -34,6 +34,12 @@
 
 namespace flbcomm {
 
+// Parallel packing/unpacking pays off only when there is real work per group.
+// Small plans (one peer, or a few hundred cells) are faster serially because
+// the OpenMP region and the wait-all cost more than they save.
+inline constexpr int kParallelMinGroups = 2;
+inline constexpr std::size_t kParallelMinElements = 2048;
+
 // Post every receive of a plan.  Receives go first so the peers can make
 // progress while this rank is still packing its sends.
 template <typename Plan>
@@ -53,14 +59,21 @@ template <typename Plan, typename PackFn>
 void postSends(Plan& plan, std::vector<MPI_Request>& sendRequests, PackFn&& pack) {
   sendRequests.resize(plan.Send.size());
   const int groups = static_cast<int>(plan.Send.size());
-#ifdef _OPENMP
-#pragma omp parallel for num_threads(Thread_Num) schedule(static)
-#endif
-  for (int g = 0; g < groups; ++g) {
+  std::size_t total = 0;
+  for (const auto& group : plan.Send) total += group.Buffer.size();
+  auto packGroup = [&](int g) {
     auto& group = plan.Send[g];
     for (const CommRef& ref : group.Refs) {
       pack(ref, group.Buffer, ref.Offset);
     }
+  };
+  if (groups >= kParallelMinGroups && total >= kParallelMinElements) {
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(Thread_Num) schedule(static)
+#endif
+    for (int g = 0; g < groups; ++g) packGroup(g);
+  } else {
+    for (int g = 0; g < groups; ++g) packGroup(g);
   }
   for (std::size_t g = 0; g < plan.Send.size(); ++g) {
     auto& group = plan.Send[g];
@@ -87,22 +100,37 @@ inline void waitSends(std::vector<MPI_Request>& sendRequests) {
   }
 }
 
-// Wait for all receives, then unpack the groups in parallel.  MPI waits stay
-// outside the parallel region; only disjoint buffer reads/writes run inside it.
+// Wait for the receives and unpack them.  For small plans, keep the old
+// per-group wait so the first group can be unpacked before the last arrives;
+// for larger plans, wait all and unpack the groups in parallel.  MPI waits
+// stay outside the parallel region.
 template <typename Plan, typename UnpackFn>
 void finishRecvs(Plan& plan, std::vector<MPI_Request>& recvRequests, UnpackFn&& unpack) {
-  if (!recvRequests.empty()) {
-    MPI_Waitall(static_cast<int>(recvRequests.size()), recvRequests.data(),
-                MPI_STATUSES_IGNORE);
-  }
   const int groups = static_cast<int>(plan.Recv.size());
+  std::size_t total = 0;
+  for (const auto& group : plan.Recv) total += group.Buffer.size();
+  const bool parallel = groups >= kParallelMinGroups && total >= kParallelMinElements;
+  if (parallel) {
+    if (!recvRequests.empty()) {
+      MPI_Waitall(static_cast<int>(recvRequests.size()), recvRequests.data(),
+                  MPI_STATUSES_IGNORE);
+    }
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(Thread_Num) schedule(static)
 #endif
-  for (int g = 0; g < groups; ++g) {
-    const auto& group = plan.Recv[g];
-    for (const CommRef& ref : group.Refs) {
-      unpack(ref, group.Buffer, ref.Offset);
+    for (int g = 0; g < groups; ++g) {
+      const auto& group = plan.Recv[g];
+      for (const CommRef& ref : group.Refs) {
+        unpack(ref, group.Buffer, ref.Offset);
+      }
+    }
+  } else {
+    for (int g = 0; g < groups; ++g) {
+      MPI_Wait(&recvRequests[g], MPI_STATUS_IGNORE);
+      const auto& group = plan.Recv[g];
+      for (const CommRef& ref : group.Refs) {
+        unpack(ref, group.Buffer, ref.Offset);
+      }
     }
   }
   recvRequests.clear();
