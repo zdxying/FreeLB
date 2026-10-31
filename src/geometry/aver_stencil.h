@@ -24,8 +24,7 @@
 // (InitMPIAverComm) paths, in 2D and 3D.  Before this header the two paths --
 // and the two MPI sides -- enumerated the averaging support independently, in
 // two different coordinate frames, and for block pairs whose intersection is
-// not a whole multiple of the level ratio the lengths did not agree at all
-// (docs/INTP_COMM_OVERFLOW_BUG.md §15.2).
+// not a whole multiple of the level ratio the lengths did not agree at all.
 //
 // The rule:
 //   the support is intersection(coarse FULL block, fine base block), counted

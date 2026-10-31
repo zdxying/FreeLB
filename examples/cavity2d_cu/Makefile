@@ -34,7 +34,7 @@ FLAGS += --expt-relaxed-constexpr
 # ---------------------------------------------------------------------------
 # FP16 POP storage (FP32 compute): traffic halves, ~2x MLUPS.
 # NOTE: FP16 is only verified on the register-resident path; the baseline
-# PopRef path produces NaN with FP16 storage (see docs/FP16_PLAN.md).
+# PopRef path produces NaN with FP16 storage.
 FP16 ?= 0
 ifeq ($(FP16),1)
 FLAGS += -DFREELB_POP_FP16

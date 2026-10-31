@@ -216,7 +216,7 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
   // (cudev::DirectPop streams from global memory, cudev::RegPop keeps the q
   // populations in registers for the duration of the dynamics).  The block size
   // is derived from the strategy: the register footprint wants a multiple of the
-  // warp size rather than THREADS_PER_BLOCK.  See docs/CELL_POLICY_PLAN.md.
+  // warp size rather than THREADS_PER_BLOCK.
   template <typename CELLDYNAMICS, typename CELLTYPE, typename ArrayType>
   void CuDevApplyCellDynamics(ArrayType& flagarr);
 
@@ -273,7 +273,6 @@ __global__ void CuDevStreamKernel(cudev::BlockLattice<T, LatSet, TypePack>* bloc
 // whether the populations stream from global memory (DirectPop) or stay in
 // registers for the whole dynamics (RegPop).  Cell::flush() is a no-op under
 // DirectPop, which is what allows the unconditional call below.
-// See docs/CELL_POLICY_PLAN.md.
 template <typename T, typename LatSet, typename TypePack, typename CELLTYPE,
           typename CELLDYNAMICS, typename ArrayType>
 __global__ void CuDevApplyCellDynamicsKernel(
@@ -446,7 +445,7 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
 
   // Forwards to BlockLattice::CuDevApplyCellDynamics, threading CELLTYPE (the
   // cell the task selector was built around) through so that the POP storage
-  // strategy reaches the kernel.  See docs/CELL_POLICY_PLAN.md.
+  // strategy reaches the kernel.
   template <typename CELLDYNAMICS, typename CELLTYPE, typename FieldType>
   void CuDevApplyCellDynamics(BlockFieldManager<FieldType, T, LatSet::d>& BFM);
 

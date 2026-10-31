@@ -8,8 +8,7 @@
 // and on two ranks, and require the per-block checksums to match exactly.
 //
 // The geometry is deliberately not refblock's: that one produces blocks with a
-// 22-row extent whose Intp list used to run one row past the end (see
-// docs/INTP_COMM_OVERFLOW_BUG.md), so it would only test the bounds check.
+// 22-row extent that exercise the bounds check, so it would only test that.
 // Here every block is square-ish and the refined region is inset, which keeps
 // the target on "does the exchange move the right values".
 //
@@ -23,9 +22,9 @@
 // recv lists from two different enumerations of "the coarse cells that take
 // part" (lengths 264 vs 65 coarse units for the block-0/block-2 pair), the
 // posted buffer sizes disagreed and the run hung in the following barrier.
-// Both sides now enumerate one shared stencil set (src/geometry/intp_stencil.h)
+// Both sides enumerate one shared stencil set (src/geometry/intp_stencil.h)
 // and the pair invariant send == recv * (4 in 2D / 8 in 3D) holds by
-// construction; see docs/INTP_COMM_OVERFLOW_BUG.md §14.
+// construction.
 //
 // Built with mpic++ (see Makefile).  The parent re-launches itself with
 // MPI_Comm_spawn, the same way plain_comm_mpi and checkpoint_decomp do.

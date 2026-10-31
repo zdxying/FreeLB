@@ -134,8 +134,7 @@ void buildGroups(std::vector<CommRef>& refs, SizeFn&& size,
 // `AddtoSharedIntpComm`) and the consumer writes through them unconditionally,
 // so a list that reaches past the end of its block used to corrupt the heap of
 // whatever allocation happened to follow.  Report it instead: the index is
-// wrong, not the data, and silently skipping it would hide a real geometry bug
-// (see docs/INTP_COMM_OVERFLOW_BUG.md).
+// wrong, not the data, and silently skipping it would hide a real geometry bug.
 inline void checkCellIndex(std::size_t id, std::size_t n, int blockId, int peerBlockId,
                            const char* what) {
   if (id < n) return;

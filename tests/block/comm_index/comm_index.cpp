@@ -6,7 +6,7 @@
 // +1 in each direction to reach the extra interpolation source.  When the
 // refined block's base is clipped by the domain edge, that +1 lands on row or
 // column N of the block: the old index addressed whatever allocation followed,
-// so the exchange silently corrupted the heap (docs/INTP_COMM_OVERFLOW_BUG.md).
+// so the exchange silently corrupted the heap.
 //
 // This target enumerates geometries and asserts that no list stores such an
 // index.  It does not run an exchange -- an out-of-range index is wrong on its
@@ -96,7 +96,7 @@ static Verdict scanBlock(const BLOCK& b, const GEO& geo, std::size_t kSrc) {
 // same stencil set, i.e. recv == send / kSrc, and every coarse source must
 // stay inside the coarse block and every fine target inside the fine block.
 // Both lists are produced by intp::BuildStencil, so a violation means the
-// enumeration itself broke (docs/INTP_COMM_OVERFLOW_BUG.md §14).
+// enumeration itself broke.
 static Verdict scanMPIIntp(const BlockGeometry2D<T>& geo) {
   Verdict v;
   const std::size_t kSrc = flbcomm::AverSrcNum(2);

@@ -851,8 +851,7 @@ void BlockGeometry2D<T>::InitMPIIntpComm(BlockGeometryHelper2D<T> &GeoHelper) {
         Recvs.reserve(1024);
         AllRecvs.reserve(1024);
         // both sides enumerate the same stencil set from the same two base
-        // blocks (intp::BuildStencil), so recv == send / 4 by construction;
-        // see docs/INTP_COMM_OVERFLOW_BUG.md §14
+        // blocks (intp::BuildStencil), so recv == send / 4 by construction.
         intp::BuildStencil<2>(block.getBaseBlock(), nbaseblock,
                                 block.getOverlap(), block.getOverlap(),
                                 nullptr, nullptr, &Recvs);
@@ -907,8 +906,7 @@ const BasicBlock<T, 2>& baseblock_extx, Block2D<T>& block, Block2D<T> *nblock){
   // The support enumeration lives in aver::BuildAverStencil: one definition
   // shared with the MPI path, so both sides of a cross-level exchange mean
   // the same thing by "the fine cells that take part" -- including for block
-  // pairs whose intersection is not a whole multiple of the level ratio
-  // (docs/INTP_COMM_OVERFLOW_BUG.md §15.2).
+  // pairs whose intersection is not a whole multiple of the level ratio.
   std::vector<std::size_t>& SendRecvs = comm.SendRecvCells;
   SendRecvs.reserve(1024);
   aver::BuildAverStencil<2>(block.getBaseBlock(), nblock->getBaseBlock(), block.getOverlap(),
@@ -922,8 +920,8 @@ void BlockGeometry2D<T>::AddtoSharedIntpComm(std::vector<SharedComm> &Comms, Blo
   SharedComm &comm = Comms.back();
   // The stencil enumeration lives in intp::BuildStencil: one definition
   // shared with the MPI path, so both sides of a cross-level exchange mean
-  // the same thing by "the coarse cells that take part" (see
-  // docs/INTP_COMM_OVERFLOW_BUG.md §14 and the header for the layouts).
+  // the same thing by "the coarse cells that take part" (see the header for
+  // the layouts).
   std::vector<std::size_t>& SendRecvs = comm.SendRecvCells;
   SendRecvs.reserve(1024);
   intp::BuildStencil<2>(block.getBaseBlock(), nblock->getBaseBlock(), block.getOverlap(),

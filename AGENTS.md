@@ -6,7 +6,7 @@ Pre-2026 code is the reference for *structure and terminology*; do not modernize
 
 **Before touching `src/`, read `docs/ARCHITECTURE.md`** (layering, data model,
 module map, build, CUDA mirror). This file holds only what the code will not
-tell you: how to decide, what fails silently, what must pass.
+tell you: the process (§1, §5), what fails silently, what must pass.
 
 ## 1. How to work
 
@@ -24,7 +24,7 @@ tell you: how to decide, what fails silently, what must pass.
 - Code, comments and commit messages in English; answer the author in the
   language of the question. Do not translate the existing Chinese docs.
 - Done means: exercised by a real run (not just compiled), the §3 row run, new
-  behaviour covered by a test or checksum, and invalidated comments/docs updated.
+  behaviour covered by a test or checksum, comments updated, stale docs reported.
 - If this file or a doc disagrees with the code, the code wins for local style;
   report the mismatch instead of choosing silently.
 - No bare `MPI_Barrier` "to be safe": it synchronises without taking part in matching.
@@ -50,23 +50,22 @@ branch on `Thread_Num`). Comments explain *why*; new modules get their own names
   trap are at the top of `examples/cavity2d_cu/Makefile`.
 
 **MPI**
-- A comm plan dies when what it indexes is rebuilt: every
-  `BlockLatticeManager::Init` overload and every `BlockFieldManager` rebuild must
-  reset it for *every* depth, or a missed site reads stale block indices (silent
-  corruption, not a crash). Call sites: `docs/ARCHITECTURE.md` §2.
+- A comm plan dies when what it indexes is rebuilt: every rebuild must reset it for
+  *every* depth, else stale block indices are read (silent corruption, not a crash).
+  Rebuild rule: `docs/ARCHITECTURE.md` §2.
 - Send buffers must outlive `MPI_Waitall`; the plan owns them for that reason.
 - `MPI_ENABLED` must pair with `mpic++`, not `g++`. `MPI_RANK(x)` expands to an
-  early `return` (void only); use `IF_MPI_RANK` in `main`.
+  early `return` (void only); use `IF_MPI_RANK` in `main` (`utils/mpi_macros.h:46`).
 
 **CUDA**
 - `copyToDevice()` does not push container rotation state: after `normalize()`
-  (checkpoint load, swap, remap) call `refreshDeviceObject()`.
+  (checkpoint load, swap, remap) call `refreshDeviceObject()` (`io/checkpoint.hh` `loadOneBlock()`).
 - `check_cuda_status()` is called around memcpy/malloc in the existing code; a launch
   path needs `cudaGetLastError()` at its end, a timed one `cudaDeviceSynchronize()` too.
 
 **IO**
-- `;` starts a comment only at the start of a line; an inline `;` is not stripped and
-  becomes part of the value. A new key uses `getValueOr` so older `.ini` files still run.
+- `;` starts a comment only at line start (`io/ini_reader.h` `iniReader`); an inline `;` is
+  not stripped and becomes part of the value. New keys use `getValueOr` so older `.ini` files still run.
 - Write a checkpoint only at a quiescent point (comms finished, before the next
   `Stream()`); a restart assumes the same parameters and block set.
 
@@ -82,11 +81,11 @@ is the verdict. Categories: `block`, `cuda`, `feature`, `io`, `regression`.
 | `src/` (not CUDA/MPI/IO) | `make test-cpu`, or `make test` with a GPU; quote the summary line, never a fixed count |
 | `src/parallel`, MPI paths | above + `block/plain_comm_mpi`, `block/refblock`, `block/amr_comm`, `block/comm_index`, `block/checkpoint_decomp`, `feature/hidden_comm`, `block/normal_comm_correctness` |
 | numerics, boundaries, equilibrium | above + `regression/cavity2d`, checksum change explained |
-| `InitComm()` / `SharedComm` cell lists | above + `block/normal_comm_correctness --strict`; the defect it guards is unfixed, so `--strict` is red by construction — record the count and say so |
+| `InitComm()` / `SharedComm` cell lists | above + `block/normal_comm_correctness --strict`; red by construction — record the count; defect: `docs/INTP_COMM_OVERFLOW_BUG.md` |
 | CUDA, FP16, containers | `make test` all green (`--no-cuda` without a GPU) + the manual FP16 run |
 | checkpoint / restart | `feature/checkpoint`, `block/checkpoint_decomp`, `cuda/checkpoint` |
 | headers, includes | `tools/check_headers.sh` |
-| `make.mk`, xcore, `tools/cse` | root `make`, then an example with and without xcore |
+| `make.mk`, xcore (optional pool allocator), `tools/cse` | root `make`, then an example with and without xcore |
 
 Missing tool? Run what you can, say which row was not met; never downgrade a gate
 silently.
@@ -101,23 +100,30 @@ silently.
   against a `float`-typed `T`.
 - A scheme arithmetic change needs a per-configuration checksum against the
   pre-change tree, not one aggregate.
-- Performance claims need the machine, the command and MLUPS before/after;
-  neutral is a valid result.
+- Performance claims need the machine, the command and MLUPS (million lattice
+  updates per second) before/after; neutral is a valid result.
 
 ## 5. Docs and commits
 
-- `docs/ARCHITECTURE.md` — the present: layering, data model, module map, build,
-  CUDA mirror. Fix it in the same commit whenever code contradicts it.
-- `docs/<TOPIC>_PLAN.md` — a decision: status/date/target on line 3, the choice,
-  its evidence, an explicit rejected-and-why section. A defect or todo lives in
-  the doc that owns the topic; there is no global TODO.
-- New material names its exit condition in its first sentence: the commit, test
-  or measurement that will make it obsolete. Otherwise it is a changelog entry,
-  which belongs in the commit message.
-- A doc states the present, not its own history. Editing it is when you prune: a
-  completed fix shrinks to one line (commit + guard). Past ~400 lines, prune first.
-- README is user-facing, not a changelog; fix a claim your change invalidates in
-  the same commit. No new `*.md` for a one-off task.
+- **Architecture, not implementation**: the invariant, the boundary, the reason. Mechanism
+  lives in the code. A paragraph that needs the source
+  to parse is implementation detail — keep the pointer.
+- **Docs are for humans**: readability is the first requirement; being parseable by an agent
+  is not.
+- **References go one way**: docs point to code (file, symbol, test); code comments never
+  point to `docs/`. A comment carries its own reason.
+- `docs/ARCHITECTURE.md` — the present: layering, data model, module map, build, CUDA
+  mirror. It must stay faithful to the architecture.
+- `docs/<TOPIC>_PLAN.md` — a decision: status/date/target on line 3, the choice, its
+  evidence, an explicit rejected-and-why section. A defect or todo lives in the doc that
+  owns the topic; there is no global TODO.
+- **A code change does not edit `docs/`.** Report the stale claim; the main agent decides
+  whether to land it and a doc-scoped agent writes it. Code comments are part of the code.
+- A doc states the present, not its history — git carries the changelog. New material names
+  its exit condition in its first sentence: the commit, test or measurement that will make
+  it obsolete. Editing a doc is when you prune; past ~400 lines, prune first.
+- README is user-facing, not a changelog; fix a claim your change invalidates in the same
+  commit. No new `*.md` for a one-off task.
 
 Commit: `[type] area: imperative summary` (lowercase, no trailing period), then
 bullets of why/what/how, then `Verified: <command> (<counts>)`. `type` follows the

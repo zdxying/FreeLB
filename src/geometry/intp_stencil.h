@@ -23,8 +23,7 @@
 // interpolation", shared by the local (SharedComm / AddtoSharedIntpComm) and
 // the MPI (InitMPIIntpComm) paths, in 2D and 3D.  Before this header the two
 // paths enumerated the stencils independently and the two MPI sides disagreed
-// on the set -- send length != recv length, the exchange deadlocked
-// (docs/INTP_COMM_OVERFLOW_BUG.md §14).
+// on the set -- send length != recv length, the exchange deadlocked.
 //
 // The rule, matching the rows of getIntpWeight<D>():
 //   the support is intersection(fine full block, coarse base block), counted
