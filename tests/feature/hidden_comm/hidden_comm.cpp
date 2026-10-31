@@ -156,12 +156,15 @@ struct Sim {
       updateField();
       VelFM->PostNormalCommunicate();
       Lattice->Stream();
-      Lattice->template ApplyCellDynamicsWithHiddenComm<NSTask>(*FlagFM);
+      Lattice->template ApplyCellDynamicsWithHiddenComm<
+        NSTask, flbcomm::CommMode::Full>(*FlagFM);
       VelFM->FinishNormalCommunicate();
     } else {
       Lattice->Stream();
       if constexpr (M == Mode::Partial) {
-        Lattice->template ApplyCellDynamicsWithHiddenComm<NSTask>(*FlagFM);
+        // Partial is deliberately explicit: the default is Full.
+        Lattice->template ApplyCellDynamicsWithHiddenComm<
+          NSTask, flbcomm::CommMode::Partial>(*FlagFM);
       } else if constexpr (M == Mode::Full) {
         Lattice->template ApplyCellDynamicsWithHiddenComm<
           NSTask, flbcomm::CommMode::Full>(*FlagFM);
@@ -179,7 +182,7 @@ struct Sim {
       VelFM->NormalCommunicate();
       Lattice->Stream();
       Lattice->template ApplyCellDynamics<NSTask>(*FlagFM);
-      Lattice->NormalCommunicate();
+      Lattice->NormalFullCommunicate();
     } else {
       Lattice->Stream();
       Lattice->template ApplyCellDynamics<NSTask>(*FlagFM);

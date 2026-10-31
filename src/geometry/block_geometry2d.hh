@@ -181,9 +181,12 @@ template <typename T>
 void BlockGeometry2D<T>::Init(BlockGeometryHelper2D<T> &GeoHelper) {
   ;
   _Blocks.clear();
-  // create blocks from GeoHelper
+  // create blocks from GeoHelper.  Overlap comes from the helper, not from the
+  // refinement level: the two used to disagree (level != 0 -> 2 here, helper
+  // overlap in the constructor), which shifted every ghost-cell index after a
+  // rebuild (docs/INTP_COMM_OVERFLOW_BUG.md §17.2).
   for (BasicBlock<T, 2> *baseblock : GeoHelper.getBasicBlocks()) {
-    int overlap = (baseblock->getLevel() != std::uint8_t(0)) ? 2 : 1;
+    int overlap = _overlap;
     _Blocks.emplace_back(*baseblock, overlap);
   }
   BuildBlockIndexMap();
@@ -581,9 +584,11 @@ BlockGeometry2D<T>::BlockGeometry2D(BlockGeometryHelper2D<T> &GeoHelper,
 std::vector<BasicBlock<T, 2>>& BasicBlocks)
     : BasicBlock<T, 2>(GeoHelper), _BaseBlock(GeoHelper.getBaseBlock()), 
       _overlap(GeoHelper.getOverlap()), _MaxLevel(GeoHelper.getMaxLevel()) {
-  // create blocks from GeoHelper
+  // This geometry is the helper's copy used for MPI direction setup.  It must
+  // use the same overlap as the local blocks; the old level rule here disagreed
+  // with the local constructor and shifted every ghost-cell index.
   for (BasicBlock<T, 2>& baseblock : BasicBlocks) {
-    int overlap = (baseblock.getLevel() != std::uint8_t(0)) ? 2 : 1;
+    int overlap = _overlap;
     _Blocks.emplace_back(baseblock, overlap);
   }
   BuildBlockIndexMap();

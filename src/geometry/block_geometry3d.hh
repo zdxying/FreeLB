@@ -265,9 +265,11 @@ void BlockGeometry3D<T>::Init(BlockGeometryHelper3D<T> &GeoHelper) {
   ;
   _Blocks.clear();
   _BasicBlocks.clear();
-  // create blocks from GeoHelper
+  // create blocks from GeoHelper.  Overlap comes from the helper, not from the
+  // refinement level: the constructor and Init must use the same rule, or a
+  // rebuild shifts every ghost-cell index (docs/INTP_COMM_OVERFLOW_BUG.md §17.2).
   for (BasicBlock<T, 3> *baseblock : GeoHelper.getBasicBlocks()) {
-    int overlap = (baseblock->getLevel() != std::uint8_t(0)) ? 2 : 1;
+    int overlap = _overlap;
     _Blocks.emplace_back(*baseblock, overlap);
     _BasicBlocks.emplace_back(*baseblock);
   }

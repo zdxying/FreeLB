@@ -254,7 +254,7 @@ int main(int argc, char* argv[]) {
 
     // hidden comm
     NSLattice.Stream();
-    NSLattice.ApplyCellDynamicsWithHiddenComm<NSTask>(FlagFM);
+    NSLattice.ApplyCellDynamicsWithHiddenComm<NSTask, flbcomm::CommMode::Full>(FlagFM);
     //
 
     // BM.Apply(MainLoopTimer());

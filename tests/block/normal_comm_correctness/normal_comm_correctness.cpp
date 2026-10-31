@@ -115,7 +115,10 @@ struct Sim {
       Lattice->template ApplyCellDynamics<NSTask>(*FlagFM);
       Lattice->NormalCommunicate();
     } else {
-      Lattice->template ApplyCellDynamicsWithHiddenComm<NSTask>(*FlagFM);
+      // This target compares the partial-based hidden step with the partial
+      // plain step; the default is Full, so Partial must be explicit here.
+      Lattice->template ApplyCellDynamicsWithHiddenComm<
+        NSTask, flbcomm::CommMode::Partial>(*FlagFM);
     }
   }
 

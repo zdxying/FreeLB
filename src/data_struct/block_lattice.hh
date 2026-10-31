@@ -1440,6 +1440,18 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
   const BlockFieldManager<FieldType, T, LatSet::d>& BFM) {
 
   #ifdef MPI_ENABLED
+  // Partial + refined blocks is not a supported combination: the level filter
+  // and the cross-level halos are outside what the 2D same-level evidence
+  // covers (docs/PARTIAL_COMM_PLAN.md §5).  The plain NormalCommunicate(count)
+  // path stays available for the amr_comm diagnostic; this guard only closes
+  // the hidden path, which has no count overload and therefore cannot sub-cycle.
+  if constexpr (Mode == flbcomm::CommMode::Partial) {
+    if (this->getMaxLevel() > 0) {
+      std::cerr << "[hidden comm] Partial is not supported on refined blocks; "
+                   "use CommMode::Full or CommMode::All.\n";
+      std::exit(1);
+    }
+  }
   // Pick the plan that matches the requested exchange.  The three plans differ
   // only in the cell lists and message sizes; the schedule below is the same.
   // The hidden step is never level-filtered, so it always uses the deepest
