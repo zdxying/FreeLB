@@ -509,8 +509,8 @@ struct DistributedComm {
   int TargetBlockId;
   // neighbor direction
   NbrDirection Direction;
-  // MPI tag: a small exchange constant for planned same-level links; the
-  // Aver/Intp paths still use TargetBlockId.
+  // Unused by the plan builders, which take their tags from the flbcomm
+  // constants; kept on the geometry-side construction interface.
   int Tag;
   // Stable order of this link inside a coalesced plan.  The sender and the
   // receiver derive it from the receiver's block ids and link kind/index, so

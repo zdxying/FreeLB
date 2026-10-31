@@ -1286,11 +1286,7 @@ void BlockGeometryHelper2D<T>::LoadBalancing(int ProcessNum) {
 
 template <typename T>
 void BlockGeometryHelper2D<T>::SetupMPINbrs() {
-  int maxBlockId = -1;
-  for (const BasicBlock<T, 2>& block : getAllBasicBlocks()) {
-    if (block.getBlockId() > maxBlockId) maxBlockId = block.getBlockId();
-  }
-  flbcomm::checkTagBudget(maxBlockId, mpi().getTagUpperBound());
+  flbcomm::checkTagBudget(mpi().getTagUpperBound());
   _MPIBlockNbrs.clear();
   _MPIBlockNbrs.resize(getAllBasicBlocks().size(), std::vector<std::pair<int, int>>{});
   for (std::size_t iRank = 0; iRank < getAllBlockIndices().size(); ++iRank) {
