@@ -1,6 +1,6 @@
 # 通信架构评审：MPI、OpenMP 与混合模式
 
-状态：步骤 0/1/2 与 P1 已实施（`ba22f02`、`2e859f6`、`0cc16d9`、`eb63358`，P1 为本次提交）；normal/all plan 的 runner/builder 已统一；P1 的 recv-first、并行 pack/unpack、plain 重叠、hidden 碰撞并行、barrier 清理和 hybrid 已落地；Aver/Intp 只做了 buffer 复用，仍未计划化｜日期：2026-10-31｜目标：记录同层通信的现状、瓶颈与剩余改进顺序；跨层 Aver/Intp 只做对照，不取代 `PARTIAL_COMM_PLAN.md` / `INTP_COMM_OVERFLOW_BUG.md`
+状态：步骤 0/1/2 与 P1 已实施（`ba22f02`、`2e859f6`、`0cc16d9`、`eb63358`、`4430d78`、`19d0818`）；normal/all plan 的 runner/builder 已统一；§11 的 Order 精确化与 tag 收口已批准，按四个提交落地；Aver/Intp 当前只做了 buffer 复用，计划化见 §11｜日期：2026-11-01｜目标：记录同层通信的现状、瓶颈与剩余改进顺序；跨层 Aver/Intp 只做对照，不取代 `PARTIAL_COMM_PLAN.md` / `INTP_COMM_OVERFLOW_BUG.md`
 
 > 退出条件：§7 的 P0/P1 项落地并由 §10 的测试覆盖后，本文压缩为 `docs/ARCHITECTURE.md` §2 的一段现状说明；在那之前，本文是通信改动的决策依据。
 
@@ -122,7 +122,7 @@ runPlan() / hidden             pack → Isend/Irecv → wait → unpack
 
 - **构建层没有一等入口 [代码]**：`make mpi` 只设 `CXXC := mpic++` 和 `-DMPI_ENABLED`（`make.mk:151-153`），`make omp` 只加 `-fopenmp`（`:147-148`）。示例要么在 Makefile 里写死 `-fopenmp`（如 `cazsAref2d`、`cazsblock2d`），要么根本不开 OpenMP（如 `cavity2d`）。`make mpi omp` 会让两个 target 各自触发一次 `all`，最后一次构建的 flag 集合取决于目标顺序，不能可靠地得到两者叠加。
 - **执行层是阶段式串行 [代码]**：plain 路径是 `OpenMP 共享拷贝 → 隐式 barrier → 串行 pack → Isend/Irecv → Waitall → 串行 unpack`。OpenMP 只加速第一段和碰撞，MPI 的打包/解包在单线程里，两段没有重叠。
-- **hidden 路径在混合构建下反而更差 [代码]**：`ApplyCellDynamicsWithHiddenComm` 的 manager 循环和两个碰撞半段都没有 OMP pragma（`block_lattice.hh:1454-1498`），只有 3a（同 rank 邻居的共享内存拷贝，`:1514-1531`）有。`cavity2d` 在 `-fopenmp + -DMPI_ENABLED` 下碰撞退化为单线程；纯 OpenMP 构建走 `#else` 的普通 `ApplyCellDynamics`，反而能按 block 并行。这是"开了 MPI 反而丢掉 OpenMP"的路径。
+- **hidden 路径的 OpenMP 已补齐 [代码]**：`4430d78` 把 manager 循环和两个碰撞半段改成 block 级并行，3a（同 rank 邻居的共享内存拷贝）原本就是并行的；`_HIDDEN_PROFILE` 构建仍保持串行，让计时可以归因。剩余成本主要在 pack/unpack。
 - **线程级别**：如上，`MPI_Init` 而非 `MPI_Init_thread`。当前没有在 parallel region 里调 MPI，所以不会立刻出错；但这是隐式契约，后续若把打包移进 OMP 区就会踩到。
 - **barrier 与 OpenMP 隐式 barrier 叠加 [代码][推断]**：每个带 count 的交换先结束一个 OMP 区域，再进 `mpi().barrier()`，再开始串行计划。AMR 一步多个交换时，同步开销会比纯 MPI 或纯 OpenMP 都高；具体量级未测。
 
@@ -134,7 +134,7 @@ runPlan() / hidden             pack → Isend/Irecv → wait → unpack
 - **Full**：语义闭合，payload 约为 Partial 的 2.8–3.2 倍（§2.2 实测），隐藏路径要与 plain 逐位一致只能用这个模式。
 - **All**：在 Full 基础上扩大空间范围，用于后处理要读更宽 halo 的场景；本地和 MPI 两侧都维护 `AllComm/AllMPIComm`。
 
-**默认值问题 [代码]**：`ApplyCellDynamicsWithHiddenComm` 的模板默认是 `CommMode::Partial`（`block_lattice.h:500`），`examples/cavity2d/cavity2d.cpp:253` 正是不带 Mode 的调用。文档给出的 hidden 一致性组合是 `hidden + Full`；默认值把调用者推向未验证组合。非 MPI 构建会回落到普通 `ApplyCellDynamics`（`block_lattice.hh:1553-1557`），所以这只影响 MPI 构建。
+**默认值 [代码]**：`ApplyCellDynamicsWithHiddenComm` 的模板默认已在 `ba22f02` 改为 `CommMode::Full`；旧默认 `Partial` 会把调用者推向未验证组合（条件见 `PARTIAL_COMM_PLAN.md`）。非 MPI 构建会回落到普通 `ApplyCellDynamics`（`block_lattice.hh` 的 hidden 入口），所以这只影响 MPI 构建。
 
 **跨层 Aver/Intp 与同层设计不一致 [代码]**：lattice 的 `MPIAverageCommunicate/MPIInterpolateCommunicate` 每次调用分配 `vector<vector<vector<T>>>`（`block_lattice.hh:1091-1094`、`:1135-1138`），每条 comm 一条消息，没有按 peer 合并，也没有缓存 plan；field 的 `runAverIntpPlan` 同样每次分配（`field_struct.hh:831-834`）。这部分权重低，但它是"同层设计没有推广到跨级"的直接证据。
 
@@ -162,7 +162,7 @@ runPlan() / hidden             pack → Isend/Irecv → wait → unpack
 
 ### P1：效率
 
-实施状态：1/2/3/5/6 已实施；4 只做了 buffer 复用（去掉每次调用的三层 vector 分配），Aver/Intp 仍逐 comm 发消息，尚未按 peer 合并。
+实施状态：1/2/3/5/6 已实施；4 只做了 buffer 复用（`4430d78`），按 peer 合并的计划化见 §11。
 
 测量（2026-10-31，i7-11800H / 16 线程，OpenMPI，`OMP_NUM_THREADS=4 mpirun --bind-to none -np 4`，3 次中位数）：
 
@@ -224,3 +224,45 @@ tests/run_tests.sh --no-cuda
 - `block/checkpoint_decomp`、`feature/checkpoint`：计划重建后仍能重启。
 
 性能复测用 `benchmarks/hidden_comm/2d`（`-D_HIDDEN_PROFILE`）与 `benchmarks/plain_comm/2d`，记录机器、命令和 MLUPS；neutral 也是有效结果。
+
+## 11. Order 精确化与 tag 收口（2026-11-01 批准）
+
+状态：已批准，按 §11.3 的四个提交依次落地｜目标：删除 Dir 排序键的哈希碰撞面，并让 block id 只出现在排序键、不再出现在 MPI tag 里。
+
+> 退出条件：§11.3 的四个提交全部落地、`make test-cpu` 全绿且 `regression/cavity2d` checksum 不变后，本节压缩为 `docs/ARCHITECTURE.md` §2 的一段现状说明。
+
+### 11.1 Order 的表示：4 字段 LinkKey
+
+- 决定：`Order` 改为 `flbcomm::LinkKey{Receiver, Sender, Kind, Index}`，按字段字典序比较；新增 `src/parallel/link_key.h`。
+- 理由：排序只在建 plan 时做一次，比较成本无关紧要；精确全序删除了“两个 link 哈希碰撞后 `std::sort` 在两端排出不同次序、静默交换 halo”这一类失败模式。排序键仍由两端从几何独立推出。
+- 否决：
+  - 保留 splitmix64 hash：收益只是免去位宽假设，而该假设已由 tag 检查强制；代价是一个静默错误面。
+  - 64 位精确打包（receiver/sender 各 14 bit）：改动更小，但把排序键和 `FieldTagBase` 的位宽约束绑定；4 字段不依赖任何上限。
+- 数值影响：排序只决定消息内 link 的字节布局，不改变格子到格子的映射；`regression/cavity2d` 的 checksum 必须保持不变，变了就是映射写错。
+
+### 11.2 tag 策略：常量 + per-manager 基址
+
+tag 只需在同一 communicator、同一对 rank、同时在途的消息之间唯一。同层交换已经是“每 peer 一条消息 + 常量 tag”；本节把同一规则推广到 field normal/all 与跨层 Aver/Intp。
+
+- 固定槽位：`DirTag/FullTag/AllTag/AverTag/IntpTag/AllAverTag/AllIntpTag`。
+- field plan：每个 `BlockFieldManager` 构造时从 `allocateFieldTagBase()` 取一个基址，normal/all 用基址 +0/+1；不再用 `FieldTagBase + blockId`。
+- 跨层 Aver/Intp：按 peer 合并成一条消息，复用 `buildPlan`/`plan_runner`，tag 用固定槽位。
+- 前提：所有 rank 以相同顺序构造相同的 field manager 集合。违反时 tag 不匹配会挂起或报错，不会静默错数据。
+- 否决：保留 block id tag（block id 位数与 tag 空间耦合，且两个 field manager 并发时会撞 tag）；为每个子系统 `MPI_Comm_dup`（额外 communicator 生命周期，收益不抵成本）。
+- 结果：`checkTagBudget()` 退化为只校验 `MPI_TAG_UB` 能容纳预留区间，block id 不再参与 tag。
+
+### 11.3 改动分解
+
+| 提交 | 内容 | 主要文件 |
+| --- | --- | --- |
+| 1 | `LinkKey` 替换 hash；Full/All/Field 用 `{receiver, sender, 0, 0}` | `parallel/link_key.h`（新增）、`comm_plan.h`、`communicator.h`、`block_link_meta.h`、`block_lattice.hh`、`field_struct.hh` |
+| 2 | field plan 改用 per-manager tag 基址 | `comm_plan.h`、`field_struct.h/hh` |
+| 3 | Aver/Intp 计划化：按 peer 合并、常量 tag、offset pack/unpack | `comm_plan.h`、`block_lattice.h/hh`、`field_struct.h/hh` |
+| 4 | 收缩 `checkTagBudget()`，删除 block-id 检查 | `comm_plan.h`、`block_geometry2d.hh`、`block_geometry3d.hh` |
+
+### 11.4 验收
+
+- 每个提交跑 `make test-cpu`；涉及 `src/parallel` 的提交另跑 `block/plain_comm_mpi`、`block/refblock`、`block/amr_comm`、`block/comm_index`、`block/checkpoint_decomp`、`feature/hidden_comm`、`block/normal_comm_correctness`。
+- `regression/cavity2d` checksum 必须不变（排序与 tag 改动不改变数值）。
+- `tools/check_headers.sh` 退出 0；新增头文件纳入检查。
+- Phase 3 用 `block/amr_comm` 的 `aver-count`/`intp-count` 覆盖过滤条件边界。
