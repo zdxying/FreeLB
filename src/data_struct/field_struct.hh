@@ -688,15 +688,11 @@ void BlockFieldManager<FieldType, FloatType, Dim>::initFieldPlan(bool all,
   // the 32767 MPI only guarantees as a minimum for MPI_TAG_UB.  The geometry
   // setup checks this bound; raise FieldTagBase only together with that check.
   static constexpr int TagBase = flbcomm::FieldTagBase;
-  auto collect = [&](bool send) {
-    std::vector<flbcomm::CommRef> refs;
-    for (std::size_t bi = 0; bi < _Fields.size(); ++bi) {
-      // Only blocks within `depth` of the finest level: the level-filtered
-      // (count) overloads exchange a subset, the unfiltered ones everything.
-      if (static_cast<std::size_t>(_BlockGeo.getMaxLevel() -
-                                   _Fields[bi].getBlock().getLevel()) > depth) {
-        continue;
-      }
+  flbcomm::CommPlan<buffer_type>& plan = all ? _allPlans[depth] : _normalPlans[depth];
+  flbcomm::buildPlan<buffer_type>(
+    _Fields.size(), static_cast<std::size_t>(_BlockGeo.getMaxLevel()), depth,
+    [&](std::size_t bi) { return _Fields[bi].getBlock().getLevel(); },
+    [&](std::size_t bi, bool send, std::vector<flbcomm::CommRef>& refs) {
       const std::vector<DistributedComm>& comms = commsOf(bi, send);
       const int self = _Fields[bi].getBlock().getBlockId();
       for (std::size_t ci = 0; ci < comms.size(); ++ci) {
@@ -704,24 +700,13 @@ void BlockFieldManager<FieldType, FloatType, Dim>::initFieldPlan(bool all,
         const int tag = TagBase + (send ? peerBlock : self);
         const std::uint64_t receiver = send ? peerBlock : self;
         const std::uint64_t sender = send ? self : peerBlock;
-        refs.push_back(flbcomm::CommRef{bi, ci, 0, comms[ci].TargetRank, tag,
-                                        (receiver << 32) | (sender & 0xffffffffu)});
+        refs.push_back(flbcomm::CommRef{
+          bi, ci, 0, comms[ci].TargetRank, tag,
+          (receiver << 32) | (sender & 0xffffffffu),
+          comms[ci].Cells.size() * FieldType::array_dim});
       }
-    }
-    return refs;
-  };
-  std::vector<flbcomm::CommRef> sendRefs = collect(true);
-  std::vector<flbcomm::CommRef> recvRefs = collect(false);
-  flbcomm::CommPlan<buffer_type>& plan = all ? _allPlans[depth] : _normalPlans[depth];
-  flbcomm::buildGroups(
-    sendRefs, [&](const flbcomm::CommRef& r) {
-      return commsOf(r.Block, true)[r.Comm].Cells.size() * FieldType::array_dim;
-    }, plan.Send);
-  flbcomm::buildGroups(
-    recvRefs, [&](const flbcomm::CommRef& r) {
-      return commsOf(r.Block, false)[r.Comm].Cells.size() * FieldType::array_dim;
-    }, plan.Recv);
-  plan.Ready = true;
+    },
+    plan);
 }
 
 // Same lazy per-depth lookup as the lattice: grow the vector up to `depth` on

@@ -1310,36 +1310,22 @@ void BlockLatticeManager<T, LatSet, TypePack>::MPIInterpolateCommunicate(std::in
 // so it no longer depends on a global link counter.
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::initDirPlan(std::size_t depth) {
-  // Only blocks within `depth` of the finest level take part; depth == maxLevel
-  // is the unfiltered exchange.
-  auto collect = [&](bool send) {
-    std::vector<flbcomm::CommRef> refs;
-    for (std::size_t bi = 0; bi < BlockLats.size(); ++bi) {
-      if (static_cast<std::size_t>(getMaxLevel() - BlockLats[bi].getLevel()) > depth) {
-        continue;
-      }
+  flbcomm::CommPlan<buffer_type>& plan = _dirPlans[depth];
+  flbcomm::buildPlan<buffer_type>(
+    BlockLats.size(), static_cast<std::size_t>(getMaxLevel()), depth,
+    [&](std::size_t bi) { return BlockLats[bi].getLevel(); },
+    [&](std::size_t bi, bool send, std::vector<flbcomm::CommRef>& refs) {
       const std::vector<DistributedComm>& comms =
         send ? BlockLats[bi].getBlock().getCommunicator().DirSends
              : BlockLats[bi].getBlock().getCommunicator().DirRecvs;
       for (std::size_t ci = 0; ci < comms.size(); ++ci) {
-        refs.push_back(flbcomm::CommRef{bi, ci, 0, comms[ci].TargetRank, flbcomm::DirTag,
-                                        comms[ci].Order});
+        refs.push_back(flbcomm::CommRef{
+          bi, ci, 0, comms[ci].TargetRank, flbcomm::DirTag, comms[ci].Order,
+          send ? BlockLats[bi].normalSendSize(ci)
+               : BlockLats[bi].normalRecvSize(ci)});
       }
-    }
-    return refs;
-  };
-  std::vector<flbcomm::CommRef> sendRefs = collect(true);
-  std::vector<flbcomm::CommRef> recvRefs = collect(false);
-  flbcomm::CommPlan<buffer_type>& plan = _dirPlans[depth];
-  flbcomm::buildGroups(
-    sendRefs, [&](const flbcomm::CommRef& r) {
-      return BlockLats[r.Block].normalSendSize(r.Comm);
-    }, plan.Send);
-  flbcomm::buildGroups(
-    recvRefs, [&](const flbcomm::CommRef& r) {
-      return BlockLats[r.Block].normalRecvSize(r.Comm);
-    }, plan.Recv);
-  plan.Ready = true;
+    },
+    plan);
 }
 
 // Build the coalesced plan for MPINormalFullCommunicate() (all == false) or
@@ -1349,12 +1335,11 @@ void BlockLatticeManager<T, LatSet, TypePack>::initDirPlan(std::size_t depth) {
 // or AllTag), so it does not depend on block ids or a link counter.
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::initFullPlan(bool all, std::size_t depth) {
-  auto collect = [&](bool send) {
-    std::vector<flbcomm::CommRef> refs;
-    for (std::size_t bi = 0; bi < BlockLats.size(); ++bi) {
-      if (static_cast<std::size_t>(getMaxLevel() - BlockLats[bi].getLevel()) > depth) {
-        continue;
-      }
+  flbcomm::CommPlan<buffer_type>& plan = all ? _allPlans[depth] : _fullPlans[depth];
+  flbcomm::buildPlan<buffer_type>(
+    BlockLats.size(), static_cast<std::size_t>(getMaxLevel()), depth,
+    [&](std::size_t bi) { return BlockLats[bi].getLevel(); },
+    [&](std::size_t bi, bool send, std::vector<flbcomm::CommRef>& refs) {
       const std::vector<DistributedComm>& comms =
         all ? (send ? BlockLats[bi].getBlock().getCommunicator().AllMPIComm.Sends
                     : BlockLats[bi].getBlock().getCommunicator().AllMPIComm.Recvs)
@@ -1366,24 +1351,14 @@ void BlockLatticeManager<T, LatSet, TypePack>::initFullPlan(bool all, std::size_
         const int peerBlock = comms[ci].TargetBlockId;
         const std::uint64_t receiver = send ? peerBlock : self;
         const std::uint64_t sender = send ? self : peerBlock;
-        refs.push_back(flbcomm::CommRef{bi, ci, 0, comms[ci].TargetRank, tag,
-                                        (receiver << 32) | (sender & 0xffffffffu)});
+        refs.push_back(flbcomm::CommRef{
+          bi, ci, 0, comms[ci].TargetRank, tag,
+          (receiver << 32) | (sender & 0xffffffffu),
+          send ? BlockLats[bi].fullSendSize(ci, all)
+               : BlockLats[bi].fullRecvSize(ci, all)});
       }
-    }
-    return refs;
-  };
-  std::vector<flbcomm::CommRef> sendRefs = collect(true);
-  std::vector<flbcomm::CommRef> recvRefs = collect(false);
-  flbcomm::CommPlan<buffer_type>& plan = all ? _allPlans[depth] : _fullPlans[depth];
-  flbcomm::buildGroups(
-    sendRefs, [&](const flbcomm::CommRef& r) {
-      return BlockLats[r.Block].fullSendSize(r.Comm, all);
-    }, plan.Send);
-  flbcomm::buildGroups(
-    recvRefs, [&](const flbcomm::CommRef& r) {
-      return BlockLats[r.Block].fullRecvSize(r.Comm, all);
-    }, plan.Recv);
-  plan.Ready = true;
+    },
+    plan);
 }
 
 // Post a plan: pack every ref into its peer's buffer, one message per peer,

@@ -1,6 +1,6 @@
 # 通信架构评审：MPI、OpenMP 与混合模式
 
-状态：步骤 0/1 已实施（`ba22f02`、`2e859f6`）；步骤 2 只抽出 plan post/wait/unpack 执行器，builder 与 Aver/Intp 未统一｜日期：2026-10-31｜目标：记录同层通信的现状、瓶颈与剩余改进顺序；跨层 Aver/Intp 只做对照，不取代 `PARTIAL_COMM_PLAN.md` / `INTP_COMM_OVERFLOW_BUG.md`
+状态：步骤 0/1/2 已实施（`ba22f02`、`2e859f6`、`0cc16d9`、本提交）；normal/all plan 的 runner 与 builder 已统一，Aver/Intp 仍未计划化｜日期：2026-10-31｜目标：记录同层通信的现状、瓶颈与剩余改进顺序；跨层 Aver/Intp 只做对照，不取代 `PARTIAL_COMM_PLAN.md` / `INTP_COMM_OVERFLOW_BUG.md`
 
 > 退出条件：§7 的 P0/P1 项落地并由 §10 的测试覆盖后，本文压缩为 `docs/ARCHITECTURE.md` §2 的一段现状说明；在那之前，本文是通信改动的决策依据。
 
@@ -95,7 +95,7 @@ runPlan() / hidden             pack → Isend/Irecv → wait → unpack
 ### 2.4 可维护性
 
 - **tag 命名空间 [代码]**：lattice 已收敛到 `comm_plan.h` 的 `DirTag/FullTag/AllTag`，并检查 `MPI_TAG_UB`；field normal 仍用 `FieldTagBase + block id`，field Aver/Intp 仍用裸 block id。后两者尚未纳入同一分配器，当前依赖同步完成；跨栈并发前必须收口。
-- **plan 生命周期与重建规则必须两栈一致**：`postPlan/waitSends/finishRecvs/runPlan` 已抽到 `parallel/plan_runner.h`，lattice 的 `runPlan` 与 field 的 `postFieldPlan/finishFieldPlan` 共用；但 `initDirPlan/initFullPlan` 与 `initFieldPlan` 仍是两份 builder，Aver/Intp 仍未计划化。buffer 归 plan、所有 depth 在 Init 时清空，是两栈共同的不变量（§1）。
+- **plan 生命周期与重建规则必须两栈一致**：`postPlan/waitSends/finishRecvs/runPlan` 已抽到 `parallel/plan_runner.h`，lattice 的 `runPlan` 与 field 的 `postFieldPlan/finishFieldPlan` 共用；`initDirPlan/initFullPlan/initFieldPlan` 已收敛到 `flbcomm::buildPlan`，manager 只提供每 block 的 `CommRef` 描述。Aver/Intp 仍未计划化。buffer 归 plan、所有 depth 在 Init 时清空，是两栈共同的不变量（§1）。
 - **几何与构造顺序只能有一个事实来源**：overlap 已在 `ba22f02` 统一为 helper 的 `_overlap`；全局 `_BlockGeometry2D/3D` 已删除。`BlockLattice` 构造缓存 Direction，仍要求 `InitMPIComm()` 先于 `BlockLatticeManager` 构造（`block_lattice.hh:100-113`），靠 `BlockGeometry2D(GeoHelper)` 构造函数末尾的 `InitAllMPIComm` 保证，没有类型或断言保护。`SingleBlock_OMP` 从未被构建定义，cell 级路径不可达；同层交换另有 periodic 的 `LatticeCommSet`（`periodic_boundary.h:301-321`，`:198` 注明不支持 MPI）和 hidden 调度两个入口。
 
 ## 3. OpenMP / 共享内存模式
@@ -146,7 +146,7 @@ runPlan() / hidden             pack → Isend/Irecv → wait → unpack
 2. **下一步的收益主要在"搬数据"而不是"发消息"**：pack/unpack、共享拷贝、unpack 的串行化是实测成本的大头。
 3. **OpenMP 设计与 MPI 设计没有对齐**：block 级并行在"多 block/rank"时够用，在"少 block/rank"时失效；cell 级路径不可达；通信本身没有并行化。
 4. **tag 空间与全局 helper geometry 已在步骤 1 处理**：Dir/Full/All 用常量 tag + receiver-derived Order，helper 只保留 BasicBlock/邻居表；剩余可扩展性风险是 field tag 分离、每字段一套消息和 barrier。
-5. **可维护性风险集中在剩余的重复**：plan post/wait/unpack 已共用，但 `initDirPlan/initFullPlan/initFieldPlan` 仍是两份 builder，Aver/Intp 未计划化，periodic/hidden 仍是独立入口。
+5. **可维护性风险集中在剩余的重复**：plan post/wait/unpack 和 normal/all builder 已共用；剩余是 Aver/Intp 未计划化、periodic/hidden 仍是独立入口。
 
 ## 7. 建议与优先级
 
@@ -171,7 +171,7 @@ runPlan() / hidden             pack → Isend/Irecv → wait → unpack
 
 ### P2：可维护性
 
-1. **合并 lattice 与 field 的 plan 引擎**：一个 `CommPlan` 构建器，参数是"link 提供者 + pack/unpack + 顺序键 + tag 策略"。验收：`make test-cpu`，`block/plain_comm_mpi`、`block/amr_comm`、`feature/hidden_comm` 通过，`regression/cavity2d` 无 checksum 变化。
+1. **合并 lattice 与 field 的 plan 引擎**：normal/all 已实施——`flbcomm::buildPlan` 负责 depth 过滤、分组、offset 和 buffer sizing，manager 只提供每 block 的 `CommRef`（含收/发侧的 tag/order/size 策略）；Aver/Intp 仍未计划化。验收：`make test-cpu`，`block/plain_comm_mpi`、`block/amr_comm`、`feature/hidden_comm` 通过，`regression/cavity2d` 无 checksum 变化。
 2. **抽出唯一的 active-set 判定**：`isActive(level, count, role)`，替换多处 `std::pow(2, deLevel)` 和 `deLevel±1` 的手写过滤。验收：`block/amr_comm` 的 `aver-count/intp-count` 不变，`feature/hidden_comm` 四种模式仍通过。
 3. **整理通信结构代际**：`BasicCommSet/LatticeCommSet` 仍被 periodic boundary 使用，但和 `SharedComm/DistributedComm/CommPlan` 混在同一层头文件；要么并入，要么明确标注 legacy/local-only。验收：`tools/check_headers.sh`、`feature/instantiation_smoke`、`block/refblock` 仍通过。
 4. **文档同步**：`docs/ARCHITECTURE.md` §2 补一句"field 也有自己的 plan 栈与 tag 区间"；`PARTIAL_COMM_PLAN.md` 在默认值改变后更新 §6。验收：命令与链接可解析，表述与代码一致（AGENTS §3 `docs/` 行）。

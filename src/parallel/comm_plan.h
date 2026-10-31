@@ -82,6 +82,9 @@ struct CommRef {
   // Packing order inside the group.  The builder picks a key that both sides
   // can derive from the geometry alone; the refs of a group are sorted by it.
   std::uint64_t Order{};
+  // Elements this ref contributes to its group buffer.  The engine uses it to
+  // compute offsets; managers no longer pass a size lambda to buildGroups().
+  std::size_t Size{};
 };
 
 // One MPI message: every link to or from the same peer, packed back to back.
@@ -114,11 +117,11 @@ struct CommPlan {
 };
 
 // Sort the refs by (peer rank, packing order) and cut them into one group per
-// peer, packing the refs of a group back to back.  size(ref) returns the number
-// of elements one ref contributes.  The group tag is the smallest tag in it,
-// which is what both sides agree on without negotiating.
-template <typename buffer_type, typename SizeFn>
-void buildGroups(std::vector<CommRef>& refs, SizeFn&& size,
+// peer, packing the refs of a group back to back.  Each ref carries its own
+// Size; the group tag is the smallest tag in it, which is what both sides agree
+// on without negotiating.
+template <typename buffer_type>
+void buildGroups(std::vector<CommRef>& refs,
                  std::vector<CommGroup<buffer_type>>& groups) {
   std::sort(refs.begin(), refs.end(), [](const CommRef& a, const CommRef& b) {
     return a.Rank != b.Rank ? a.Rank < b.Rank : a.Order < b.Order;
@@ -134,13 +137,35 @@ void buildGroups(std::vector<CommRef>& refs, SizeFn&& size,
     for (std::size_t k = i; k < j; ++k) {
       group.Tag = k == i ? refs[k].Tag : std::min(group.Tag, refs[k].Tag);
       refs[k].Offset = offset;
-      offset += size(refs[k]);
+      offset += refs[k].Size;
       group.Refs.push_back(refs[k]);
     }
     group.Buffer.resize(offset);
     groups.push_back(std::move(group));
     i = j;
   }
+}
+
+// Generic plan builder shared by the lattice and field managers.  The caller
+// supplies the block level (for the sub-cycled depth filter) and a link
+// provider that appends this block's CommRefs for the send or receive side.
+// The provider owns the manager-specific tag/order/size policy; the engine owns
+// the depth filter, grouping, offsets and buffer sizing.
+template <typename buffer_type, typename LevelFn, typename LinkFn>
+void buildPlan(std::size_t blockCount, std::size_t maxLevel, std::size_t depth,
+               LevelFn&& levelOf, LinkFn&& linksForBlock,
+               CommPlan<buffer_type>& plan) {
+  std::vector<CommRef> sendRefs;
+  std::vector<CommRef> recvRefs;
+  for (std::size_t bi = 0; bi < blockCount; ++bi) {
+    const std::size_t level = static_cast<std::size_t>(levelOf(bi));
+    if (level > maxLevel || maxLevel - level > depth) continue;
+    linksForBlock(bi, true, sendRefs);
+    linksForBlock(bi, false, recvRefs);
+  }
+  buildGroups(sendRefs, plan.Send);
+  buildGroups(recvRefs, plan.Recv);
+  plan.Ready = true;
 }
 
 // Guard for the tag budget.  Lattice plans use the small constants above, but
