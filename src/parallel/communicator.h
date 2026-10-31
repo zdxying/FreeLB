@@ -508,12 +508,17 @@ struct DistributedComm {
   int TargetBlockId;
   // neighbor direction
   NbrDirection Direction;
-  // tag for efficient MPI send/recv with direction info
+  // MPI tag: a small exchange constant for planned same-level links; the
+  // Aver/Intp paths still use TargetBlockId.
   int Tag;
+  // Stable order of this link inside a coalesced plan.  The sender and the
+  // receiver derive it from the receiver's block ids and link kind/index, so
+  // the refs can be packed in the same order without exchanging it.
+  std::uint64_t Order;
 
-  DistributedComm(int rank, int blockid) : TargetRank(rank), TargetBlockId(blockid), Direction(NbrDirection::NONE), Tag(0) {}
+  DistributedComm(int rank, int blockid) : TargetRank(rank), TargetBlockId(blockid), Direction(NbrDirection::NONE), Tag(0), Order(0) {}
   DistributedComm(int rank, int blockid, int tag) : 
-  TargetRank(rank), TargetBlockId(blockid), Direction(NbrDirection::NONE), Tag(tag) {}
+  TargetRank(rank), TargetBlockId(blockid), Direction(NbrDirection::NONE), Tag(tag), Order(0) {}
 };
 
 // a simple collection of SharedComm for one block

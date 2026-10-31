@@ -46,7 +46,9 @@ class Vector;
 #endif  // #ifdef MPI_ENABLED
 
 #include <array>
+#include <cstdint>
 #include <iostream>
+#include <limits>
 #include <string>
 // usleep
 #include <unistd.h>
@@ -127,6 +129,9 @@ class MpiManager {
     if (!ok) return 0.;
     return MPI_Wtime();
   }
+  /// Largest tag this MPI implementation accepts (MPI_TAG_UB), or the standard
+  /// minimum when the attribute is unavailable.
+  int getTagUpperBound() const;
 
   /// Synchronizes the processes
   void barrier(MPI_Comm comm = MPI_COMM_WORLD) {
@@ -328,6 +333,8 @@ class MpiManager {
   int bossId() const { return 0; }
   /// Tells whether current processor is main processor
   bool isMainProcessor() const { return true; }
+  /// No MPI, so every tag fits.
+  int getTagUpperBound() const { return std::numeric_limits<int>::max(); }
 
   /// Synchronizes the processes
   void barrier() const {};

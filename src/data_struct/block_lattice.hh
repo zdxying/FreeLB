@@ -1302,11 +1302,10 @@ void BlockLatticeManager<T, LatSet, TypePack>::MPIInterpolateCommunicate(std::in
 
 #ifdef MPI_ENABLED
 // Build the coalesced plan for MPINormalCommunicate(): one message per peer,
-// refs sorted by (target rank, MPI tag).  InitComm() numbers the Dir tags with
-// a single counter, so a tag identifies one logical message and the sender and
-// the receiver derive the same packing order without talking to each other.
-// The group tag is the smallest tag in the group; both sides see the same set
-// of tags for the same peer, so they pick the same one.
+// refs sorted by (target rank, Order).  Dir links carry an Order derived from
+// the receiver's block ids and link kind/index; both ends derive it from the
+// same receiver-based enumeration.  The group tag is a constant per exchange,
+// so it no longer depends on a global link counter.
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::initDirPlan(std::size_t depth) {
   // Only blocks within `depth` of the finest level take part; depth == maxLevel
@@ -1321,8 +1320,8 @@ void BlockLatticeManager<T, LatSet, TypePack>::initDirPlan(std::size_t depth) {
         send ? BlockLats[bi].getBlock().getCommunicator().DirSends
              : BlockLats[bi].getBlock().getCommunicator().DirRecvs;
       for (std::size_t ci = 0; ci < comms.size(); ++ci) {
-        refs.push_back(flbcomm::CommRef{bi, ci, 0, comms[ci].TargetRank, comms[ci].Tag,
-                                        static_cast<std::uint64_t>(comms[ci].Tag)});
+        refs.push_back(flbcomm::CommRef{bi, ci, 0, comms[ci].TargetRank, flbcomm::DirTag,
+                                        comms[ci].Order});
       }
     }
     return refs;
@@ -1342,13 +1341,10 @@ void BlockLatticeManager<T, LatSet, TypePack>::initDirPlan(std::size_t depth) {
 }
 
 // Build the coalesced plan for MPINormalFullCommunicate() (all == false) or
-// MPINormalAllCommunicate() (all == true).  Here the tag is a block id: a send
-// is tagged with the receiving block's id, a receive with its own id.  Several
-// blocks of one peer can be involved, so the tag alone does not order the refs.
-// Both sides instead key them by (receiver block, sender block), which is the
-// same pair on both sides and unique per link (one DistributedComm per
-// neighbouring block).  The group tag is still the smallest tag: the set of
-// block ids involved in a peer link is the same on both ends.
+// MPINormalAllCommunicate() (all == true).  One message per peer; the refs are
+// keyed by (receiver block, sender block), which is the same pair on both
+// sides and unique per link.  The group tag is a constant per exchange (FullTag
+// or AllTag), so it does not depend on block ids or a link counter.
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::initFullPlan(bool all, std::size_t depth) {
   auto collect = [&](bool send) {
@@ -1363,9 +1359,9 @@ void BlockLatticeManager<T, LatSet, TypePack>::initFullPlan(bool all, std::size_
             : (send ? BlockLats[bi].getBlock().getCommunicator().MPIComm.Sends
                     : BlockLats[bi].getBlock().getCommunicator().MPIComm.Recvs);
       const int self = BlockLats[bi].getBlock().getBlockId();
+      const int tag = all ? flbcomm::AllTag : flbcomm::FullTag;
       for (std::size_t ci = 0; ci < comms.size(); ++ci) {
         const int peerBlock = comms[ci].TargetBlockId;
-        const int tag = send ? peerBlock : self;
         const std::uint64_t receiver = send ? peerBlock : self;
         const std::uint64_t sender = send ? self : peerBlock;
         refs.push_back(flbcomm::CommRef{bi, ci, 0, comms[ci].TargetRank, tag,

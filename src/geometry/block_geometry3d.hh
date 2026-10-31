@@ -23,6 +23,10 @@
 #include <iomanip>
 
 #include "geometry/block_geometry3d.h"
+// on-demand same-level link enumeration (no global Block3D/Communicator copy)
+#include "geometry/block_link_meta.h"
+// DirTag / FullTag / AllTag
+#include "parallel/comm_plan.h"
 // shared coarse->fine stencil enumeration (local + MPI paths)
 #include "geometry/intp_stencil.h"
 // shared fine->coarse averaging enumeration (local + MPI paths)
@@ -195,7 +199,6 @@ BlockGeometry3D<T>::BlockGeometry3D(BlockGeometryHelper3D<T> &GeoHelper, bool us
   SetupNbrs();
   InitAllComm();
 #ifdef MPI_ENABLED
-  GeoHelper.InitBlockGeometry3D(useHelperOlap);
   InitAllMPIComm(GeoHelper);
 #endif
   PrintInfo();
@@ -277,7 +280,6 @@ void BlockGeometry3D<T>::Init(BlockGeometryHelper3D<T> &GeoHelper) {
   SetupNbrs();
   InitAllComm();
 #ifdef MPI_ENABLED
-// GeoHelper.InitBlockGeometry3D();
   InitAllMPIComm(GeoHelper);
 #endif
   PrintInfo();
@@ -546,8 +548,6 @@ void BlockGeometry3D<T>::InitComm() {
     std::vector<SharedComm> &AllComms = block.getCommunicator().AllComm.Comms;
     Comms.clear();
     AllComms.clear();
-    // get block with overlap 1, for Comms
-    BasicBlock<T, 3> baseblock_ext1 = block.getBaseBlock().getExtBlock(1);
     // get block with overlap = _overlap, for AllComms
     BasicBlock<T, 3> baseblock_exto = block.getSelfBlock();
 
@@ -556,46 +556,16 @@ void BlockGeometry3D<T>::InitComm() {
       // check if 2 blocks are of the same level
       if (nblock->getLevel() == blocklevel) {
         // ------ add to Comms
-        // get overlapped cells
-        std::vector<std::size_t> Recvs;
-        std::vector<std::size_t> Sends;
-        block.getCellIdx(baseblock_ext1, nblock->getBaseBlock(), Recvs);
-        nblock->getCellIdx(nblock->getBaseBlock(), baseblock_ext1, Sends);
-        // exclude corner cells
-        std::vector<std::size_t> CornerRecvs;
-        std::vector<std::size_t> CornerSends;
-        block.ExcludeCornerIdx(Recvs, Sends, CornerRecvs, CornerSends);
-        // exclude edge cells
-        std::vector<std::vector<std::size_t>> EdgeRecvs;
-        std::vector<std::vector<std::size_t>> EdgeSends;
-        block.ExcludeEdgeIdx(Recvs, Sends, EdgeRecvs, EdgeSends);
-        // avoid empty communicator
-        if (Recvs.size() > 0) {
+        // Face/corner/edge split is owned by the receiver.
+        auto links = flbgeo::BuildSameLevelLinks(
+          block.getBaseBlock(), block.getOverlap(),
+          nblock->getBaseBlock(), nblock->getOverlap());
+        for (const flbgeo::SameLevelLink& link : links) {
           Comms.emplace_back(nblock->getBlockId(), Tag);
           ++Tag;
-          SharedComm &comm = Comms.back();
-          comm.setRecvSendIdx(Recvs, Sends);
-          comm.Direction = getFaceNbrDirection(block.whichFace(comm.SendRecvCells[1]));
-        }
-        if (CornerRecvs.size() > 0) {
-          // add corner cells to communicators and find direction
-          for (std::size_t i = 0; i < CornerRecvs.size(); ++i) {
-            Comms.emplace_back(nblock->getBlockId(), Tag);
-            ++Tag;
-            SharedComm &commcorner = Comms.back();
-            commcorner.SendRecvCells = {CornerSends[i], CornerRecvs[i]};
-            commcorner.Direction = getCornerNbrDirection<3>(block.whichCorner(CornerRecvs[i]));
-          }
-        }
-        // add edge cells to communicators and find direction
-        for (std::size_t i = 0; i < EdgeRecvs.size(); ++i) {
-          if (EdgeRecvs[i].size() > 0) {
-            Comms.emplace_back(nblock->getBlockId(), Tag);
-            ++Tag;
-            SharedComm &commedge = Comms.back();
-            commedge.setRecvSendIdx(EdgeRecvs[i], EdgeSends[i]);
-            commedge.Direction = getEdgeNbrDirection<3>(block.whichEdge(EdgeRecvs[i][0]));
-          }
+          SharedComm& comm = Comms.back();
+          comm.setRecvSendIdx(link.Recv, link.PeerSend);
+          comm.Direction = link.Direction;
         }
         // ------ add to AllComms
         // here we will NOT consider direction in ALLComms for now
@@ -679,77 +649,47 @@ void BlockGeometry3D<T>::InitAllComm() {
 #ifdef MPI_ENABLED
 
 template <typename T>
-BlockGeometry3D<T>::BlockGeometry3D(BlockGeometryHelper3D<T> &GeoHelper, 
-std::vector<BasicBlock<T, 3>>& BasicBlocks, bool useHelperOlap)
-    : BasicBlock<T, 3>(GeoHelper), _BaseBlock(GeoHelper.getBaseBlock()), 
-      _overlap(GeoHelper.getOverlap()), _MaxLevel(GeoHelper.getMaxLevel()) {
-  // create blocks from GeoHelper
-  for (BasicBlock<T, 3>& baseblock : BasicBlocks) {
-    int overlap{};
-    if (useHelperOlap) {
-      overlap = _overlap;
-    } else {
-      overlap = (baseblock.getLevel() != std::uint8_t(0)) ? 2 : 1;
-    }
-    _Blocks.emplace_back(baseblock, overlap);
-    _BasicBlocks.emplace_back(baseblock);
-  }
-  BuildBlockIndexMap();
-  SetupNbrs();
-  // this uses all blocks of the same level to init shared communicators
-  // for mpi communication with direction info 
-  InitComm();
-}
-
-template <typename T>
 void BlockGeometry3D<T>::InitMPIComm(BlockGeometryHelper3D<T> &GeoHelper) {
-  // mpi efficient send/recv using direction info for pop communication
-  const BlockGeometry3D<T>& HelperBlockGeometry = GeoHelper.getBlockGeometry3D();
+  // Dir links are built on demand from the receiver's BasicBlock and the
+  // sender's BasicBlock; see the 2D counterpart for why the receiver owns the
+  // split and both ranks call its enumeration.
   for (Block3D<T> &block : _Blocks) {
     // efficient MPI Recvs/Sends using direction info for pop communication
     std::vector<DistributedComm>& Recvs = block.getCommunicator().DirRecvs;
     std::vector<DistributedComm>& Sends = block.getCommunicator().DirSends;
     Recvs.clear();
     Sends.clear();
-    // find hblock in HelperBlockGeometry with:
-    // the same blockid as block or
-    // the same sendblockid in hblock's communicator
-    for (const Block3D<T> &hblock : HelperBlockGeometry.getBlocks()) {
-      // get all normal communicators of hblock
-      const std::vector<SharedComm>& hComms = hblock.getCommunicator().Comm.Comms;
+    const int selfId = block.getBlockId();
+    for (const std::pair<int, int>& nbr : GeoHelper.getMPIBlockNbrs(selfId)) {
+      const BasicBlock<T, 3>& nbaseblock =
+        GeoHelper.getAllBasicBlock(static_cast<std::size_t>(nbr.second));
+      if (nbaseblock.getLevel() != block.getLevel()) continue;
+      const int peerRank = nbr.first;
+      const int peerId = nbaseblock.getBlockId();
 
-      if (hblock.getBlockId() == block.getBlockId()) {
-        // find if nbr block of hblock is NOT in _Blocks(not in this rank)
-        bool UseMPIComm = false;
-        std::vector<const SharedComm*> SendhComms;
-        for(const SharedComm& hComm : hComms) {
-          if (!hasBlock(hComm.SendBlockId)) {
-            UseMPIComm = true;
-            SendhComms.push_back(&hComm);
-          }
-        }
-        if (UseMPIComm) {
-          // init MPI communicators
-          for (const SharedComm* SendhComm : SendhComms) {
-            Recvs.emplace_back(GeoHelper.whichRank(SendhComm->SendBlockId), SendhComm->SendBlockId, SendhComm->Tag);
-            DistributedComm& mpirecv = Recvs.back();
-            mpirecv.Direction = SendhComm->Direction;
-            SendhComm->getRecvvector(mpirecv.Cells);
-          }
-        }
-      } else {
-        // find if hblock is NOT in _Blocks(not in this rank)
-        if (!hasBlock(hblock.getBlockId())) {
-          // find if block is the target of hblock's communicator
-          for(const SharedComm& hComm : hComms) {
-            if (hComm.SendBlockId == block.getBlockId()) {
-              Sends.emplace_back(GeoHelper.whichRank(hblock.getBlockId()), hblock.getBlockId(), hComm.Tag);
-              DistributedComm& mpisend = Sends.back();
-              mpisend.Direction = hComm.Direction;
-              hComm.getSendvector(mpisend.Cells);
-            }
-          }
-        }
+      // This block is the receiver.
+      auto recvLinks = flbgeo::BuildSameLevelLinks(
+        block.getBaseBlock(), block.getOverlap(), nbaseblock, GeoHelper.getOverlap());
+      for (const flbgeo::SameLevelLink& link : recvLinks) {
+        Recvs.emplace_back(peerRank, peerId, flbcomm::DirTag);
+        DistributedComm& mpirecv = Recvs.back();
+        mpirecv.Direction = link.Direction;
+        mpirecv.Order = link.Order;
+        mpirecv.Cells = link.Recv;
+        block.getCommunicator()._NeedMPIComm = true;
+      }
+
+      // The peer is the receiver; PeerSend is this block's send list in its
+      // own coordinates.
+      auto sendLinks = flbgeo::BuildSameLevelLinks(
+        nbaseblock, GeoHelper.getOverlap(), block.getBaseBlock(), block.getOverlap());
+      for (const flbgeo::SameLevelLink& link : sendLinks) {
+        Sends.emplace_back(peerRank, peerId, flbcomm::DirTag);
+        DistributedComm& mpisend = Sends.back();
+        mpisend.Direction = link.Direction;
+        mpisend.Order = link.Order;
+        mpisend.Cells = link.PeerSend;
+        block.getCommunicator()._NeedMPIComm = true;
       }
     }
   }
@@ -2753,6 +2693,11 @@ void BlockGeometryHelper3D<T>::LoadBalancing(int ProcessNum) {
 
 template <typename T>
 void BlockGeometryHelper3D<T>::SetupMPINbrs() {
+  int maxBlockId = -1;
+  for (const BasicBlock<T, 3>& block : getAllBasicBlocks()) {
+    if (block.getBlockId() > maxBlockId) maxBlockId = block.getBlockId();
+  }
+  flbcomm::checkTagBudget(maxBlockId, mpi().getTagUpperBound());
   _MPIBlockNbrs.clear();
   _MPIBlockNbrs.resize(getAllBasicBlocks().size(), std::vector<std::pair<int, int>>{});
   for (std::size_t iRank = 0; iRank < getAllBlockIndices().size(); ++iRank) {
@@ -2772,11 +2717,6 @@ void BlockGeometryHelper3D<T>::SetupMPINbrs() {
       }
     }
   }
-}
-
-template <typename T>
-void BlockGeometryHelper3D<T>::InitBlockGeometry3D(bool useHelperOlap) {
-  _BlockGeometry3D = std::make_unique<BlockGeometry3D<T>>(*this, getAllBasicBlocks(), useHelperOlap);
 }
 
 template <typename T>

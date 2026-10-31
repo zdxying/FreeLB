@@ -50,6 +50,16 @@ void MpiManager::init(int* argc, char*** argv) {
   }
 }
 
+int MpiManager::getTagUpperBound() const {
+  if (!ok) return std::numeric_limits<int>::max();
+  int flag = 0;
+  int* value = nullptr;
+  MPI_Comm_get_attr(MPI_COMM_WORLD, MPI_TAG_UB, &value, &flag);
+  // MPI guarantees at least 32767; an implementation that does not expose the
+  // attribute still has to honour that minimum.
+  return (flag && value) ? *value : 32767;
+}
+
 template <>
 void MpiManager::send<bool>(bool* buf, int count, int dest, int tag, MPI_Comm comm) {
   if (!ok) return;

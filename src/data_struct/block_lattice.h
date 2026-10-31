@@ -332,11 +332,10 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   //
   // Dir: shared by MPINormalCommunicate() and the hidden-communication step
   // (both exchange exactly the same links).  One message per target rank, refs
-  // ordered by MPI tag; the Dir tags come from a single counter in InitComm(),
-  // so they are unique per logical message and serve as the packing order.
+  // ordered by the receiver-derived Order; the group tag is DirTag.
   //
-  // Full/All: the tag is a block id, which is not unique per message, so these
-  // order the refs by the (receiver block, sender block) pair instead.
+  // Full/All: the group tag is FullTag/AllTag; these order the refs by the
+  // (receiver block, sender block) pair instead.
   std::vector<flbcomm::CommPlan<buffer_type>> _dirPlans;
   std::vector<flbcomm::CommPlan<buffer_type>> _fullPlans;
   std::vector<flbcomm::CommPlan<buffer_type>> _allPlans;

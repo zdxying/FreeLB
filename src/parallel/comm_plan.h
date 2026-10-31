@@ -38,6 +38,19 @@ namespace flbcomm {
 // only needs to know which plan and which pack/unpack to use.
 enum class CommMode { Partial, Full, All };
 
+// One message per peer rank is posted per plan, so the MPI tag only has to
+// distinguish concurrently pending exchanges, not individual links.  The links
+// inside a plan are ordered by CommRef::Order.  Keeping the tags small also
+// removes the old need to derive them from a global block/link counter, which
+// silently approached MPI_TAG_UB on large decompositions.
+inline constexpr int DirTag = 1;
+inline constexpr int FullTag = 2;
+inline constexpr int AllTag = 3;
+// Field plans start here, above every lattice tag.  A field exchange can be in
+// flight while a lattice exchange is pending (the hidden step), and MPI matches
+// on (communicator, source, tag), so the ranges must not overlap.
+inline constexpr int FieldTagBase = 1 << 14;
+
 // Shape of an Aver/Intp communication list: each entry is `SrcNum` source
 // cells followed by one destination cell, so a pair is `Stride` long.  The
 // lists are built by AddtoSharedAverComm() / AddtoSharedIntpComm().
@@ -126,6 +139,22 @@ void buildGroups(std::vector<CommRef>& refs, SizeFn&& size,
     group.Buffer.resize(offset);
     groups.push_back(std::move(group));
     i = j;
+  }
+}
+
+// Guard for the tag budget.  Lattice plans use the small constants above, but
+// field plans tag with FieldTagBase + block id and the Aver/Intp paths still tag
+// with a bare block id, so the global block id range must fit under MPI_TAG_UB.
+inline void checkTagBudget(int maxBlockId, int tagUpperBound) {
+  if (tagUpperBound <= AllTag) {
+    std::cerr << "[flbcomm] MPI_TAG_UB is " << tagUpperBound
+              << ", too small for the built-in exchange tags.\n";
+    std::exit(1);
+  }
+  if (maxBlockId >= tagUpperBound - FieldTagBase) {
+    std::cerr << "[flbcomm] block id " << maxBlockId << " pushes the field tag past MPI_TAG_UB ("
+              << tagUpperBound << "); FieldTagBase = " << FieldTagBase << ".\n";
+    std::exit(1);
   }
 }
 

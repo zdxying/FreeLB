@@ -675,18 +675,17 @@ void BlockFieldManager<FieldType, FloatType, Dim>::initFieldPlan(bool all,
   // then pending on MPI_COMM_WORLD, and MPI matches on (communicator, source,
   // tag) alone, so the tag ranges must not overlap on a shared peer.
   //
-  // The three lattice exchanges tag from below: the dir plan uses the tag
-  // counter of InitComm(), the full/all plans use the bare block id, and both
-  // take the smallest tag of each peer group (see buildGroups()).  The field
-  // tags therefore start at TagBase, which must stay above every lattice tag.
+  // The three lattice exchanges use the small constants DirTag/FullTag/AllTag.
+  // Field tags therefore start at FieldTagBase, which must stay above every
+  // lattice tag; this lets a field exchange be in flight while a lattice
+  // exchange is pending (the hidden step).
   //
-  // TagBase = 1 << 14 covers block ids and dir tag counters below 16384, which
-  // is far beyond the decompositions this code is built for (a 1<<14 block grid
-  // is 268M blocks in 3D).  It is NOT a guarantee for arbitrary sizes: a
-  // decomposition with more than 16384 blocks pushes the field tag past the
-  // 32767 that MPI only guarantees as a minimum for MPI_TAG_UB.  Raise TagBase
-  // if that ever becomes a real configuration.
-  static constexpr int TagBase = 1 << 14;
+  // FieldTagBase = 1 << 14 also covers block ids below 16384, far beyond the
+  // decompositions this code is built for.  It is NOT a guarantee for arbitrary
+  // sizes: a decomposition with more than 16384 blocks pushes the field tag past
+  // the 32767 MPI only guarantees as a minimum for MPI_TAG_UB.  The geometry
+  // setup checks this bound; raise FieldTagBase only together with that check.
+  static constexpr int TagBase = flbcomm::FieldTagBase;
   auto collect = [&](bool send) {
     std::vector<flbcomm::CommRef> refs;
     for (std::size_t bi = 0; bi < _Fields.size(); ++bi) {

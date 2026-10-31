@@ -183,11 +183,6 @@ class BlockGeometry2D : public BasicBlock<T, 2> {
 
 // --- mpi communication ---
 #ifdef MPI_ENABLED
-  // construct uniform/ refined blockgeometry from GeoHelper and a vector of BasicBlock<T, 2>
-  // for mpi communication with direction info 
-  BlockGeometry2D(BlockGeometryHelper2D<T>& GeoHelper, 
-  std::vector<BasicBlock<T, 2>>& BasicBlocks);
-
   void InitMPIComm(BlockGeometryHelper2D<T>& GeoHelper);
   // Low level block(coarse) get info from High level block(fine) using average
   void InitMPIAverComm(BlockGeometryHelper2D<T>& GeoHelper);
@@ -246,8 +241,6 @@ class BlockGeometryHelper2D : public BasicBlock<T, 2> {
 #ifdef MPI_ENABLED
   // mpi neighbors: first: rank, second: blockid
   std::vector<std::vector<std::pair<int, int>>> _MPIBlockNbrs;
-  // for mpi direction communication init
-  std::unique_ptr<BlockGeometry2D<T>> _BlockGeometry2D;
 #endif
 
 
@@ -345,7 +338,6 @@ class BlockGeometryHelper2D : public BasicBlock<T, 2> {
   std::vector<std::pair<int, int>>& getMPIBlockNbrs(int blockid) {
     return _MPIBlockNbrs[blockid];
   }
-  const BlockGeometry2D<T>& getBlockGeometry2D() const { return *_BlockGeometry2D; }
 #endif
 
   void CreateBlockCells();
@@ -379,8 +371,6 @@ class BlockGeometryHelper2D : public BasicBlock<T, 2> {
 #ifdef MPI_ENABLED
   // call this after LoadBalancing()
   void SetupMPINbrs();
-  // construct BlockGeometry2D from BlockGeometryHelper2D's this pointer
-  void InitBlockGeometry2D();
   // find which rank the block belongs to
   int whichRank(int blockid);
 #endif

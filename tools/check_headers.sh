@@ -19,7 +19,6 @@
 #
 # Why the baseline entries fail (fix them when you touch the file):
 #   utils/cuda_device.h      includes cuda.h and CUDA builtins; nvcc only
-#   parallel/mpi_manager.h   uses std::uint8_t without including <cstdint>
 #
 # Not covered here (the compiler cannot see it): headers missing an include
 # guard -- io/checkpoint.hh, geometry/geometry.hh, geometry/basic_geometry.hh,
@@ -32,7 +31,6 @@ cd "$ROOT"
 
 BASELINE='
 host:src/utils/cuda_device.h
-mpi:src/parallel/mpi_manager.h
 mpi:src/utils/cuda_device.h
 '
 

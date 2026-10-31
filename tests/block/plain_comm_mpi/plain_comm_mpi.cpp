@@ -12,10 +12,10 @@
 // same decomposition on 2 and 4 ranks; their per-block checksums must match the
 // reference exactly (compared at 17 digits, i.e. round-trip exact).
 //
-// This also covers the tag derivation: the Dir tags are unique per logical
-// message and the plan uses the smallest one, while the Full/All plans use the
-// block ids.  A wrong order would silently swap two blocks' halos, which shows
-// up here immediately.
+// This also covers the link order: the Dir plan orders refs by the
+// receiver-derived Order and uses the constant DirTag, while Full/All use their
+// constants and order by the (receiver, sender) block pair.  A wrong order
+// would silently swap two blocks' halos, which shows up here immediately.
 //
 // The field managers start from distinct per-block values, so a mis-ordered
 // exchange cannot hide behind equal data, and the checksum covers the halo

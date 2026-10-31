@@ -195,11 +195,6 @@ class BlockGeometry3D : public BasicBlock<T, 3> {
 
 // --- mpi communication ---
 #ifdef MPI_ENABLED
-  // construct uniform/ refined blockgeometry from GeoHelper and a vector of BasicBlock<T, 2>
-  // for mpi communication with direction info 
-  BlockGeometry3D(BlockGeometryHelper3D<T>& GeoHelper, 
-  std::vector<BasicBlock<T, 3>>& BasicBlocks, bool useHelperOlap = true);
-
   void InitMPIComm(BlockGeometryHelper3D<T>& GeoHelper);
   // Low level block(coarse) get info from High level block(fine) using average
   void InitMPIAverComm(BlockGeometryHelper3D<T>& GeoHelper);
@@ -461,8 +456,6 @@ class BlockGeometryHelper3D : public BasicBlock<T, 3> {
 #ifdef MPI_ENABLED
   // mpi neighbors: first: rank, second: blockid
   std::vector<std::vector<std::pair<int, int>>> _MPIBlockNbrs;
-  // for mpi direction communication init
-  std::unique_ptr<BlockGeometry3D<T>> _BlockGeometry3D;
 #endif
 
   // pointer to stlreader
@@ -566,7 +559,6 @@ class BlockGeometryHelper3D : public BasicBlock<T, 3> {
   std::vector<std::pair<int, int>>& getMPIBlockNbrs(int blockid) {
     return _MPIBlockNbrs[blockid];
   }
-  const BlockGeometry3D<T>& getBlockGeometry3D() const { return *_BlockGeometry3D; }
 #endif
 
   GeometryFlagField<T>& getFlagField() { return _FlagField; }
@@ -644,8 +636,6 @@ class BlockGeometryHelper3D : public BasicBlock<T, 3> {
 #ifdef MPI_ENABLED
   // call this after LoadBalancing()
   void SetupMPINbrs();
-  // construct BlockGeometry2D from BlockGeometryHelper2D's this pointer
-  void InitBlockGeometry3D(bool useHelperOlap = true);
   // find which rank the block belongs to
   int whichRank(int blockid);
 #endif
