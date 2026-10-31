@@ -123,18 +123,13 @@ BlockGeometry2D<T>::BlockGeometry2D(int Nx, int Ny, int blocknum, const AABB<T, 
 }
 
 template <typename T>
-BlockGeometry2D<T>::BlockGeometry2D(BlockGeometryHelper2D<T> &GeoHelper, bool useHelperOlap)
+BlockGeometry2D<T>::BlockGeometry2D(BlockGeometryHelper2D<T> &GeoHelper)
     : BasicBlock<T, 2>(GeoHelper), _BaseBlock(GeoHelper.getBaseBlock()), 
       _overlap(GeoHelper.getOverlap()), _MaxLevel(GeoHelper.getMaxLevel()) {
-  // create blocks from GeoHelper
+  // create blocks from GeoHelper; same overlap rule as Init(), so a rebuild
+  // does not shift the ghost-cell indices
   for (BasicBlock<T, 2> *baseblock : GeoHelper.getBasicBlocks()) {
-    int overlap{};
-    if (useHelperOlap) {
-      overlap = _overlap;
-    } else {
-      overlap = (baseblock->getLevel() != std::uint8_t(0)) ? 2 : 1;
-    }
-    _Blocks.emplace_back(*baseblock, overlap);
+    _Blocks.emplace_back(*baseblock, _overlap);
   }
   BuildBlockIndexMap();
   SetupNbrs();
@@ -187,7 +182,7 @@ void BlockGeometry2D<T>::Init(BlockGeometryHelper2D<T> &GeoHelper) {
   // create blocks from GeoHelper.  Overlap comes from the helper, not from the
   // refinement level: the two used to disagree (level != 0 -> 2 here, helper
   // overlap in the constructor), which shifted every ghost-cell index after a
-  // rebuild (docs/INTP_COMM_OVERFLOW_BUG.md §17.2).
+  // rebuild.
   for (BasicBlock<T, 2> *baseblock : GeoHelper.getBasicBlocks()) {
     int overlap = _overlap;
     _Blocks.emplace_back(*baseblock, overlap);

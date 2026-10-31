@@ -170,16 +170,28 @@ void buildPlan(std::size_t blockCount, std::size_t maxLevel, std::size_t depth,
 
 // Guard for the tag budget.  Lattice plans use the small constants above, but
 // field plans tag with FieldTagBase + block id and the Aver/Intp paths still tag
-// with a bare block id, so the global block id range must fit under MPI_TAG_UB.
+// with a bare block id, so the global block id range must fit under MPI_TAG_UB
+// and stay below FieldTagBase at the same time.
 inline void checkTagBudget(int maxBlockId, int tagUpperBound) {
   if (tagUpperBound <= AllTag) {
     std::cerr << "[flbcomm] MPI_TAG_UB is " << tagUpperBound
               << ", too small for the built-in exchange tags.\n";
     std::exit(1);
   }
-  if (maxBlockId >= tagUpperBound - FieldTagBase) {
+  // FieldTagBase + block id must stay at or below MPI_TAG_UB; the bound itself
+  // is a valid tag.
+  if (maxBlockId > tagUpperBound - FieldTagBase) {
     std::cerr << "[flbcomm] block id " << maxBlockId << " pushes the field tag past MPI_TAG_UB ("
               << tagUpperBound << "); FieldTagBase = " << FieldTagBase << ".\n";
+    std::exit(1);
+  }
+  // The Aver/Intp exchanges tag with the bare block id.  They must stay below
+  // FieldTagBase, or a field plan in flight at the same time could match one of
+  // their messages.
+  if (maxBlockId >= FieldTagBase) {
+    std::cerr << "[flbcomm] block id " << maxBlockId << " reaches FieldTagBase = "
+              << FieldTagBase
+              << "; the Aver/Intp tags would overlap the field plan range.\n";
     std::exit(1);
   }
 }

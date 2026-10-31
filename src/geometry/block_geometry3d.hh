@@ -181,18 +181,13 @@ BlockGeometry3D<T>::BlockGeometry3D(int Nx, int Ny, int Nz, int blocknum,
 }
 
 template <typename T>
-BlockGeometry3D<T>::BlockGeometry3D(BlockGeometryHelper3D<T> &GeoHelper, bool useHelperOlap)
+BlockGeometry3D<T>::BlockGeometry3D(BlockGeometryHelper3D<T> &GeoHelper)
     : BasicBlock<T, 3>(GeoHelper), _BaseBlock(GeoHelper.getBaseBlock()), 
       _overlap(GeoHelper.getOverlap()), _MaxLevel(GeoHelper.getMaxLevel()) {
-  // create blocks from GeoHelper
+  // create blocks from GeoHelper; same overlap rule as Init(), so a rebuild
+  // does not shift the ghost-cell indices
   for (BasicBlock<T, 3> *baseblock : GeoHelper.getBasicBlocks()) {
-    int overlap{};
-    if (useHelperOlap) {
-      overlap = _overlap;
-    } else {
-      overlap = (baseblock->getLevel() != std::uint8_t(0)) ? 2 : 1;
-    }
-    _Blocks.emplace_back(*baseblock, overlap);
+    _Blocks.emplace_back(*baseblock, _overlap);
     _BasicBlocks.emplace_back(*baseblock);
   }
   BuildBlockIndexMap();
@@ -270,7 +265,7 @@ void BlockGeometry3D<T>::Init(BlockGeometryHelper3D<T> &GeoHelper) {
   _BasicBlocks.clear();
   // create blocks from GeoHelper.  Overlap comes from the helper, not from the
   // refinement level: the constructor and Init must use the same rule, or a
-  // rebuild shifts every ghost-cell index (docs/INTP_COMM_OVERFLOW_BUG.md §17.2).
+  // rebuild shifts every ghost-cell index.
   for (BasicBlock<T, 3> *baseblock : GeoHelper.getBasicBlocks()) {
     int overlap = _overlap;
     _Blocks.emplace_back(*baseblock, overlap);

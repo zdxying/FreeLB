@@ -85,7 +85,6 @@ std::vector<SameLevelLink> BuildSameLevelLinks(const BasicBlock<T, D>& selfBase,
   const BasicBlock<T, D> selfExt = selfBase.getExtBlock(selfOverlap);
   const BasicBlock<T, D> nbrExt = nbrBase.getExtBlock(nbrOverlap);
   const BasicBlock<T, D> selfExt1 = selfBase.getExtBlock(1);
-  const BasicBlock<T, D> nbrExt1 = nbrBase.getExtBlock(1);
 
   std::vector<std::size_t> recv;
   std::vector<std::size_t> peerSend;

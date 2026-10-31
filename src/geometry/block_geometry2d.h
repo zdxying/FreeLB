@@ -124,8 +124,9 @@ class BlockGeometry2D : public BasicBlock<T, 2> {
   BlockGeometry2D(int Nx, int Ny, int blocknum, const AABB<T, 2>& block,
                   T voxelSize = T(1), int overlap = 1, 
                   int blockXNum = 0, int blockYNum = 0);
-  // construct uniform/ refined blockgeometry from GeoHelper
-  BlockGeometry2D(BlockGeometryHelper2D<T>& GeoHelper, bool useHelperOlap = true);
+  // construct uniform/ refined blockgeometry from GeoHelper; the block overlap
+  // always comes from the helper, so a rebuild (Init) keeps the same geometry
+  BlockGeometry2D(BlockGeometryHelper2D<T>& GeoHelper);
   // construct blockgeometry from blockreader
   BlockGeometry2D(const BlockReader<T,2>& blockreader, bool useReaderOlap = true);
   ~BlockGeometry2D() = default;

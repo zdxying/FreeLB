@@ -133,8 +133,9 @@ class BlockGeometry3D : public BasicBlock<T, 3> {
   BlockGeometry3D(int Nx, int Ny, int Nz, int blocknum, const AABB<T, 3>& block,
                   T voxelSize = T(1), int overlap = 1,
                   int blockXNum = 0, int blockYNum = 0, int blockZNum = 0);
-  // construct uniform/ refined blockgeometry from GeoHelper
-  BlockGeometry3D(BlockGeometryHelper3D<T>& GeoHelper, bool useHelperOlap = true);
+  // construct uniform/ refined blockgeometry from GeoHelper; the block overlap
+  // always comes from the helper, so a rebuild (Init) keeps the same geometry
+  BlockGeometry3D(BlockGeometryHelper3D<T>& GeoHelper);
   // construct blockgeometry from blockreader
   BlockGeometry3D(const BlockReader<T,3>& blockreader, bool useReaderOlap = true);
   // construct blockgeometry from stlreader, 

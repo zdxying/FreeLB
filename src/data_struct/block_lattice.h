@@ -516,8 +516,9 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   // communicator set that is overlapped with the collision: Partial is the
   // direction-filtered exchange, Full/All the full-population ones.  The
   // collision split and the send/pack order are identical for all three.
-  // Full is the default: Partial is only equivalent to Full under the
-  // conditions in docs/PARTIAL_COMM_PLAN.md and must be requested explicitly.
+  // Full is the default: Partial refreshes only a direction-filtered subset and
+  // is equivalent to Full only under narrow conditions, so it must be requested
+  // explicitly.
   template <typename CELLDYNAMICS, flbcomm::CommMode Mode = flbcomm::CommMode::Full,
             typename FieldType>
   void ApplyCellDynamicsWithHiddenComm(const BlockFieldManager<FieldType, T, LatSet::d>& BFM);
