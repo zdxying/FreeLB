@@ -1,7 +1,7 @@
 // Coalesced plain communication: results must not depend on the rank count.
 //
-// MPINormalCommunicate(), MPINormalFullCommunicate() and
-// MPINormalAllCommunicate() -- for both the lattice and a BlockFieldManager --
+// This exercises NormalCommunicate(), NormalFullCommunicate() and
+// NormalAllCommunicate() -- for both the lattice and a BlockFieldManager --
 // post one message per peer instead of one per communicator.  Coalescing only
 // changes where the message boundaries are, not which cell receives which
 // value, so a fixed decomposition must produce bit-identical fields no matter

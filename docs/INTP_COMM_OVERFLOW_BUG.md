@@ -50,7 +50,7 @@
 
 ## 2. `flbcomm::checkCellIndex()`：报告并 `exit(1)`
 
-`src/parallel/comm_plan.h:139`。越界说明几何侧的枚举错了；静默跳过会把 bug 藏进数值，且无法与"几何本就不需要这个单元"区分。11 处调用点在 `block_lattice.hh`（`mpiAverIntpSet`、`averCommunicate`、`popIntpCommunicate`，首处 `block_lattice.hh:660`）与 `field_struct.hh`（`MPIAverCommunicate`、`MPIIntpCommunicate`、`AllMPIAverCommunicate`、`AllMPIIntpCommunicate` 各两套重载，首处 `field_struct.hh:1012`）；越界路径本身无自动测试。
+`src/parallel/comm_plan.h`。越界说明几何侧的枚举错了；静默跳过会把 bug 藏进数值，且无法与"几何本就不需要这个单元"区分。11 处调用点在 `block_lattice.hh`（`unpackCrossRecv`、`averCommunicate`、`popIntpCommunicate`）与 `field_struct.hh`（`MPIAverCommunicate`、`MPIIntpCommunicate`、`AllMPIAverCommunicate`、`AllMPIIntpCommunicate` 各两套重载）；越界路径本身无自动测试。
 
 ## 3. 范围：只有 Intp 绕开几何库
 
@@ -78,7 +78,7 @@
 
 ### 16.1 复现
 
-双 rank 跑 `tests/block/amr_comm` 的 `intp-count`：单 rank 通过，双 rank 崩或挂（ASan 报 `mpiAverIntpSet` 越界，不开 ASan 时停在 `MPIInterpolateCommunicate` 的 `MPI_Barrier` 下等消息）。探针显示除长度不符外，还有"只有单侧列表"的块对（如 `3→2`、`4→2` 接收为 0）。
+双 rank 跑 `tests/block/amr_comm` 的 `intp-count`：单 rank 通过，双 rank 崩或挂（ASan 报 `unpackCrossRecv` 越界；当时的 `MPIInterpolateCommunicate` 里还有 `MPI_Barrier`，不开 ASan 时会停在那里等消息，该 barrier 已在 `4430d78` 删除）。探针显示除长度不符外，还有"只有单侧列表"的块对（如 `3→2`、`4→2` 接收为 0）。
 
 ### 16.2 语义决策：模板在粗块边界之外不允许有源点
 
@@ -101,7 +101,7 @@
 | `InitMPIIntpComm` 发送侧 | 每粗单元 `NumStencils × SrcNum` 粗源 |
 | `InitMPIIntpComm` 接收侧 | 每 stencil 1 细目标 |
 
-调用点：`block_geometry2d.hh:856,876,929` 与 `block_geometry3d.hh:962,982,1035`。老的 `getExtBlock(2)`、`startC - 1`、`getCoasenedBlock` 枚举全部删除。护栏：`mpiAverIntpSet`（接收 unpack）加 `flbcomm::checkCellIndex`（`block_lattice.hh:660`）；发送端索引由 `BuildStencil` 钳制生成。
+调用点：`AddtoSharedIntpComm` / `InitMPIIntpComm`（2D/3D 各一套）。老的 `getExtBlock(2)`、`startC - 1`、`getCoasenedBlock` 枚举全部删除。护栏：`unpackCrossRecv`（接收 unpack）调用 `flbcomm::checkCellIndex`；发送端索引由 `BuildStencil` 钳制生成。
 
 ### 16.4 验证
 
@@ -146,7 +146,7 @@ Aver 的细化邻域 `loc*2 + off` 在支撑域贴边时越过细化网格（170
 
 ### 17.4 `cazsAref2d` MPI 的剩余问题（未修）
 
-修复后 MPI 双 rank 能越过旧死点并跑过输出步、Solid% 与 OMP 同量级，但在输出步之后的 field 层 Aver/Intp 交换（`BlockFieldManager::runAverIntpPlan`，`field_struct.hh:819`）报 `MPI_ERR_TRUNCATE`。Aver/Intp 的 20 个块对收发计数已用探针验证全部满足恒等式；truncate 来自 count 过滤（`activeDepth`）下收发双侧激活子集与请求配对的某一环，尚未定位。这是 MPI + AMR + 本算例的最后一个已知问题。
+修复后 MPI 双 rank 能越过旧死点并跑过输出步、Solid% 与 OMP 同量级，但在输出步之后的 field 层 Aver/Intp 交换（`BlockFieldManager::runCrossPlan`）报 `MPI_ERR_TRUNCATE`。Aver/Intp 的 20 个块对收发计数已用探针验证全部满足恒等式；truncate 来自 count 过滤（`activeDepth`）下收发双侧激活子集与请求配对的某一环，尚未定位。这是 MPI + AMR + 本算例的最后一个已知问题。
 
 ### 17.5 `cazsblock2d` 的 MPI 并行（顺带修复）
 

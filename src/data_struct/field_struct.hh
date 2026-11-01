@@ -624,8 +624,8 @@ void BlockFieldManager<FieldType, FloatType, Dim>::forEach(
 
 #ifdef MPI_ENABLED
 
-// Build the coalesced plan for MPINormalCommunicate() (all == false) or
-// AllMPINormalCommunicate() (all == true).  Same ordering rule as the lattice
+// Build the coalesced plan for the plain normal (all == false) or all
+// (all == true) exchange.  Same ordering rule as the lattice
 // full exchange: the links are keyed by (receiver block, sender block), which
 // is the same pair on both ends and unique per link.  The tag comes from this
 // manager's reserved range, so the plan can be in flight while another field
@@ -711,14 +711,6 @@ void BlockFieldManager<FieldType, FloatType, Dim>::runFieldPlan(
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
-void BlockFieldManager<FieldType, FloatType, Dim>::MPINormalCommunicate() {
-  runFieldPlan(planFor(false, static_cast<std::size_t>(_BlockGeo.getMaxLevel())), false);
-}
-
-
-
-
-template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::MPINormalCommunicate(
   std::int64_t count) {
   const std::size_t depth =
@@ -729,11 +721,10 @@ void BlockFieldManager<FieldType, FloatType, Dim>::MPINormalCommunicate(
 
 
 
-// Aver (fine -> coarse) and Intp (coarse -> fine) run the same schedule; only
-// the conversion and the direction in the level filter differ.  Aver sends one
-// Cross-level plans.  Same shape as the lattice: one message per peer, refs
-// keyed by (receiver block, sender block), a fixed tag, and independent
-// send/receive level filters.
+// Aver (fine -> coarse) and Intp (coarse -> fine) differ only in the conversion
+// and the direction of the level filter.  The plan shape matches the lattice:
+// one message per peer, refs keyed by (receiver block, sender block), a fixed
+// tag, and independent send/receive level filters.
 template <typename FieldType, typename FloatType, unsigned int Dim>
 const std::vector<DistributedComm>&
 BlockFieldManager<FieldType, FloatType, Dim>::crossComms(flbcomm::CrossMode mode,
@@ -851,11 +842,6 @@ void BlockFieldManager<FieldType, FloatType, Dim>::MPIIntpCommunicate(
   std::int64_t count) {
   runCrossPlan(flbcomm::CrossMode::Intp,
                flbcomm::activeDepth(count, static_cast<std::size_t>(_BlockGeo.getMaxLevel())));
-}
-
-template <typename FieldType, typename FloatType, unsigned int Dim>
-void BlockFieldManager<FieldType, FloatType, Dim>::AllMPINormalCommunicate() {
-  runFieldPlan(planFor(true, static_cast<std::size_t>(_BlockGeo.getMaxLevel())), true);
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>

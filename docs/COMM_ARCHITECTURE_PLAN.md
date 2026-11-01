@@ -71,7 +71,7 @@ runPlan() / hidden             pack → Isend/Irecv → wait → unpack
 
 - **pack/unpack 是单线程的 [代码]**。`runPlan()`（`block_lattice.hh:1396-1434`）在调用线程里逐个 ref 调 `packNormalSend/packFullSend`，再逐个 group 发；接收侧逐个 group `MPI_Wait` 后逐格 unpack。`packNormalSend`（`:215-226`）按方向、再按 cell 列表做标量拷贝，列面/3D 面是跨行 stride 访问。
 - **先打包完所有 send，才 post 第一批 recv [代码]**。send 循环结束后才进入 recv 循环（`:1400-1417`）。因为 recv 最终在 `Waitall(send)` 之前 post，死锁风险不存在；但握手被推迟了一个完整的打包阶段。
-- **plain 路径没有通信/计算重叠 [代码]**。`NormalCommunicate()` 先做共享内存拷贝，再调 `MPINormalCommunicate()`（`:1567-1577`），中间有 OpenMP 隐式 barrier。
+- **plain 路径已有重叠 [代码]**。`NormalCommunicate()` 走 `normalCommunicateOverlapped()`：先 post MPI 计划，再做共享内存拷贝，最后 wait/unpack（`4430d78`）。
 - **hidden 路径有重叠，但窗口被削弱 [代码]**。碰撞拆成"邻接环 → pack/send → 其余碰撞 → wait"（`:1439-1559`），结构正确；但两个碰撞半段都是串行循环（`:193-209`、`:286-301`），且 `Isend` 到 `Waitall` 之间没有 MPI 调用，能否推进网络传输取决于 MPI 实现是否有后台 progress [推断]。
 
 **已有实测**（复自 `docs/PARTIAL_COMM_PLAN.md` §3，np=2、单节点、16 核、3–5 次取中位数）：

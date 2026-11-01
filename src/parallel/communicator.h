@@ -444,11 +444,8 @@ struct SharedComm {
   int SendBlockId;
   // neighbor direction
   NbrDirection Direction;
-  // tag for efficient MPI send/recv with direction info
-  int Tag;
 
-  SharedComm(int blockid) : SendBlockId(blockid), Direction(NbrDirection::NONE), Tag(0) {}
-  SharedComm(int blockid, int tag) : SendBlockId(blockid), Direction(NbrDirection::NONE), Tag(tag) {}
+  SharedComm(int blockid) : SendBlockId(blockid), Direction(NbrDirection::NONE) {}
 
   void setRecvSendIdx(const std::vector<std::size_t>& recvs, const std::vector<std::size_t>& sends) {
     const std::size_t RecvCellNum = recvs.size();
@@ -505,21 +502,16 @@ struct DistributedComm {
   std::vector<std::size_t> Cells;
   // send / recv rank
   int TargetRank;
-  // send / recv block id, could be used as mpi tag when 2 blocks has only 2 send/recv pairs
+  // send / recv block id; also the peer block in the plan's LinkKey
   int TargetBlockId;
   // neighbor direction
   NbrDirection Direction;
-  // Unused by the plan builders, which take their tags from the flbcomm
-  // constants; kept on the geometry-side construction interface.
-  int Tag;
   // Stable order of this link inside a coalesced plan.  The sender and the
   // receiver derive it from the receiver's block ids and link kind/index, so
   // the refs can be packed in the same order without exchanging it.
   flbcomm::LinkKey Order{};
 
-  DistributedComm(int rank, int blockid) : TargetRank(rank), TargetBlockId(blockid), Direction(NbrDirection::NONE), Tag(0) {}
-  DistributedComm(int rank, int blockid, int tag) : 
-  TargetRank(rank), TargetBlockId(blockid), Direction(NbrDirection::NONE), Tag(tag) {}
+  DistributedComm(int rank, int blockid) : TargetRank(rank), TargetBlockId(blockid), Direction(NbrDirection::NONE) {}
 };
 
 // a simple collection of SharedComm for one block
@@ -555,8 +547,6 @@ struct Communicator {
   SharedCommSet AllComm;
   
 #ifdef MPI_ENABLED
-  // distributed communicators
-  bool _NeedMPIComm = false;
   // MPI rank
   int _Rank;
   // first layer of overlapped cells' MPI communicator, from inside to outside

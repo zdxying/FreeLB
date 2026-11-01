@@ -106,8 +106,8 @@ D̄ = 全部 q 减 D。**充要条件**：
    `normalCommunicate()` / `normalFullCommunicate()`）——可用。
 2. **AMR 或子循环步？** 禁止。子循环步必须用带 `(count)` 的按层过滤重载，而 hidden 及其
    partial 变体只有一版、无 count 重载（`src/data_struct/block_lattice.h` 的
-   `ApplyCellDynamicsWithHiddenComm`；plain 的 `NormalFullCommunicate(count)` 与 MPI 的
-   `MPINormalFullCommunicate(count)` 都有重载）；实测按层过滤的 plain 与 hidden 第 1 步即
+   `ApplyCellDynamicsWithHiddenComm`；`NormalFullCommunicate(count)` 有按层过滤重载，
+   MPI 版由同一入口驱动）；实测按层过滤的 plain 与 hidden 第 1 步即
    `ndiff=116901 maxdiff=0.0667`。子循环步里 Intp 还读粗块 halo 的 pop+rho+u（第 6 条）。
 3. **主循环顺序？** `Stream` 在前 → 禁止；`Collide → Stream → Comm` 是唯一实测
    一致的骨架（§3）。

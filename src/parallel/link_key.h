@@ -42,10 +42,6 @@ struct LinkKey {
     return std::tie(Receiver, Sender, Kind, Index) <
            std::tie(other.Receiver, other.Sender, other.Kind, other.Index);
   }
-  bool operator==(const LinkKey& other) const {
-    return Receiver == other.Receiver && Sender == other.Sender &&
-           Kind == other.Kind && Index == other.Index;
-  }
 };
 
 }  // namespace flbcomm

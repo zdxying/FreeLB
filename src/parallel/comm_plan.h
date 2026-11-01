@@ -27,7 +27,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
-#include <string>
 #include <vector>
 
 #include "parallel/link_key.h"
@@ -165,16 +164,9 @@ struct CommGroup {
 // per communicator.
 template <typename buffer_type>
 struct CommPlan {
-  using BufferType = buffer_type;
   std::vector<CommGroup<buffer_type>> Send;
   std::vector<CommGroup<buffer_type>> Recv;
   bool Ready = false;
-
-  void reset() {
-    Send.clear();
-    Recv.clear();
-    Ready = false;
-  }
 };
 
 // Sort the refs by (peer rank, packing order) and cut them into one group per

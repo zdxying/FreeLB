@@ -139,7 +139,7 @@ class BlockFieldManager {
   int _tagBase{};
 
 #ifdef MPI_ENABLED
-  // Coalesced plans for MPINormalCommunicate() / AllMPINormalCommunicate():
+  // Coalesced plans for the plain normal/all exchange:
   // one message per peer.  Same ordering rule as the lattice full exchange --
   // the refs are ordered by (receiver block, sender block) -- but each manager
   // owns a tag range (_tagBase + 0/1) so that a field exchange can be in flight
@@ -335,7 +335,6 @@ class BlockFieldManager {
 
 #ifdef MPI_ENABLED
 
-  void MPINormalCommunicate();
   void MPIAverCommunicate();
   void MPIIntpCommunicate();
 
@@ -343,7 +342,6 @@ class BlockFieldManager {
   void MPIAverCommunicate(std::int64_t count);
   void MPIIntpCommunicate(std::int64_t count);
 
-  void AllMPINormalCommunicate();
   void AllMPIAverCommunicate();
   void AllMPIIntpCommunicate();
 
@@ -351,8 +349,6 @@ class BlockFieldManager {
   void AllMPIAverCommunicate(std::int64_t count);
   void AllMPIIntpCommunicate(std::int64_t count);
 
- private:
- public:
 #endif
 
   // Split form of the plain exchange.  Post packs the send buffers and posts

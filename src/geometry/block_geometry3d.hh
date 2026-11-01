@@ -535,7 +535,6 @@ void BlockGeometry3D<T>::SetupNbrs() {
 
 template <typename T>
 void BlockGeometry3D<T>::InitComm() {
-  int Tag{};
   for (Block3D<T> &block : _Blocks) {
     // (inner) overlapped cell communicators
     std::vector<SharedComm> &Comms = block.getCommunicator().Comm.Comms;
@@ -556,8 +555,7 @@ void BlockGeometry3D<T>::InitComm() {
           block.getBaseBlock(), block.getOverlap(),
           nblock->getBaseBlock(), nblock->getOverlap());
         for (const flbgeo::SameLevelLink& link : links) {
-          Comms.emplace_back(nblock->getBlockId(), Tag);
-          ++Tag;
+          Comms.emplace_back(nblock->getBlockId());
           SharedComm& comm = Comms.back();
           comm.setRecvSendIdx(link.Recv, link.PeerSend);
           comm.Direction = link.Direction;
@@ -666,12 +664,11 @@ void BlockGeometry3D<T>::InitMPIComm(BlockGeometryHelper3D<T> &GeoHelper) {
       auto recvLinks = flbgeo::BuildSameLevelLinks(
         block.getBaseBlock(), block.getOverlap(), nbaseblock, GeoHelper.getOverlap());
       for (const flbgeo::SameLevelLink& link : recvLinks) {
-        Recvs.emplace_back(peerRank, peerId, flbcomm::DirTag);
+        Recvs.emplace_back(peerRank, peerId);
         DistributedComm& mpirecv = Recvs.back();
         mpirecv.Direction = link.Direction;
         mpirecv.Order = link.Order;
         mpirecv.Cells = link.Recv;
-        block.getCommunicator()._NeedMPIComm = true;
       }
 
       // The peer is the receiver; PeerSend is this block's send list in its
@@ -679,12 +676,11 @@ void BlockGeometry3D<T>::InitMPIComm(BlockGeometryHelper3D<T> &GeoHelper) {
       auto sendLinks = flbgeo::BuildSameLevelLinks(
         nbaseblock, GeoHelper.getOverlap(), block.getBaseBlock(), block.getOverlap());
       for (const flbgeo::SameLevelLink& link : sendLinks) {
-        Sends.emplace_back(peerRank, peerId, flbcomm::DirTag);
+        Sends.emplace_back(peerRank, peerId);
         DistributedComm& mpisend = Sends.back();
         mpisend.Direction = link.Direction;
         mpisend.Order = link.Order;
         mpisend.Cells = link.PeerSend;
-        block.getCommunicator()._NeedMPIComm = true;
       }
     }
   }
@@ -739,7 +735,6 @@ for (Block3D<T> &block : _Blocks) {
         // get overlapped recv/send cells
         block.getCellIdx(baseblock, nbaseblock_exto, allmpisend.Cells);
 
-        block.getCommunicator()._NeedMPIComm = true;
       }
     }
   }
@@ -837,7 +832,6 @@ void BlockGeometry3D<T>::InitMPIAverComm(BlockGeometryHelper3D<T> &GeoHelper) {
                                     nullptr, nullptr, &recver.Cells);
         Allrecver.Cells = recver.Cells;
 
-        block.getCommunicator()._NeedMPIComm = true;
       } else if (nbaseblock.getLevel() == blocklevel - 1) {
         // init sender: this block is the FINE side; it sends the fine cells
         // of the shared support
@@ -854,7 +848,6 @@ void BlockGeometry3D<T>::InitMPIAverComm(BlockGeometryHelper3D<T> &GeoHelper) {
                                     nullptr, &sender.Cells, nullptr);
         allsender.Cells = sender.Cells;
 
-        block.getCommunicator()._NeedMPIComm = true;
       } else if (nbaseblock.getLevel() > blocklevel + 1 ||
                  nbaseblock.getLevel() < blocklevel - 1) {
         std::cerr << "[BlockGeometry3D<T>::InitMPIAverComm] Error: block level "
@@ -900,7 +893,6 @@ void BlockGeometry3D<T>::InitMPIIntpComm(BlockGeometryHelper3D<T> &GeoHelper) {
                                 nullptr, nullptr, &Recvs);
         AllRecvs = Recvs;
 
-        block.getCommunicator()._NeedMPIComm = true;
       } else if (nbaseblock.getLevel() == blocklevel + 1) {
         // init sender: the coarse sources of the coarse->fine stencils
         MPIComm.IntpSends.emplace_back(nbr.first, nbaseblock.getBlockId());
@@ -920,7 +912,6 @@ void BlockGeometry3D<T>::InitMPIIntpComm(BlockGeometryHelper3D<T> &GeoHelper) {
                                 nullptr, &Sends, nullptr);
         AllSends = Sends;
 
-        block.getCommunicator()._NeedMPIComm = true;
       } else if (nbaseblock.getLevel() > blocklevel + 1 ||
                  nbaseblock.getLevel() < blocklevel - 1) {
         std::cerr << "[BlockGeometry3D<T>::InitMPIIntpComm] Error: block level "

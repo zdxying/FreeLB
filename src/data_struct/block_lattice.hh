@@ -1029,26 +1029,6 @@ BlockLatticeManager<T, LatSet, TypePack>::planFor(flbcomm::CommMode Mode,
 }
 
 template <typename T, typename LatSet, typename TypePack>
-void BlockLatticeManager<T, LatSet, TypePack>::MPINormalCommunicate() {
-  // One message per peer.  The buffers are owned by the plan, so they stay
-  // valid until the matching wait; nothing is allocated here.
-  runPlan(planFor(flbcomm::CommMode::Partial, static_cast<std::size_t>(this->getMaxLevel())),
-          flbcomm::CommMode::Partial);
-}
-
-template <typename T, typename LatSet, typename TypePack>
-void BlockLatticeManager<T, LatSet, TypePack>::MPINormalFullCommunicate() {
-  runPlan(planFor(flbcomm::CommMode::Full, static_cast<std::size_t>(this->getMaxLevel())),
-          flbcomm::CommMode::Full);
-}
-
-template <typename T, typename LatSet, typename TypePack>
-void BlockLatticeManager<T, LatSet, TypePack>::MPINormalAllCommunicate() {
-  runPlan(planFor(flbcomm::CommMode::All, static_cast<std::size_t>(this->getMaxLevel())),
-          flbcomm::CommMode::All);
-}
-
-template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::MPIAverageCommunicate() {
   runCrossPlan(flbcomm::CrossMode::Aver,
                static_cast<std::size_t>(getMaxLevel()));
@@ -1060,27 +1040,6 @@ void BlockLatticeManager<T, LatSet, TypePack>::MPIInterpolateCommunicate() {
                static_cast<std::size_t>(getMaxLevel()));
 }
 
-
-template <typename T, typename LatSet, typename TypePack>
-void BlockLatticeManager<T, LatSet, TypePack>::MPINormalCommunicate(std::int64_t count) {
-  const std::size_t depth =
-    flbcomm::activeDepth(count, static_cast<std::size_t>(getMaxLevel()));
-  runPlan(planFor(flbcomm::CommMode::Partial, depth), flbcomm::CommMode::Partial);
-}
-
-template <typename T, typename LatSet, typename TypePack>
-void BlockLatticeManager<T, LatSet, TypePack>::MPINormalFullCommunicate(std::int64_t count) {
-  const std::size_t depth =
-    flbcomm::activeDepth(count, static_cast<std::size_t>(getMaxLevel()));
-  runPlan(planFor(flbcomm::CommMode::Full, depth), flbcomm::CommMode::Full);
-}
-
-template <typename T, typename LatSet, typename TypePack>
-void BlockLatticeManager<T, LatSet, TypePack>::MPINormalAllCommunicate(std::int64_t count) {
-  const std::size_t depth =
-    flbcomm::activeDepth(count, static_cast<std::size_t>(getMaxLevel()));
-  runPlan(planFor(flbcomm::CommMode::All, depth), flbcomm::CommMode::All);
-}
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::MPIAverageCommunicate(std::int64_t count) {
@@ -1097,7 +1056,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::MPIInterpolateCommunicate(std::in
 #endif
 
 #ifdef MPI_ENABLED
-// Build the coalesced plan for MPINormalCommunicate(): one message per peer,
+// Build the coalesced plan for the plain Partial exchange: one message per peer,
 // refs sorted by (target rank, Order).  Dir links carry an Order derived from
 // the receiver's block ids and link kind/index; both ends derive it from the
 // same receiver-based enumeration.  The group tag is a constant per exchange,
@@ -1122,8 +1081,8 @@ void BlockLatticeManager<T, LatSet, TypePack>::initDirPlan(std::size_t depth) {
     plan);
 }
 
-// Build the coalesced plan for MPINormalFullCommunicate() (all == false) or
-// MPINormalAllCommunicate() (all == true).  One message per peer; the refs are
+// Build the coalesced plan for NormalFullCommunicate() (all == false) or
+// NormalAllCommunicate() (all == true).  One message per peer; the refs are
 // keyed by (receiver block, sender block), which is the same pair on both
 // sides and unique per link.  The group tag is a constant per exchange (FullTag
 // or AllTag), so it does not depend on block ids or a link counter.
@@ -1279,15 +1238,6 @@ void BlockLatticeManager<T, LatSet, TypePack>::finishPlanExchange(
     });
 }
 
-template <typename T, typename LatSet, typename TypePack>
-void BlockLatticeManager<T, LatSet, TypePack>::runPlan(
-  flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode) {
-  std::vector<MPI_Request> sendRequests;
-  std::vector<MPI_Request> recvRequests;
-  postPlanExchange(plan, Mode, sendRequests, recvRequests);
-  flbcomm::waitSends(sendRequests);
-  finishPlanExchange(plan, Mode, recvRequests);
-}
 #endif
 
 template <typename T, typename LatSet, typename TypePack>

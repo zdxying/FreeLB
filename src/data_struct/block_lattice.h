@@ -336,9 +336,9 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   // lower indices are what the level-filtered (count) overloads use, and each
   // is built on first use.
   //
-  // Dir: shared by MPINormalCommunicate() and the hidden-communication step
-  // (both exchange exactly the same links).  One message per target rank, refs
-  // ordered by the receiver-derived Order; the group tag is DirTag.
+  // Dir: shared by the plain NormalCommunicate() and the hidden-communication
+  // step (both exchange exactly the same links).  One message per target rank,
+  // refs ordered by the receiver-derived Order; the group tag is DirTag.
   //
   // Full/All: the group tag is FullTag/AllTag; these order the refs by the
   // (receiver block, sender block) pair instead.
@@ -365,8 +365,6 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
                         std::vector<MPI_Request>& recvRequests);
   void finishPlanExchange(flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode,
                           std::vector<MPI_Request>& recvRequests);
-  // Post the sends and receives of a plan, wait and unpack.
-  void runPlan(flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode);
 #endif
 
   // Shared copy + MPI exchange.  The plan is posted first, then the local halo
@@ -502,15 +500,6 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
 
 
 #ifdef MPI_ENABLED
-
-  void MPINormalCommunicate();
-  void MPINormalCommunicate(std::int64_t count);
-
-  void MPINormalFullCommunicate();
-  void MPINormalFullCommunicate(std::int64_t count);
-
-  void MPINormalAllCommunicate();
-  void MPINormalAllCommunicate(std::int64_t count);
 
   void MPIAverageCommunicate();
   void MPIAverageCommunicate(std::int64_t count);
