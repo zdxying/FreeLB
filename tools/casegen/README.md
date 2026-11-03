@@ -24,6 +24,7 @@ Supported today:
 * fields `RHO`, `VELOCITY`, `POP`, `FORCE`, `SMAGORINSKY`;
 * writers `rho`, `velocity`, `flag`, checkpoint/restart, checksum assertions;
 * custom `.op` collision operators, shared by the host and CUDA paths;
+* MPI output (`mpi = 1`) with `decompose = auto` and inner-cell checksums;
 * CUDA output (`cuda = 1`) for `hidden`, single-block cases.
 
 Not supported: `open`/`anti_pressure`, CA solidification, free surface, AMR,
@@ -32,11 +33,12 @@ STL/CSG geometry.
 ## Invocation
 
 ```sh
-# generate into an example directory (ROOT is computed from the depth)
-python3 tools/casegen/casegen.py tools/casegen/cases/cavity2d.case -o examples/cavity2d
+# generate into a new directory (ROOT is computed from the depth)
+python3 tools/casegen/casegen.py tools/casegen/cases/cavity2d.case -o examples/cavity2d_casegen
 
-# compare an existing directory with the spec, exit 2 on drift
-python3 tools/casegen/casegen.py tools/casegen/cases/cavity2d.case -o tests/feature/casegen --check
+# compare a golden directory with its spec, exit 2 on drift
+# (pass --selftest so the regen Makefile is part of the comparison)
+python3 tools/casegen/casegen.py tools/casegen/cases/cavity2d.case -o tests/feature/casegen --check --selftest
 
 # overwrite files whose content differs
 python3 tools/casegen/casegen.py ... -o DIR --force
@@ -55,6 +57,10 @@ directory's `ROOT`, so it never writes a temporary tree.
 `ROOT` is `../..` for `examples/<name>` and `../../..` for
 `tests/<category>/<name>`. `TARGET` is always a literal `<name>.exe` line: the
 test runner parses it without expanding variables.
+
+Run the generated binary from its own directory: `<name>.ini`, `vtkoutput/` and
+`ckpt/` are resolved against the current working directory. `[operators]` paths
+are relative to the spec file, not to the output directory.
 
 ## `.case` format
 
@@ -153,6 +159,7 @@ tol = 1e-6
 | `float` | yes | `double` or `float` |
 | `latset` | yes | `D2Q9`, `D3Q19`, `D3Q27` |
 | `cuda` | no | emit `<name>.cu` and an nvcc Makefile |
+| `mpi` | no | emit an mpic++ Makefile and `-DMPI_ENABLED`; requires `decompose = auto` and cannot be combined with `cuda` |
 | `selftest` | no | same as `--selftest` |
 
 ### `[fields]`, `[flags]`, `[grid]`
@@ -165,8 +172,10 @@ and is the initial value of every cell (it normally remains only on ghost/overla
 cells).
 
 `[grid]`: `n = Ni, Nj[, Nk]`, `cell_len`, `block_cell_len`, `thread_num`,
-`decompose = single | auto`. `auto` uses `BlockGeometryHelper2D/3D` with
-`AdaptiveOptimization` + `LoadBalancing`; `cuda = 1` requires `single`.
+`decompose = single | auto`. `thread_num` must be `1`: the OpenMP per-cell paths
+are not wired, so a larger value is rejected instead of silently ignored. `auto`
+uses `BlockGeometryHelper2D/3D` with a rank-independent `CreateBlocks` plus
+`LoadBalancing`; `mpi = 1` requires `auto`, while `cuda = 1` requires `single`.
 
 ### `[physics]`
 
@@ -223,10 +232,12 @@ except `void` needs a task, otherwise `TaskSelector` silently skips it.
 
 `writers = rho, velocity, flag`; `flag_writer = 0|1`. `[checksum]` enables a
 post-run assertion on `POP` and/or `RHO` sumsq; a mismatch prints the actual
-values and returns 1. POP is a `CyclicArray`: its sum/sumsq are
-permutation-invariant, so the pinned value is stable across the CPU/CUDA
-rotation, but the accumulation order differs by a few ulps. Pin `expect_rho` for
-cross-backend comparisons.
+values and returns 1. With `[case] mpi = 1` the checksum reads only inner cells
+and reduces sum/sumsq/max across ranks; pin `expect_pop_mpi`/`expect_rho_mpi`
+for that build, while the non-MPI build keeps the all-cell `expect_*` path. POP
+is a `CyclicArray`: its sum/sumsq are permutation-invariant, so the pinned value
+is stable across the CPU/CUDA rotation, but the accumulation order differs by a
+few ulps. Pin `expect_rho` for cross-backend comparisons.
 
 ## `.op` operator DSL
 
@@ -301,12 +312,14 @@ The golden directories pin these values (relative 1e-6 unless noted):
 | `tests/feature/casegen_mrt` | 586.534128 | 1155.984267 |
 | `tests/feature/casegen_les` | 586.531249 | 1155.988022 |
 | `tests/feature/casegen_plain` | 287.5573693 | 1148.306514 |
+| `tests/feature/casegen_mpi` (inner cells, MPI, 1e-12) | 445.51566903028549 | 1023.9878563745673 |
 | `tests/feature/casegen_dsl_math` (2D `.op`, 200 steps) | 586.5034095 | 1155.987548 |
-| `tests/feature/casegen_cu` (float, 1e-5, RHO only) | — | 1155.991855 |
+| `tests/feature/casegen_cu` (float, 1e-5, RHO only) | — | 1155.992025 |
 | `tests/feature/casegen_3d_cu` (float, 1e-5, RHO only) | — | 5831.932013 |
 
 The 3D and 200-step values are pinned to their exact grid/steps; changing either
-requires re-running and updating the spec.
+requires re-running and updating the spec. The CUDA goldens pin the CPU(float)
+reference; the GPU run may differ by a few `1e-7`.
 
 ## Tests
 
@@ -316,11 +329,12 @@ make test-casegen                                    # unit tests + every golden
 make test-cpu                                        # the repository suite
 ```
 
-`make test-casegen` runs `tools/casegen/check.sh`: it builds and runs every
-golden, asserts its checksum, and skips `casegen_cu`/`casegen_3d_cu` when nvcc or
-a visible GPU is missing. Each golden directory also regenerates with
-`--check --selftest` before it compiles, so a spec change that is not mirrored
-in the committed output fails the build.
+`make test-casegen` runs `tools/casegen/check.sh`: it auto-discovers every
+`tests/feature/casegen*` directory, requires a `--check --selftest` regen rule,
+builds and runs each golden, and asserts its checksum. CUDA directories are
+skipped when nvcc or a visible GPU is missing; MPI directories run under
+`mpirun -np 2` and are skipped when `mpic++` or `mpirun` is missing. A spec
+change that is not mirrored in the committed output fails the build.
 
 ## Limits
 
@@ -328,12 +342,19 @@ in the committed output fails the build.
 * No `open`/`anti_pressure`; `periodic` is serial, single-block, one axis.
 * `plain` is single-rank: the generated `main` rejects `mpi().getSize() > 1`
   until plain+MPI has a test.
+* `[grid] thread_num` must be 1: the OpenMP per-cell paths are not wired, so a
+  larger value is a generation error instead of a silent no-op.
+* `mpi = 1` requires `decompose = auto`; it selects `mpic++` and cannot be
+  combined with `cuda`. Its checksum uses inner cells and a cross-rank reduction,
+  so `expect_pop_mpi`/`expect_rho_mpi` are the values to pin.
 * AABB geometry only; `boundary` boxes must cover the full domain.
 * Initial density is 1; initial velocity is uniform per case (plus
   `set_velocity` wall values).
 * Vector components and array indices are checked against the case's `dim`/`q`
   when the operator is attached; `u[2]` in a 2D case or `f[9]` in D2Q9 is a
   generation-time error.
+* `--check` compares the files it would render; it does not report extra files
+  left in the output directory (for example an old `operators/*.hh`).
 * CUDA is `hidden` + `single` only. It cannot carry `SMAGORINSKY`, so the `les`
   collision and `field(SMAGORINSKY)` are rejected with `cuda = 1`. The CUDA loop
   is collide→stream (matching `examples/cavity2d_cu`), while the CPU hidden loop

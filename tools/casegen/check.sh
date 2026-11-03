@@ -3,17 +3,27 @@
 # Build and run every casegen golden case.
 #
 # Steps:
-#   1. python3 -m unittest discover -s tools/casegen/tests
+#   1. python3 -m unittest discover -s tools/casegen/tests (the summary must
+#      report at least one test)
 #   2. for each tests/feature/casegen*: make clean -> make -> run its TARGET
 #
+# Discovery is automatic, so a new golden only needs its directory to match
+# tests/feature/casegen*.  Every golden must keep `--check --selftest` in its
+# regen rule; otherwise the case is built without verifying the spec/output
+# pair, which is exactly what regenerating the Makefile can silently remove.
+#
+# A directory whose Makefile sets CXXC := nvcc is skipped unless nvcc and a
+# visible GPU are present (or always with --no-cuda).  A directory whose
+# Makefile sets CXXC := mpic++ or FLAGS += -DMPI_ENABLED is skipped unless
+# both mpic++ and mpirun are present, and runs under `mpirun -np 2`.
+#
 # The generated binaries assert their own fixed checksums, so a non-zero exit
-# is a numeric or structural regression.  The CUDA golden is skipped when the
-# toolchain or a visible GPU device is missing.
+# is a numeric or structural regression.
 #
 # Usage:
 #   tools/casegen/check.sh [--no-cuda]
 #
-#   --no-cuda   skip the CUDA golden even when nvcc and a GPU are present
+#   --no-cuda   skip CUDA goldens even when nvcc and a GPU are present
 #
 # Exit status: 0 if nothing failed, 1 otherwise.
 #
@@ -27,7 +37,7 @@ NO_CUDA=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-cuda) NO_CUDA=1 ;;
-    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,/^set -u$/p' "$0" | sed '$d'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -35,8 +45,10 @@ done
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
-# Order matches the golden list in docs/CASEGEN_PLAN.md.
-CASES=(casegen casegen_op casegen_dsl casegen_dsl_math casegen_3d casegen_3d_cu casegen_cu casegen_force casegen_mrt casegen_les casegen_plain)
+# OpenMPI refuses to run as root unless told to; other MPI launchers do not
+# understand the flag, so only add it when actually running as root.
+MPIRUN="mpirun"
+if [ "$(id -u)" = "0" ]; then MPIRUN="mpirun --allow-run-as-root"; fi
 
 UNITTEST_LOG="$(mktemp)"
 BUILD_LOG="$(mktemp)"
@@ -59,14 +71,34 @@ run_target() {
   fi
 }
 
+run_mpi_target() {
+  if have timeout; then
+    timeout 300 $MPIRUN -np 2 "./$1"
+  else
+    $MPIRUN -np 2 "./$1"
+  fi
+}
+
 echo "[1/2] generator unit tests"
-if ( cd "$ROOT" && python3 -m unittest discover -s tools/casegen/tests ) >"$UNITTEST_LOG" 2>&1; then
-  echo "PASS  tools/casegen/tests ($(grep -m1 '^Ran ' "$UNITTEST_LOG" | tr -d '\n'))"
-  pass=$((pass+1))
-else
+( cd "$ROOT" && python3 -m unittest discover -s tools/casegen/tests ) >"$UNITTEST_LOG" 2>&1
+unit_rc=$?
+ran_line="$(grep -m1 -E '^Ran [0-9]+ tests?' "$UNITTEST_LOG" || true)"
+ran_n="$(printf '%s\n' "$ran_line" | sed -n 's/^Ran \([0-9][0-9]*\) tests\?.*/\1/p')"
+
+if [ "$unit_rc" -ne 0 ]; then
   echo "FAIL  tools/casegen/tests"
   tail -n 15 "$UNITTEST_LOG"
   fail=$((fail+1)); FAILED+=("tools/casegen/tests")
+elif [ -z "$ran_n" ]; then
+  echo "FAIL  tools/casegen/tests (no 'Ran N tests' summary)"
+  tail -n 15 "$UNITTEST_LOG"
+  fail=$((fail+1)); FAILED+=("tools/casegen/tests:no-summary")
+elif [ "$ran_n" -le 0 ]; then
+  echo "FAIL  tools/casegen/tests (ran 0 tests)"
+  fail=$((fail+1)); FAILED+=("tools/casegen/tests:empty")
+else
+  echo "PASS  tools/casegen/tests ($ran_line)"
+  pass=$((pass+1))
 fi
 
 if [ "$fail" -ne 0 ]; then
@@ -77,12 +109,37 @@ if [ "$fail" -ne 0 ]; then
   exit 1
 fi
 
+mapfile -t CASE_DIRS < <(find tests/feature -mindepth 1 -maxdepth 1 -type d -name 'casegen*' \
+                         -printf '%p\n' | sort)
+
 echo "[2/2] golden cases"
-for name in "${CASES[@]}"; do
-  rel="tests/feature/$name"
+if [ "${#CASE_DIRS[@]}" -eq 0 ]; then
+  echo "FAIL  tests/feature/casegen* (no golden directories found)"
+  fail=$((fail+1)); FAILED+=("tests/feature/casegen*:empty")
+fi
+
+for rel in "${CASE_DIRS[@]}"; do
+  mf="$rel/Makefile"
+
+  if [ ! -f "$mf" ]; then
+    echo "FAIL  $rel (no Makefile)"
+    fail=$((fail+1)); FAILED+=("$rel:no-makefile")
+    continue
+  fi
+
+  # A regenerated Makefile that drops --check/--selftest would still build,
+  # so reject the drift before deciding whether this platform can run it.
+  if ! grep -qE -- '--check[[:space:]]+--selftest' "$mf"; then
+    echo "FAIL  $rel (regen rule lacks --check --selftest)"
+    fail=$((fail+1)); FAILED+=("$rel:no-selftest")
+    continue
+  fi
+
   is_cuda=0
-  grep -qE '^CXXC[[:space:]]*:?=[[:space:]]*nvcc' "$rel/Makefile" && is_cuda=1
-  target="$(sed -n 's/^TARGET[[:space:]]*=[[:space:]]*//p' "$rel/Makefile" | head -1 | tr -d '[:space:]')"
+  grep -qE '^CXXC[[:space:]]*:?=[[:space:]]*nvcc' "$mf" && is_cuda=1
+  is_mpi=0
+  grep -qE '^CXXC[[:space:]]*:?=[[:space:]]*mpic\+\+' "$mf" && is_mpi=1
+  grep -qE '^[[:space:]]*[^#].*-DMPI_ENABLED' "$mf" && is_mpi=1
 
   if [ "$is_cuda" = 1 ]; then
     reason=""
@@ -102,6 +159,21 @@ for name in "${CASES[@]}"; do
     fi
   fi
 
+  if [ "$is_mpi" = 1 ]; then
+    reason=""
+    if ! have mpic++; then
+      reason="mpic++ not found"
+    elif ! have mpirun; then
+      reason="mpirun not found"
+    fi
+    if [ -n "$reason" ]; then
+      echo "SKIP  $rel (mpi: $reason)"
+      skip=$((skip+1)); SKIPPED+=("$rel: $reason")
+      continue
+    fi
+  fi
+
+  target="$(sed -n 's/^TARGET[[:space:]]*=[[:space:]]*//p' "$mf" | head -1 | tr -d '[:space:]')"
   if [ -z "$target" ]; then
     echo "FAIL  $rel (no TARGET in Makefile)"
     fail=$((fail+1)); FAILED+=("$rel:no-target")
@@ -118,8 +190,12 @@ for name in "${CASES[@]}"; do
     continue
   fi
 
-  ( cd "$rel" && run_target "$target" ) >"$RUN_LOG" 2>&1
-  rc=$?
+  rc=0
+  if [ "$is_mpi" = 1 ]; then
+    ( cd "$rel" && run_mpi_target "$target" ) >"$RUN_LOG" 2>&1 || rc=$?
+  else
+    ( cd "$rel" && run_target "$target" ) >"$RUN_LOG" 2>&1 || rc=$?
+  fi
   clean_case "$rel"
   if [ "$rc" -ne 0 ]; then
     echo "FAIL  $rel (run rc=$rc)"

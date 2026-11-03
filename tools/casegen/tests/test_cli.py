@@ -260,6 +260,89 @@ class CliTest(unittest.TestCase):
         self.assertIn("all: regen", makefile)
         self.assertIn("--check --selftest", makefile)
 
+    # -- optimisation level ------------------------------------------------
+
+    def test_normal_generation_uses_native_optimisation(self) -> None:
+        code, out, err = self.generate()
+        self.assertEqual((code, err), (0, ""))
+        lines = (self.out / "Makefile").read_text(encoding="utf-8").splitlines()
+        self.assertIn("FLAGS += -O3 -march=native", lines)
+
+        # A golden case is built exactly as pinned: --selftest keeps -O2.
+        code, out, err = self.generate("--force", "--selftest")
+        self.assertEqual((code, err), (0, ""))
+        lines = (self.out / "Makefile").read_text(encoding="utf-8").splitlines()
+        self.assertIn("FLAGS += -O2", lines)
+        self.assertNotIn("FLAGS += -O3 -march=native", lines)
+
+    # -- MPI ---------------------------------------------------------------
+
+    def test_mpi_case_emits_the_mpi_build_and_checksum(self) -> None:
+        text = BASE.replace("[case]\nname = demo", "[case]\nname = demo\nmpi = 1")
+        text = text.replace("decompose = single", "decompose = auto")
+        text += (
+            "\n[checksum]\n"
+            "enable = 1\n"
+            "expect_pop_mpi = 445.5\n"
+            "expect_rho_mpi = 1024.0\n"
+            "tol = 1e-12\n"
+        )
+        self.spec.write_text(text, encoding="utf-8")
+        code, out, err = self.generate()
+        self.assertEqual((code, err), (0, ""))
+
+        lines = (self.out / "Makefile").read_text(encoding="utf-8").splitlines()
+        self.assertIn("CXXC := mpic++", lines)
+        self.assertIn("FLAGS += -DMPI_ENABLED", lines)
+        self.assertIn("FLAGS += -O3 -march=native", lines)
+
+        cpp = (self.out / "demo.cpp").read_text(encoding="utf-8")
+        self.assertIn("MPI_Allreduce", cpp)
+        self.assertIn('PrintChecksum("pop inner, MPI"', cpp)
+        self.assertIn('PrintChecksum("rho inner, MPI"', cpp)
+        self.assertIn("constexpr double kExpectPopMpi = 445.5;", cpp)
+        self.assertIn("constexpr double kExpectRhoMpi = 1024.0;", cpp)
+        # The non-MPI fallback stays in the file, so it also builds without
+        # -DMPI_ENABLED.
+        self.assertIn('PrintChecksum("pop", pop_s);', cpp)
+
+    def test_auto_decomposition_is_rank_independent(self) -> None:
+        self.spec.write_text(
+            BASE.replace("decompose = single", "decompose = auto"),
+            encoding="utf-8",
+        )
+        code, out, err = self.generate()
+        self.assertEqual((code, err), (0, ""))
+        cpp = (self.out / "demo.cpp").read_text(encoding="utf-8")
+        # 8 cells / block_cell_len 4 = 2x2 blocks, identical for every rank.
+        self.assertIn("GeoHelper.CreateBlocks(2, 2);", cpp)
+        self.assertNotIn("AdaptiveOptimization", cpp)
+
+    def test_thread_num_other_than_one_is_rejected(self) -> None:
+        text = BASE.replace("thread_num = 1", "thread_num = 2")
+        self.spec.write_text(text, encoding="utf-8")
+        code, out, err = self.generate()
+        self.assertEqual(code, 1)
+        line = text.splitlines().index("thread_num = 2") + 1
+        self.assertIn(f"{self.spec}:{line}:", err)
+        self.assertIn("OpenMP is not wired; set thread_num = 1", err)
+
+    def test_mpi_and_cuda_cannot_share_a_makefile(self) -> None:
+        text = BASE.replace(
+            "[case]\nname = demo", "[case]\nname = demo\nmpi = 1\ncuda = 1"
+        )
+        self.spec.write_text(text, encoding="utf-8")
+        code, out, err = self.generate()
+        self.assertEqual(code, 1)
+        self.assertIn("mpic++ / nvcc", err)
+
+    def test_mpi_requires_auto_decomposition(self) -> None:
+        text = BASE.replace("[case]\nname = demo", "[case]\nname = demo\nmpi = 1")
+        self.spec.write_text(text, encoding="utf-8")
+        code, out, err = self.generate()
+        self.assertEqual(code, 1)
+        self.assertIn("decompose = auto", err)
+
     # -- [operators] diagnostics ------------------------------------------
 
     def test_missing_operator_file_is_a_case_error(self) -> None:

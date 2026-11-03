@@ -345,7 +345,9 @@ def _scan(path: str, text: str) -> Dict[str, _Section]:
 
 def _build_case(path: str, sections: Dict[str, _Section], dim: int) -> Dict[str, Any]:
     view = _View(path, sections["case"])
-    view.reject_unknown(("name", "dim", "float", "latset", "cuda", "selftest"))
+    view.reject_unknown(
+        ("name", "dim", "float", "latset", "cuda", "selftest", "mpi")
+    )
 
     name = view.get_str("name")
     assert name is not None
@@ -369,12 +371,14 @@ def _build_case(path: str, sections: Dict[str, _Section], dim: int) -> Dict[str,
 
     cuda = view.get_bool("cuda", required=False, default=False)
     selftest = view.get_bool("selftest", required=False, default=False)
+    mpi = view.get_bool("mpi", required=False, default=False)
     return {
         "name": name,
         "float_type": float_type,
         "latset": latset,
         "cuda": bool(cuda),
         "selftest": bool(selftest),
+        "mpi": bool(mpi),
     }
 
 
@@ -647,21 +651,42 @@ def _build_output(path: str, sections: Dict[str, _Section]) -> Dict[str, Any]:
 
 def _build_checksum(path: str, sections: Dict[str, _Section]) -> Dict[str, Any]:
     if "checksum" not in sections:
-        return {"enable": False, "expect_pop": None, "expect_rho": None, "tol": 1e-6}
+        return {
+            "enable": False,
+            "expect_pop": None,
+            "expect_rho": None,
+            "expect_pop_mpi": None,
+            "expect_rho_mpi": None,
+            "tol": 1e-6,
+        }
     view = _View(path, sections["checksum"])
-    view.reject_unknown(("enable", "expect_pop", "expect_rho", "tol"))
+    view.reject_unknown(
+        ("enable", "expect_pop", "expect_rho", "expect_pop_mpi", "expect_rho_mpi", "tol")
+    )
     enable = view.get_bool("enable", required=False, default=False)
     expect_pop = view.get_float("expect_pop", required=False)
     expect_rho = view.get_float("expect_rho", required=False)
+    expect_pop_mpi = view.get_float("expect_pop_mpi", required=False)
+    expect_rho_mpi = view.get_float("expect_rho_mpi", required=False)
     tol = view.get_float("tol", required=False, default=1e-6, positive=True)
-    if enable and expect_pop is None and expect_rho is None:
+    if (
+        enable
+        and expect_pop is None
+        and expect_rho is None
+        and expect_pop_mpi is None
+        and expect_rho_mpi is None
+    ):
         view.error(
-            "checksum is enabled but neither expect_pop nor expect_rho is given", "enable"
+            "checksum is enabled but neither expect_pop nor expect_rho is given "
+            "(and no expect_pop_mpi/expect_rho_mpi)",
+            "enable",
         )
     return {
         "enable": bool(enable),
         "expect_pop": expect_pop,
         "expect_rho": expect_rho,
+        "expect_pop_mpi": expect_pop_mpi,
+        "expect_rho_mpi": expect_rho_mpi,
         "tol": tol,
     }
 
@@ -707,7 +732,7 @@ def _build_spec(path: str, sections: Dict[str, _Section]) -> CaseSpec:
     output = _build_output(path, sections)
     checksum = _build_checksum(path, sections)
 
-    return CaseSpec(
+    spec = CaseSpec(
         name=case_values["name"],
         dim=dim,
         float_type=case_values["float_type"],
@@ -730,6 +755,10 @@ def _build_spec(path: str, sections: Dict[str, _Section]) -> CaseSpec:
         operators=operators,
         selftest=case_values["selftest"],
     )
+    # [case] mpi is a case-file switch, not part of the frozen block model;
+    # CaseSpec is a plain dataclass, so it travels on the instance.
+    spec.mpi = bool(case_values["mpi"])
+    return spec
 
 
 # ---------------------------------------------------------------------------
@@ -839,6 +868,20 @@ def validate_case(spec: CaseSpec, sections: Optional[Dict[str, _Section]] = None
         raise CasegenError(
             f"unknown field(s): {', '.join(unknown)}",
             _span_for(path, sections, "fields", "list"),
+        )
+    if spec.thread_num != 1:
+        message = "OpenMP is not wired; set thread_num = 1"
+        if spec.schedule.get("periodic") is not None:
+            message += "; the periodic boundary is serial-only"
+        raise CasegenError(
+            message,
+            _span_for(path, sections, "grid", "thread_num"),
+        )
+    if getattr(spec, "mpi", False) and spec.cuda:
+        raise CasegenError(
+            "mpi = 1 and cuda = 1 select different compilers (mpic++ / nvcc); "
+            "generate a CPU case for MPI",
+            _span_for(path, sections, "case", "mpi"),
         )
     seen_bits: Dict[int, str] = {}
     for name, bit in spec.flags.items():
@@ -1089,8 +1132,15 @@ def validate_case(spec: CaseSpec, sections: Optional[Dict[str, _Section]] = None
 
     # Checksum thresholds --------------------------------------------------
     if spec.checksum.get("enable"):
-        if spec.checksum.get("expect_pop") is None and spec.checksum.get("expect_rho") is None:
+        expectations = (
+            spec.checksum.get("expect_pop"),
+            spec.checksum.get("expect_rho"),
+            spec.checksum.get("expect_pop_mpi"),
+            spec.checksum.get("expect_rho_mpi"),
+        )
+        if all(value is None for value in expectations):
             raise CasegenError(
-                "checksum is enabled but neither expect_pop nor expect_rho is given",
+                "checksum is enabled but neither expect_pop nor expect_rho is "
+                "given (and no expect_pop_mpi/expect_rho_mpi)",
                 _span_for(path, sections, "checksum", "enable"),
             )

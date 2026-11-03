@@ -4,9 +4,10 @@ on:
   push:
   pull_request:
 
-# Three gates. The engine job catches a submodule bump that builds but
+# Four gates. The engine job catches a submodule bump that builds but
 # miscompiles; the unrollfor job is the only one that exercises the generated
-# `.ur.h` headers at all; the casegen job is the only one that rebuilds the
+# `.ur.h` headers at all; the cpu-tests job runs the engine suite on the
+# default CPU build; the casegen job is the only one that rebuilds the
 # generated golden cases from their specs.
 jobs:
   engine:
@@ -47,6 +48,18 @@ jobs:
         run: |
           make -C examples/cavity3d clean
           make -C examples/cavity3d XCORE_LIB=/nonexistent
+
+  cpu-tests:
+    # The CPU suite: block/feature/io/regression plus the casegen goldens.
+    # `make test-cpu` passes --no-cuda, and tests/run_tests.sh skips MPI
+    # targets when mpic++ is unavailable (the runner does not install MPI).
+    # The tests build with -O2 and without -D_UNROLLFOR, so neither the cse
+    # submodule nor a prebuilt xcore library is required.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run the CPU tests
+        run: make test-cpu
 
   casegen:
     # The golden cases regenerate from their `.case` specs with --check, so a

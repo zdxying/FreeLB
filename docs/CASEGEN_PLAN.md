@@ -9,7 +9,8 @@
 
 生成器只负责装配：字段集合、几何涂色、边界、算子选择、主循环骨架、`.ini` 与 `Makefile`。
 物理内核来自内置目录或 `.op` 算子。产物是一次性脚手架，用户拥有并可以继续手改。
-不改 `src/`、`make.mk`、`tests/run_tests.sh`；不做 CA、自由表面、AMR。
+除 §2 记录的 periodic comm 存储修复外，不改 `src/`；不改 `make.mk`、`tests/run_tests.sh`；
+不做 CA、自由表面、AMR。
 
 这是有意的窄口：结构是编译期类型装配，运行期参数已经在 `.ini`；把两者都搬进一门新语言，
 收益是省几百行誊写，代价是重新实现类型检查、诊断和一层永久维护面。
@@ -52,19 +53,19 @@
 
 - `open` / `anti_pressure`：生成期明确报错，`--list` 不列出。退出条件：有真实开边界用例
   与固定基线后再接入。
-- 3D CUDA：只做过编译 + 短跑冒烟，没有 CPU 等价基线。退出条件：3D GPU 校验和与 CPU
-  对齐并写入 golden。
-- `plain` + MPI、`periodic` 多层/多轴：未验证。退出条件：各自有 `mpirun` 测试。
+- `plain` + MPI：生成代码在 `mpi().getSize() > 1` 时明确报错，直到有 plain 的 `mpirun`
+  校验和测试。`periodic` 的多层/多轴：未验证。
 - FP16：未验证。按 `AGENTS.md` §3 的 CUDA/FP16 行手工跑过后再声明。
 
 ## 5. 验收基线
 
-- `python3 -m unittest discover -s tools/casegen/tests`：145 项。
-- 11 个 golden 目录：
-  `tests/feature/casegen{,_op,_dsl,_dsl_math,_3d,_3d_cu,_cu,_force,_mrt,_les,_plain}`，
+- `python3 -m unittest discover -s tools/casegen/tests`：151 项。
+- 12 个 golden 目录：
+  `tests/feature/casegen{,_op,_dsl,_dsl_math,_3d,_3d_cu,_cu,_force,_mrt,_les,_mpi,_plain}`，
   每个 `make` 前跑 `--check --selftest`。
-- `make test-casegen`：单测 + 全部 golden；无 nvcc/GPU 时跳过两个 CUDA 目录。
-- `make test-cpu`：PASS 26 / FAIL 0 / SKIP 4；`tests/regression/cavity2d` 仍为
+- `make test-casegen`：自动发现全部 golden；CUDA 按 nvcc/GPU 跳过，MPI 目录跑
+  `mpirun -np 2`。本机 `PASS 13 / FAIL 0 / SKIP 0`。
+- `make test-cpu`：PASS 27 / FAIL 0 / SKIP 4；`tests/regression/cavity2d` 仍为
   `7728.702031`。
 - 固定值表在 `tools/casegen/README.md` 的 “Exact checksums”；实现细节以代码为准。
 
@@ -80,35 +81,30 @@
 
 | 方向 | 价值 | 代价 | 判断 |
 | --- | --- | --- | --- |
-| CI 接入 + `make test-casegen` | 高：golden 是唯一防漂移手段 | 0.5–1 天 | 已做（本轮） |
-| DSL 数学函数 / 向量分量 / 白名单字段 | 高：解锁真实自定义算子 | 1–1.5 周 | 已做（本轮） |
-| 3D CUDA 等价基线、plain+MPI 取舍 | 中：补两个验证洞 | 1–2 天 | 已做（本轮） |
+| CI 接入 + `make test-casegen` | 高：golden 是唯一防漂移手段 | 0.5–1 天 | 已落地 |
+| DSL 数学函数 / 向量分量 / 白名单字段 | 高：解锁真实自定义算子 | 1–1.5 周 | 已落地 |
+| 3D CUDA 等价基线、plain+MPI 取舍 | 中：补两个验证洞 | 1–2 天 | 已落地 |
+| 生成 Makefile 的 `-O3 -march=native` 选项 | 低中：避免生成算例比手写慢 | 0.5 天 | 已落地 |
 | `open` / `anti_pressure` | 中高：最大的缺失边界族 | 1–2 周 | 有真实开边界用例再做 |
 | 区域初值 `set_value` | 中：AABB 之外最实用的缺口 | 3–5 天 | 先于形状几何 |
 | 目录扩展（力变体 / 非牛顿 / 热） | 中：每个 1–2 天 + 一个 golden | 需求驱动 | 按用例加 |
-| 生成 Makefile 的 `-O3 -march=native` 选项 | 低中：避免生成算例比手写慢 | 0.5 天 | 顺手做 |
 | CA / 自由面 / AMR / 运行期解释器 | — | 数月 | 不做 |
 
-### 本轮已执行（1–3）
+### 已落地
 
-1. **CI + `make test-casegen`**：`tools/casegen/check.sh` 先跑 137 个单测，再对 10 个
-   golden 逐个 clean→build→run；根 Makefile 与 `.github/workflows/ci.yml` 都接入了。
-   CUDA 目录按 nvcc/GPU 自动跳过。
-2. **DSL 表达力**：`sqrt/abs/min/max/clamp`、`u[0..2]`、`field(RHO/VELOCITY/FORCE/
-   SMAGORINSKY)`；`force()` 保留为 `field(FORCE)` 别名。验收算例
-   `tests/feature/casegen_dsl_math`：POP `586.5034095`、RHO `1155.987548`。
-3. **验证洞**：3D CUDA 基线 CPU(float) RHO `5831.932013`，GPU 实测 `5831.9294`
-   （相对 `4.5e-7`，容差 `1e-5`）；`plain` 生成代码在 `mpi().getSize() > 1` 时明确
-   报错，`mpirun -np 2` 已实测 exit 1，`-np 1` 校验和不变。
-
-### 本轮 P0 修复（审计后）
-
-- 自定义 `.op` 算子进入 rho/U pass：`casegen_op`（独占 `my_bgk`）与目录 BGK 的
-  POP/RHO 校验和逐位一致；`bulk = bgk` + `obstacle = my_op` 的混用任务也有单测。
-- DSL 按 `q/dim` 检查字面量下标：`f[9]`（D2Q9）、`w(9)`、2D 的 `u[2]` 在生成期报
-  `file:line`，不再生成越界访问。
-- `cuda = 1` 且字段含 `SMAGORINSKY` 在生成期拒绝：设备字段集没有该镜像，
-  `les`/`field(SMAGORINSKY)` 无法在 CUDA 下编译。
+- **自动化**：`check.sh` 自动发现 `tests/feature/casegen*`，断言单测数大于 0 且每个
+  Makefile 保留 `--check --selftest`；CUDA 按 nvcc/GPU 跳过，MPI 目录跑 `mpirun -np 2`。
+  CI 有 `casegen` 与 `cpu-tests` 两个 job。
+- **DSL**：`sqrt/abs/min/max/clamp`、`u[k]`、`field(RHO/VELOCITY/FORCE/SMAGORINSKY)`；
+  `force()` 是 `field(FORCE)` 别名。下标按 `q/dim` 检查。验收算例 `casegen_dsl_math`
+  （POP `586.5034095`、RHO `1155.987548`）。
+- **验证洞**：3D CUDA 基线 CPU(float) RHO `5831.932013`，GPU `5831.9294`（`4.5e-7`）；
+  MPI 内点校验和 `casegen_mpi`（np1 = np2：POP `445.51566903028549`、RHO
+  `1023.9878563745673`）；`plain` 多 rank 明确报错；`thread_num != 1` 生成期拒绝。
+- **审计修复**：自定义 `.op` 进入 rho/U pass（`casegen_op` 与目录 BGK 逐位一致）；
+  `f[9]`/2D `u[2]` 生成期报错；`cuda = 1` + `SMAGORINSKY` 生成期拒绝。
+- **构建**：普通生成的 CPU Makefile 用 `-O3 -march=native`；golden 用 `-O2` 保持基线
+  可复现。
 
 ### 暂缓
 

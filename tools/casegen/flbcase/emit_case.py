@@ -10,7 +10,9 @@ plain schedules (plain with an optional serial periodic axis; it accepts a
 single MPI rank only, because the plain ordering has not been validated under
 MPI), single or auto
 block decomposition, rho/velocity writers, checkpoint/restart and the
-pop/rho checksums.
+pop/rho checksums.  ``[case] mpi = 1`` builds with mpic++ and
+``-DMPI_ENABLED``; its checksums read each block's interior and reduce across
+ranks with ``MPI_SUM``/``MPI_MAX`` so overlap cells are not counted twice.
 
 The hidden layout mirrors tests/regression/cavity2d: SimplifiedConverterFromRT
 (Ni, char_u, rt), zero initial velocity, ``Stream()`` then
@@ -104,6 +106,11 @@ def _int(value, where: str) -> int:
     except (TypeError, ValueError):
         raise CasegenError(f"{where}: expected an integer, got {value!r}")
     return number
+
+
+def _block_count(n, block_cell_len) -> int:
+    """Number of blocks along one axis for the rank-independent auto layout."""
+    return max(1, int(n) // int(block_cell_len))
 
 
 def _truthy(value) -> bool:
@@ -348,18 +355,40 @@ def _check_supported(spec: CaseSpec) -> None:
     if _truthy(checksum.get("enable", 0)):
         expect_pop = checksum.get("expect_pop")
         expect_rho = checksum.get("expect_rho")
+        expect_pop_mpi = checksum.get("expect_pop_mpi")
+        expect_rho_mpi = checksum.get("expect_rho_mpi")
         if expect_pop is not None and "POP" not in spec.fields:
             raise CasegenError("[checksum] expect_pop requires POP in [fields]")
         if expect_rho is not None and "RHO" not in spec.fields:
             raise CasegenError("[checksum] expect_rho requires RHO in [fields]")
-        if expect_pop is None and expect_rho is None:
+        if expect_pop_mpi is not None and "POP" not in spec.fields:
+            raise CasegenError("[checksum] expect_pop_mpi requires POP in [fields]")
+        if expect_rho_mpi is not None and "RHO" not in spec.fields:
+            raise CasegenError("[checksum] expect_rho_mpi requires RHO in [fields]")
+        if (
+            expect_pop is None
+            and expect_rho is None
+            and expect_pop_mpi is None
+            and expect_rho_mpi is None
+        ):
             raise CasegenError(
-                "[checksum] enable = 1 needs expect_pop and/or expect_rho; "
-                "there is nothing to assert"
+                "[checksum] enable = 1 needs expect_pop/expect_rho or "
+                "expect_pop_mpi/expect_rho_mpi; there is nothing to assert"
             )
         tol = checksum.get("tol", 1e-6)
         if not math.isfinite(float(tol)) or float(tol) < 0.0:
             raise CasegenError(f"[checksum] tol = {tol!r} must be finite and >= 0")
+
+    if getattr(spec, "mpi", False) and spec.cuda:
+        raise CasegenError(
+            "[case] mpi = 1 and cuda = 1 select different compilers "
+            "(mpic++ / nvcc); generate a CPU case for MPI"
+        )
+    if getattr(spec, "mpi", False) and spec.decompose != "auto":
+        raise CasegenError(
+            "[case] mpi = 1 needs [grid] decompose = auto; a single block would "
+            "be built on every rank"
+        )
 
 
 def _check_regions(spec: CaseSpec) -> None:
@@ -782,6 +811,109 @@ def _writer_lines(spec: CaseSpec) -> Tuple[List[str], List[str]]:
     return decls + use, ["NSWriter.WriteBinary(MainLoopTimer());"]
 
 
+def _mpi_inner_pop_lines() -> List[str]:
+    """POP sum/sumsq/maxabs over every block's interior, then MPI_Allreduce.
+
+    The inner region is ``overlap .. N - overlap`` in every direction: those
+    cells tile the domain exactly once, while the halos are duplicated across
+    blocks and ranks.
+    """
+    lines = [
+        "double pop_sum = 0.0, pop_sumsq = 0.0, pop_maxabs = 0.0;",
+        "for (auto& bl : NSLattice.getBlockLats()) {",
+        "  const auto& popf = bl.getField<POP<T, LatSet::q>>();",
+        "  const int overlap = bl.getOverlap();",
+        "  if constexpr (LatSet::d == 2) {",
+        "    for (int j = overlap; j < bl.getNy() - overlap; ++j) {",
+        "      for (int i = overlap; i < bl.getNx() - overlap; ++i) {",
+        "        const std::size_t id = std::size_t(j) * bl.getNx() + i;",
+        "        for (unsigned int d = 0; d < LatSet::q; ++d) {",
+        "          const double v = static_cast<double>(popf.getField(d)[id]);",
+        "          pop_sum += v;",
+        "          pop_sumsq += v * v;",
+        "          const double a = v < 0.0 ? -v : v;",
+        "          pop_maxabs = a > pop_maxabs ? a : pop_maxabs;",
+        "        }",
+        "      }",
+        "    }",
+        "  } else {",
+        "    for (int k = overlap; k < bl.getNz() - overlap; ++k) {",
+        "      for (int j = overlap; j < bl.getNy() - overlap; ++j) {",
+        "        for (int i = overlap; i < bl.getNx() - overlap; ++i) {",
+        "          const std::size_t id = std::size_t(k) * bl.getProjection()[2] +",
+        "                                 std::size_t(j) * bl.getProjection()[1] + i;",
+        "          for (unsigned int d = 0; d < LatSet::q; ++d) {",
+        "            const double v = static_cast<double>(popf.getField(d)[id]);",
+        "            pop_sum += v;",
+        "            pop_sumsq += v * v;",
+        "            const double a = v < 0.0 ? -v : v;",
+        "            pop_maxabs = a > pop_maxabs ? a : pop_maxabs;",
+        "          }",
+        "        }",
+        "      }",
+        "    }",
+        "  }",
+        "}",
+        "const std::array<double, 3> pop_local{pop_sum, pop_sumsq, pop_maxabs};",
+        "std::array<double, 3> pop_s{0.0, 0.0, 0.0};",
+        "MPI_Allreduce(pop_local.data(), pop_s.data(), 1, MPI_DOUBLE, MPI_SUM,",
+        "              MPI_COMM_WORLD);",
+        "MPI_Allreduce(pop_local.data() + 1, pop_s.data() + 1, 1, MPI_DOUBLE,",
+        "              MPI_SUM, MPI_COMM_WORLD);",
+        "MPI_Allreduce(pop_local.data() + 2, pop_s.data() + 2, 1, MPI_DOUBLE,",
+        "              MPI_MAX, MPI_COMM_WORLD);",
+        'frelb_diag::PrintChecksum("pop inner, MPI", pop_s);',
+    ]
+    return lines
+
+
+def _mpi_inner_rho_lines() -> List[str]:
+    """RHO sum/sumsq/maxabs over every block's interior, then MPI_Allreduce."""
+    lines = [
+        "double rho_sum = 0.0, rho_sumsq = 0.0, rho_maxabs = 0.0;",
+        "for (auto& bl : NSLattice.getBlockLats()) {",
+        "  const auto& rhof = bl.getField<RHO<T>>();",
+        "  const int overlap = bl.getOverlap();",
+        "  if constexpr (LatSet::d == 2) {",
+        "    for (int j = overlap; j < bl.getNy() - overlap; ++j) {",
+        "      for (int i = overlap; i < bl.getNx() - overlap; ++i) {",
+        "        const std::size_t id = std::size_t(j) * bl.getNx() + i;",
+        "        const double v = static_cast<double>(rhof.getField(0)[id]);",
+        "        rho_sum += v;",
+        "        rho_sumsq += v * v;",
+        "        const double a = v < 0.0 ? -v : v;",
+        "        rho_maxabs = a > rho_maxabs ? a : rho_maxabs;",
+        "      }",
+        "    }",
+        "  } else {",
+        "    for (int k = overlap; k < bl.getNz() - overlap; ++k) {",
+        "      for (int j = overlap; j < bl.getNy() - overlap; ++j) {",
+        "        for (int i = overlap; i < bl.getNx() - overlap; ++i) {",
+        "          const std::size_t id = std::size_t(k) * bl.getProjection()[2] +",
+        "                                 std::size_t(j) * bl.getProjection()[1] + i;",
+        "          const double v = static_cast<double>(rhof.getField(0)[id]);",
+        "          rho_sum += v;",
+        "          rho_sumsq += v * v;",
+        "          const double a = v < 0.0 ? -v : v;",
+        "          rho_maxabs = a > rho_maxabs ? a : rho_maxabs;",
+        "        }",
+        "      }",
+        "    }",
+        "  }",
+        "}",
+        "const std::array<double, 3> rho_local{rho_sum, rho_sumsq, rho_maxabs};",
+        "std::array<double, 3> rho_s{0.0, 0.0, 0.0};",
+        "MPI_Allreduce(rho_local.data(), rho_s.data(), 1, MPI_DOUBLE, MPI_SUM,",
+        "              MPI_COMM_WORLD);",
+        "MPI_Allreduce(rho_local.data() + 1, rho_s.data() + 1, 1, MPI_DOUBLE,",
+        "              MPI_SUM, MPI_COMM_WORLD);",
+        "MPI_Allreduce(rho_local.data() + 2, rho_s.data() + 2, 1, MPI_DOUBLE,",
+        "              MPI_MAX, MPI_COMM_WORLD);",
+        'frelb_diag::PrintChecksum("rho inner, MPI", rho_s);',
+    ]
+    return lines
+
+
 def _checksum_lines(spec: CaseSpec, cuda: bool = False) -> List[str]:
     checksum = spec.checksum
     if not _truthy(checksum.get("enable", 0)):
@@ -824,8 +956,13 @@ def _checksum_lines(spec: CaseSpec, cuda: bool = False) -> List[str]:
 
     has_pop = "POP" in spec.fields
     has_rho = "RHO" in spec.fields
+    mpi = bool(getattr(spec, "mpi", False))
 
     if has_pop:
+        if mpi:
+            lines.append("#ifdef MPI_ENABLED")
+            lines.extend(_mpi_inner_pop_lines())
+            lines.append("#else")
         lines.append("std::array<double, 3> pop_s{0.0, 0.0, 0.0};")
         lines.append("for (auto& bl : NSLattice.getBlockLats()) {")
         lines.append(
@@ -837,9 +974,15 @@ def _checksum_lines(spec: CaseSpec, cuda: bool = False) -> List[str]:
         lines.append("  pop_s[2] = s[2] > pop_s[2] ? s[2] : pop_s[2];")
         lines.append("}")
         lines.append('frelb_diag::PrintChecksum("pop", pop_s);')
+        if mpi:
+            lines.append("#endif")
         lines.append("")
 
     if has_rho:
+        if mpi:
+            lines.append("#ifdef MPI_ENABLED")
+            lines.extend(_mpi_inner_rho_lines())
+            lines.append("#else")
         lines.append("// RHO uses the same measure and the same all-block-cell order as")
         lines.append("// the pop checksum: the field manager's default forEach.")
         lines.append("double rho_sum = 0.0, rho_sumsq = 0.0, rho_maxabs = 0.0;")
@@ -854,6 +997,8 @@ def _checksum_lines(spec: CaseSpec, cuda: bool = False) -> List[str]:
             "const std::array<double, 3> rho_s{rho_sum, rho_sumsq, rho_maxabs};"
         )
         lines.append('frelb_diag::PrintChecksum("rho", rho_s);')
+        if mpi:
+            lines.append("#endif")
         lines.append("")
 
     if expect_pop is not None:
@@ -863,6 +1008,18 @@ def _checksum_lines(spec: CaseSpec, cuda: bool = False) -> List[str]:
     if expect_rho is not None:
         lines.append(
             "constexpr double kExpectRho = %s;" % _num(expect_rho, "[checksum] expect_rho")
+        )
+    expect_pop_mpi = checksum.get("expect_pop_mpi")
+    expect_rho_mpi = checksum.get("expect_rho_mpi")
+    if mpi and expect_pop_mpi is not None:
+        lines.append(
+            "constexpr double kExpectPopMpi = %s;"
+            % _num(expect_pop_mpi, "[checksum] expect_pop_mpi")
+        )
+    if mpi and expect_rho_mpi is not None:
+        lines.append(
+            "constexpr double kExpectRhoMpi = %s;"
+            % _num(expect_rho_mpi, "[checksum] expect_rho_mpi")
         )
     lines.append("constexpr double kChecksumTol = %s;" % _num(tol, "[checksum] tol"))
     lines.append("")
@@ -881,6 +1038,22 @@ def _checksum_lines(spec: CaseSpec, cuda: bool = False) -> List[str]:
     else:  # pragma: no cover - enable without POP/RHO is rejected earlier
         lines.append("bool ok = true;")
 
+    has_mpi_expect = expect_pop_mpi is not None or expect_rho_mpi is not None
+    has_plain_expect = expect_pop is not None or expect_rho is not None
+    if mpi and (has_mpi_expect or has_plain_expect):
+        lines.append("#ifdef MPI_ENABLED")
+    if mpi and expect_pop_mpi is not None:
+        lines.append(
+            "if (std::abs(pop_s[1] - kExpectPopMpi) > "
+            "kChecksumTol * std::abs(kExpectPopMpi)) ok = false;"
+        )
+    if mpi and expect_rho_mpi is not None:
+        lines.append(
+            "if (std::abs(rho_s[1] - kExpectRhoMpi) > "
+            "kChecksumTol * std::abs(kExpectRhoMpi)) ok = false;"
+        )
+    if mpi and has_plain_expect:
+        lines.append("#else")
     if expect_pop is not None:
         lines.append(
             "if (std::abs(pop_s[1] - kExpectPop) > "
@@ -891,6 +1064,8 @@ def _checksum_lines(spec: CaseSpec, cuda: bool = False) -> List[str]:
             "if (std::abs(rho_s[1] - kExpectRho) > "
             "kChecksumTol * std::abs(kExpectRho)) ok = false;"
         )
+    if mpi and (has_mpi_expect or has_plain_expect):
+        lines.append("#endif")
     lines.append("if (!ok) {")
     lines.append(
         '  std::cerr << "[checksum] mismatch (relative tolerance " '
@@ -1100,25 +1275,33 @@ def _render_cpp(spec: CaseSpec) -> str:
     )
     lines.extend("  " + line for line in _aabb_lines(spec, region_ids))
     lines.append("")
+    # An auto layout has to be the same for every rank count: the checksums
+    # sum each block's interior, and AdaptiveOptimization(np) re-splits the
+    # domain per np (for 32x32/np=2 it produced two 30x15 blocks, dropping the
+    # outer ring).  CreateBlocks(bx, by[, bz]) is rank independent;
+    # LoadBalancing(np) then only decides which rank owns which block.
     if spec.decompose == "single":
         if dim == 3:
             lines.append("  BlockGeometry3D<T> Geo(Ni, Nj, Nk, 1, domain, Cell_Len);")
         else:
             lines.append("  BlockGeometry2D<T> Geo(Ni, Nj, 1, domain, Cell_Len);")
     elif dim == 3:
+        bx = _block_count(spec.n[0], spec.block_cell_len)
+        by = _block_count(spec.n[1], spec.block_cell_len)
+        bz = _block_count(spec.n[2], spec.block_cell_len)
         lines.append(
             "  BlockGeometryHelper3D<T> GeoHelper(Ni, Nj, Nk, domain, Cell_Len, BlockCellLen);"
         )
-        lines.append("  GeoHelper.CreateBlocks();")
-        lines.append("  GeoHelper.AdaptiveOptimization(mpi().getSize());")
+        lines.append("  GeoHelper.CreateBlocks(%d, %d, %d);" % (bx, by, bz))
         lines.append("  GeoHelper.LoadBalancing(mpi().getSize());")
         lines.append("  BlockGeometry3D<T> Geo(GeoHelper);")
     else:
+        bx = _block_count(spec.n[0], spec.block_cell_len)
+        by = _block_count(spec.n[1], spec.block_cell_len)
         lines.append(
             "  BlockGeometryHelper2D<T> GeoHelper(Ni, Nj, domain, Cell_Len, BlockCellLen);"
         )
-        lines.append("  GeoHelper.CreateBlocks();")
-        lines.append("  GeoHelper.AdaptiveOptimization(mpi().getSize());")
+        lines.append("  GeoHelper.CreateBlocks(%d, %d);" % (bx, by))
         lines.append("  GeoHelper.LoadBalancing(mpi().getSize());")
         lines.append("  BlockGeometry2D<T> Geo(GeoHelper);")
     lines.append("")
@@ -1447,6 +1630,15 @@ def _render_makefile(spec: CaseSpec, out_dir: str, repo_root: str) -> str:
         "ROOT := %s" % root,
         "",
     ]
+    # A golden case is built exactly as pinned, so it keeps -O2.  A normal
+    # generated case is meant to be a real simulation: optimise it like the
+    # hand-written examples.  CUDA already has -arch=native, so it only needs
+    # -O3.
+    if spec.selftest:
+        cpu_opt = ["FLAGS += -O2"]
+    else:
+        cpu_opt = ["FLAGS += -O3 -march=native"]
+    mpi = bool(getattr(spec, "mpi", False))
     if spec.cuda:
         # tests/run_tests.sh recognises a CUDA target by this literal; make.mk
         # keys the .cu rule and the -flto guard on the same variable.
@@ -1455,18 +1647,27 @@ def _render_makefile(spec: CaseSpec, out_dir: str, repo_root: str) -> str:
                 "CXXC := nvcc",
                 "",
                 "FLAGS += -arch=native",
-                "FLAGS += -O2",
+                "FLAGS += -O3" if not spec.selftest else "FLAGS += -O2",
                 "FLAGS += -DFLOAT_TYPE=%s" % spec.float_type,
                 "FLAGS += --expt-relaxed-constexpr",
             ]
         )
-    else:
+    elif mpi:
+        # make.mk already keys the MPI build on these two: CXXC picks mpic++
+        # (never g++) and -DMPI_ENABLED opens the MPI paths.  Setting only one
+        # of them produces a binary that links but silently runs serially.
         lines.extend(
             [
-                "FLAGS += -O2",
-                "FLAGS += -DFLOAT_TYPE=%s" % spec.float_type,
+                "CXXC := mpic++",
+                "",
+                "FLAGS += -DMPI_ENABLED",
             ]
         )
+        lines.extend(cpu_opt)
+        lines.append("FLAGS += -DFLOAT_TYPE=%s" % spec.float_type)
+    else:
+        lines.extend(cpu_opt)
+        lines.append("FLAGS += -DFLOAT_TYPE=%s" % spec.float_type)
     lines.extend(
         [
             "",
