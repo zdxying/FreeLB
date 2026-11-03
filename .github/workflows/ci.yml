@@ -4,9 +4,10 @@ on:
   push:
   pull_request:
 
-# Two gates. The engine job catches a submodule bump that builds but
+# Three gates. The engine job catches a submodule bump that builds but
 # miscompiles; the unrollfor job is the only one that exercises the generated
-# `.ur.h` headers at all.
+# `.ur.h` headers at all; the casegen job is the only one that rebuilds the
+# generated golden cases from their specs.
 jobs:
   engine:
     # The cse engine ships its own suite (FLOP pins, numerical verifiers, a
@@ -46,3 +47,16 @@ jobs:
         run: |
           make -C examples/cavity3d clean
           make -C examples/cavity3d XCORE_LIB=/nonexistent
+
+  casegen:
+    # The golden cases regenerate from their `.case` specs with --check, so a
+    # spec/output drift fails the build. They use -O2 without -D_UNROLLFOR, so
+    # neither xcore nor csegen is needed and no submodule checkout is required;
+    # the CUDA golden skips itself when the runner has no GPU.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit-test the generator
+        run: python3 -m unittest discover -s tools/casegen/tests
+      - name: Build and run the golden cases
+        run: make test-casegen
