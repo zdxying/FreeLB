@@ -163,6 +163,89 @@ class ParseAndRenderTests(unittest.TestCase):
         self.assertIn("u = latset::c<LatSet>(3);", header)
         self.assertEqual(op.needs, {"POP", "FORCE"})
 
+    def test_math_scalar_functions(self):
+        op = parse_source(
+            """\
+            operator probe {
+              var rho: scalar
+              var u: vector
+              var s: scalar
+              body {
+                u = force()
+                s = sqrt(abs(min(dot(u, u), norm2(u))))
+                rho = max(clamp(s, 0, 1), min(s, 1))
+              }
+            }
+            """
+        )
+        header = operator_dsl.render_operator(op)
+        self.assertIn("#include <algorithm>", header)
+        self.assertIn("#include <cmath>", header)
+        self.assertIn("std::sqrt(", header)
+        self.assertIn("std::abs(", header)
+        self.assertIn("std::min(", header)
+        self.assertIn("std::max(", header)
+        self.assertIn("std::clamp(", header)
+
+    def test_vector_component_expansions(self):
+        op = parse_source(
+            """\
+            operator probe {
+              var rho: scalar
+              var u: vector
+              body {
+                u = force()
+                rho = u[0] + u[2]
+              }
+            }
+            """
+        )
+        header = operator_dsl.render_operator(op)
+        self.assertIn("rho = (u[0] + u[2]);", header)
+
+    def test_field_expansions_and_needs(self):
+        op = parse_source(
+            """\
+            operator probe {
+              var rho: scalar
+              var u: vector
+              var F: vector
+              var s: scalar
+              body {
+                u = field(VELOCITY)
+                F = field(FORCE)
+                rho = field(RHO)
+                s = field(SMAGORINSKY)
+              }
+            }
+            """
+        )
+        header = operator_dsl.render_operator(op)
+        self.assertIn("u = cell.template get<VELOCITY<T, LatSet::d>>();", header)
+        self.assertIn("F = cell.template get<FORCE<T, LatSet::d>>();", header)
+        self.assertIn("rho = cell.template get<RHO<T>>();", header)
+        self.assertIn("s = cell.template get<SMAGORINSKY<T>>();", header)
+        self.assertIn('#include "lbm/force.h"', header)
+        self.assertEqual(
+            op.needs, {"POP", "RHO", "VELOCITY", "FORCE", "SMAGORINSKY"}
+        )
+
+    def test_force_is_field_force_alias(self):
+        base = """\
+            operator probe {
+              var F: vector
+              body {
+                F = __CALL__
+              }
+            }
+            """
+        forced = parse_source(base.replace("__CALL__", "force()"))
+        fielded = parse_source(base.replace("__CALL__", "field(FORCE)"))
+        self.assertEqual(
+            operator_dsl.render_operator(forced),
+            operator_dsl.render_operator(fielded),
+        )
+
     def test_literal_subscript_maps_to_cell(self):
         op = parse_source(
             """\
@@ -352,7 +435,7 @@ class DiagnosticTests(unittest.TestCase):
             "field 'RHO'",
             4,
         )
-        self.assertIn("force()", message)
+        self.assertIn("field(RHO)", message)
 
     def test_unknown_function(self):
         self.assert_error(
@@ -781,6 +864,158 @@ class DiagnosticTests(unittest.TestCase):
             }
             """,
             "moment0() takes 1 argument",
+            4,
+        )
+
+    # -- math functions, components and fields --------------------------
+
+    def test_math_arity(self):
+        self.assert_error(
+            """\
+            operator bad {
+              var rho: scalar
+              body {
+                rho = clamp(1, 0)
+              }
+            }
+            """,
+            "clamp() takes 3 arguments",
+            4,
+        )
+
+    def test_math_function_rejects_a_vector(self):
+        self.assert_error(
+            """\
+            operator bad {
+              var rho: scalar
+              var u: vector
+              body {
+                u = force()
+                rho = sqrt(u)
+              }
+            }
+            """,
+            "expected scalar, found vector",
+            6,
+        )
+
+    def test_component_index_out_of_range(self):
+        self.assert_error(
+            """\
+            operator bad {
+              var rho: scalar
+              var u: vector
+              body {
+                u = force()
+                rho = u[3]
+              }
+            }
+            """,
+            "component index 3 of vector 'u' is out of range",
+            6,
+        )
+
+    def test_component_index_must_be_an_integer_literal(self):
+        self.assert_error(
+            """\
+            operator bad {
+              var rho: scalar
+              var u: vector
+              body {
+                u = force()
+                rho = u[1 + 0]
+              }
+            }
+            """,
+            "must be an integer literal 0, 1 or 2",
+            6,
+        )
+
+    def test_component_index_rejects_a_float_literal(self):
+        self.assert_error(
+            """\
+            operator bad {
+              var rho: scalar
+              var u: vector
+              body {
+                u = force()
+                rho = u[0.0]
+              }
+            }
+            """,
+            "must be an integer literal 0, 1 or 2",
+            6,
+        )
+
+    def test_component_is_a_scalar_where_a_vector_is_needed(self):
+        self.assert_error(
+            """\
+            operator bad {
+              var rho: scalar
+              var u: vector
+              body {
+                u = force()
+                rho = dot(u[0], u)
+              }
+            }
+            """,
+            "dot()'s first argument must be a vector, found scalar",
+            6,
+        )
+
+    def test_field_unknown_name(self):
+        self.assert_error(
+            """\
+            operator bad {
+              var rho: scalar
+              body {
+                rho = field(PRESSURE)
+              }
+            }
+            """,
+            "unknown field 'PRESSURE'",
+            4,
+        )
+
+    def test_field_rejects_pop(self):
+        self.assert_error(
+            """\
+            operator bad {
+              var rho: scalar
+              body {
+                rho = field(POP)
+              }
+            }
+            """,
+            "unknown field 'POP'",
+            4,
+        )
+
+    def test_field_argument_must_be_a_name(self):
+        self.assert_error(
+            """\
+            operator bad {
+              var rho: scalar
+              body {
+                rho = field(1)
+              }
+            }
+            """,
+            "field() takes a field name",
+            4,
+        )
+
+    def test_field_arity(self):
+        self.assert_error(
+            """\
+            operator bad {
+              var rho: scalar
+              body {
+                rho = field(RHO, VELOCITY)
+              }
+            }
+            """,
+            "field() takes 1 argument",
             4,
         )
 

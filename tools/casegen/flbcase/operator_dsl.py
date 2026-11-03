@@ -20,6 +20,9 @@ Grammar (comments start a line with ``#``)::
 
 ``f`` is the population alias of the cell and ``q`` the direction count.
 Vectors combine with ``+ -`` and with scalars; arrays are element-wise only.
+``u[0]``..``u[2]`` read a vector component (integer literal only).
+``field(NAME)`` reads RHO, VELOCITY, FORCE or SMAGORINSKY from the cell;
+``sqrt``, ``abs``, ``min``, ``max`` and ``clamp`` are scalar math builtins.
 ``moment0``, ``moment1``, ``moment1_force`` and ``force_term`` emit statements,
 so they must be the whole right-hand side of an assignment.
 
@@ -56,17 +59,34 @@ _CPP_KEYWORDS = frozenset(
 
 # `f` is the population alias, `q` the loop bound, `i` the loop index used by
 # the builtin reductions; the rest are type names or namespaces the generated
-# code spells explicitly.
+# code spells explicitly.  `field` is call syntax, never a variable.
 _RESERVED_NAMES = frozenset(
     {"f", "q", "omega", "fomega", "cell", "T", "LatSet", "CELL",
-     "std", "force", "latset", "Vector"}
+     "std", "force", "field", "latset", "Vector"}
 )
 
 # Locals declared by the emitted reductions and by feq2's hoisted terms.
 _RESERVED_PATTERN = re.compile(r"^(?:u2|uc|rho_value)(?:_\d+)?$")
 
 _REDUCERS = frozenset({"moment0", "moment1", "moment1_force", "force_term"})
-_CALLS = frozenset({"feq2", "w", "c", "dot", "norm2", "force"})
+
+# Scalar builtins: name -> arity.  They emit the std:: function of the same
+# name, so every argument and the result stay T.
+_MATH_SCALAR_FUNCS = {"sqrt": 1, "abs": 1, "min": 2, "max": 2, "clamp": 3}
+
+# Fields readable through field(NAME).  POP is deliberately absent: the
+# populations are addressed through `f`, moment0() and moment1().
+_FIELD_KINDS = {
+    "RHO": "scalar",
+    "VELOCITY": "vector",
+    "FORCE": "vector",
+    "SMAGORINSKY": "scalar",
+}
+
+_CALLS = (
+    frozenset({"feq2", "w", "c", "dot", "norm2", "force", "field"})
+    | frozenset(_MATH_SCALAR_FUNCS)
+)
 _BUILTINS = _REDUCERS | _CALLS
 
 _VAR_TYPES = ("scalar", "vector", "array")
@@ -485,6 +505,17 @@ def _used_names(statements: Sequence[_Stmt]) -> Set[str]:
     return names
 
 
+def _used_calls(statements: Sequence[_Stmt]) -> Set[str]:
+    """Names of the builtins called by the body (selects the std headers)."""
+    names: Set[str] = set()
+    for statement in statements:
+        if isinstance(statement, _For):
+            names |= _used_calls(statement.body)
+            continue
+        names |= {n.name for n in _walk_expr(statement.expr) if isinstance(n, _Call)}
+    return names
+
+
 class _Checker:
     def __init__(self, path: str, variables: Dict[str, str]) -> None:
         self._path = path
@@ -507,10 +538,14 @@ class _Checker:
     def _unknown(self, node: _Name) -> "model.CasegenError":
         name = node.name
         if name in model.FIELD_TYPES:
+            if name == "POP":
+                return self._error(
+                    node.line,
+                    "'POP' is the population alias f; use moment0(f) or f[i]",
+                )
             return self._error(
                 node.line,
-                f"field '{name}' cannot be read in a .op; use force() for FORCE "
-                f"and the moment builtins for the populations",
+                f"field '{name}' cannot be read as a variable; use field({name})",
             )
         if name in _BUILTINS:
             return self._error(node.line, f"'{name}' is a builtin function; call it as {name}(...)")
@@ -597,8 +632,9 @@ class _Checker:
         if kind == "vector":
             raise self._error(
                 target.line,
-                f"vector '{name}' cannot be subscripted; use dot() or norm2() "
-                f"(operators are dimension-agnostic)",
+                f"vector '{name}' cannot be subscripted on the left-hand side; "
+                f"components u[0]..u[2] are read-only, so update the whole "
+                f"vector with +, - or a scalar factor",
             )
         if kind != "array":
             raise self._error(target.line, f"'{name}' is a {_kind_label(kind)} and cannot be subscripted")
@@ -675,10 +711,8 @@ class _Checker:
             base = _Name(node.base, node.line)
             kind = self._check_name(base)
             if kind == "vector":
-                raise self._error(
-                    node.line,
-                    f"vector '{node.base}' cannot be subscripted; use dot() or norm2()",
-                )
+                self._check_component(node)
+                return "scalar"
             if kind == "array":
                 if node.base != "f":
                     self._require_defined(base)
@@ -713,6 +747,23 @@ class _Checker:
             self._require_defined(node)
         return kind
 
+    def _check_component(self, node: _Index) -> None:
+        """A vector component is a read-only integer literal ``u[0..2]``."""
+        index = node.index
+        if not isinstance(index, _Literal) or not index.is_int:
+            raise self._error(
+                index.line,
+                f"a component of vector '{node.base}' must be an integer "
+                f"literal 0, 1 or 2",
+            )
+        value = int(index.text)
+        if not 0 <= value <= 2:
+            raise self._error(
+                index.line,
+                f"component index {value} of vector '{node.base}' is out of "
+                f"range; use 0, 1 or 2",
+            )
+
     def _check_binary(self, node: _Binary) -> str:
         left = self._check_value(node.left)
         right = self._check_value(node.right)
@@ -745,6 +796,10 @@ class _Checker:
                 f"{name}() expands to statements and can only be the whole "
                 f"right-hand side of an assignment",
             )
+        if name == "field":
+            return self._check_field(node)
+        if name in _MATH_SCALAR_FUNCS:
+            return self._check_scalar_call(node)
         if name == "feq2":
             self._check_arity(node, 3, "feq2(rho, u, i)")
             self._check_value(node.args[0], "scalar")
@@ -789,6 +844,41 @@ class _Checker:
         candidates = get_close_matches(name, sorted(_BUILTINS), n=1)
         hint = f"; did you mean '{candidates[0]}'?" if candidates else ""
         raise self._error(node.line, f"unknown function '{name}'{hint}")
+
+    def _check_field(self, node: _Call) -> str:
+        self._check_arity(node, 1, "field(RHO|VELOCITY|FORCE|SMAGORINSKY)")
+        arg = node.args[0]
+        if not isinstance(arg, _Name):
+            raise self._error(
+                arg.line,
+                "field() takes a field name: RHO, VELOCITY, FORCE or SMAGORINSKY",
+            )
+        name = arg.name
+        if name not in _FIELD_KINDS:
+            candidates = get_close_matches(name, sorted(_FIELD_KINDS), n=1)
+            hint = f"; did you mean '{candidates[0]}'?" if candidates else ""
+            raise self._error(
+                arg.line,
+                f"unknown field '{name}'; field() supports RHO, VELOCITY, "
+                f"FORCE and SMAGORINSKY{hint}",
+            )
+        self.needs.add(name)
+        return _FIELD_KINDS[name]
+
+    def _check_scalar_call(self, node: _Call) -> str:
+        name = node.name
+        arity = _MATH_SCALAR_FUNCS[name]
+        signatures = {
+            "sqrt": "sqrt(x)",
+            "abs": "abs(x)",
+            "min": "min(a, b)",
+            "max": "max(a, b)",
+            "clamp": "clamp(x, lo, hi)",
+        }
+        self._check_arity(node, arity, signatures[name])
+        for arg in node.args:
+            self._check_value(arg, "scalar")
+        return "scalar"
 
     def _check_reducer(self, node: _Call, target: str) -> str:
         name = node.name
@@ -947,7 +1037,16 @@ class _Renderer:
             "",
             "#pragma once",
             "",
-            "#include <array>",
+        ]
+        if _used_calls(spec.body) & set(_MATH_SCALAR_FUNCS):
+            lines += [
+                "#include <algorithm>",
+                "#include <array>",
+                "#include <cmath>",
+            ]
+        else:
+            lines.append("#include <array>")
+        lines += [
             "",
             '#include "lbm/lattice_set.h"',
         ]
@@ -1148,9 +1247,18 @@ class _Renderer:
             return f"({self._expr(node.args[0], ctx)} * {self._expr(node.args[1], ctx)})"
         if name == "norm2":
             return f"({self._expr(node.args[0], ctx)}).getnorm2()"
+        if name == "field":
+            return self._field_expr(node.args[0].name)
+        if name in _MATH_SCALAR_FUNCS:
+            args = ", ".join(self._expr(arg, ctx) for arg in node.args)
+            return f"std::{name}({args})"
         if name == "force":
-            return "cell.template get<FORCE<T, LatSet::d>>()"
+            return self._field_expr("FORCE")
         raise RuntimeError(f"internal: cannot emit builtin '{name}'")  # pragma: no cover
+
+    @staticmethod
+    def _field_expr(name: str) -> str:
+        return f"cell.template get<{model.FIELD_TYPES[name]}>()"
 
 
 # ---------------------------------------------------------------------------

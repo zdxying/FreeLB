@@ -187,7 +187,7 @@ class OperatorSpec:
     path: str
     variables: Dict[str, str]        # name -> scalar | vector | array
     body: Any
-    needs: set                      # {"POP"}, plus "FORCE" when force() is used
+    needs: set                      # {"POP"} plus every field read via field()/force()
     source_hash: str = ""
 
 
