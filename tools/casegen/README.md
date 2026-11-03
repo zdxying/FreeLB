@@ -258,6 +258,13 @@ Statements: `var NAME: scalar|vector|array`, assignment, `NAME[i] = expr`,
 `for i in q { ... }`, leading `#` comments. Expressions: numbers, `+ - * /`,
 parentheses, unary minus, indexing, calls. Variables are zero-initialised.
 
+Scalar functions: `sqrt`, `abs`, `min`, `max`, `clamp(x, lo, hi)`; they emit
+`std::sqrt/abs/min/max/clamp` and take scalar arguments. A vector variable can
+be read by component with an integer literal (`u[0]`, `u[1]`, `u[2]`); components
+are read-only. `field(RHO|VELOCITY|FORCE|SMAGORINSKY)` reads the corresponding
+cell field (scalar or vector) and adds it to the operator's field closure;
+`force()` remains an alias for `field(FORCE)`.
+
 Builtins expand to the same arithmetic as `src/lbm`:
 
 | Builtin | Expansion | Needs |
@@ -270,11 +277,14 @@ Builtins expand to the same arithmetic as `src/lbm`:
 | `dot(a,b)`, `norm2(a)` | `a*b`, `a.getnorm2()` | — |
 | `omega`, `fomega` | `cell.getOmega()`, `cell.getfOmega()` | — |
 | `force()` | `cell.get<FORCE<T, LatSet::d>>()` | FORCE |
+| `field(NAME)` | `cell.get<NAME<T>>()`; VELOCITY/FORCE take `<T, d>` | NAME |
 | `force_term(u, F)` | fills `std::array<T,q>` via `force::Force<CELL>::apply` | FORCE |
+| `sqrt/abs/min/max/clamp` | `std::sqrt/abs/min/max/clamp` | — |
+| `u[0..2]` | `(u)[k]`, read-only | — |
 
 The emitted header is `template <typename CELL> struct PascalName { __any__
 static void apply(CELL&); }`, so the same source compiles for host and device.
-`c(i)` returns a vector, but vectors cannot be indexed; use `dot(u, c(i))`.
+`c(i)` returns a vector; combine it with `dot`/`norm2`, or read a component.
 Errors carry `path:line`. `my_bgk` becomes `MyBgk`.
 
 ## Exact checksums
@@ -290,7 +300,9 @@ The golden directories pin these values (relative 1e-6 unless noted):
 | `tests/feature/casegen_mrt` | 586.534128 | 1155.984267 |
 | `tests/feature/casegen_les` | 586.531249 | 1155.988022 |
 | `tests/feature/casegen_plain` | 287.5573693 | 1148.306514 |
+| `tests/feature/casegen_dsl_math` (2D `.op`, 200 steps) | 586.5034095 | 1155.987548 |
 | `tests/feature/casegen_cu` (float, 1e-5, RHO only) | — | 1155.991855 |
+| `tests/feature/casegen_3d_cu` (float, 1e-5, RHO only) | — | 5831.932013 |
 
 The 3D and 200-step values are pinned to their exact grid/steps; changing either
 requires re-running and updating the spec.
@@ -299,19 +311,27 @@ requires re-running and updating the spec.
 
 ```sh
 python3 -m unittest discover -s tools/casegen/tests   # parser, CLI, DSL
-make test-cpu                                        # includes the golden dirs
+make test-casegen                                    # unit tests + every golden
+make test-cpu                                        # the repository suite
 ```
 
-Each golden directory regenerates with `--check --selftest` before it compiles:
-a spec change that is not mirrored in the committed output fails the build.
+`make test-casegen` runs `tools/casegen/check.sh`: it builds and runs every
+golden, asserts its checksum, and skips `casegen_cu`/`casegen_3d_cu` when nvcc or
+a visible GPU is missing. Each golden directory also regenerates with
+`--check --selftest` before it compiles, so a spec change that is not mirrored
+in the committed output fails the build.
 
 ## Limits
 
 * No CA solidification, free surface, AMR, STL/CSG geometry.
 * No `open`/`anti_pressure`; `periodic` is serial, single-block, one axis.
+* `plain` is single-rank: the generated `main` rejects `mpi().getSize() > 1`
+  until plain+MPI has a test.
 * AABB geometry only; `boundary` boxes must cover the full domain.
 * Initial density is 1; initial velocity is uniform per case (plus
   `set_velocity` wall values).
+* Vector indexing accepts `0..2` regardless of dimension; a `u[2]` in a 2D case
+  is rejected by the C++ compiler, not by the DSL.
 * CUDA is `hidden` + `single` only; the CUDA loop is collide→stream (matching
   `examples/cavity2d_cu`), while the CPU hidden loop is stream→collide, so the
   boundary phase differs by a few ulps in `maxabs`.

@@ -59,10 +59,12 @@
 
 ## 5. 验收基线
 
-- `python3 -m unittest discover -s tools/casegen/tests`：123 项。
-- 8 个 golden 目录：`tests/feature/casegen{,_dsl,_3d,_cu,_force,_mrt,_les,_plain}`，
+- `python3 -m unittest discover -s tools/casegen/tests`：137 项。
+- 10 个 golden 目录：
+  `tests/feature/casegen{,_dsl,_dsl_math,_3d,_3d_cu,_cu,_force,_mrt,_les,_plain}`，
   每个 `make` 前跑 `--check --selftest`。
-- `make test-cpu`：PASS 24 / FAIL 0 / SKIP 3；`tests/regression/cavity2d` 仍为
+- `make test-casegen`：单测 + 全部 golden；无 nvcc/GPU 时跳过两个 CUDA 目录。
+- `make test-cpu`：PASS 25 / FAIL 0 / SKIP 4；`tests/regression/cavity2d` 仍为
   `7728.702031`。
 - 固定值表在 `tools/casegen/README.md` 的 “Exact checksums”；实现细节以代码为准。
 
@@ -71,3 +73,38 @@
 - 改实现（加一个算子、改一段发射）：只改代码、README 与测试，不改本文件。
 - 改决策（例如真的引入运行期解释器、把 DSL 合进 `.case`）：改本文件，并写明新的证据。
 - 新目录算子必须有 golden 或一次手工验证记录，否则不进 `--list`。
+
+## 7. 后续方向
+
+优先级按“收益 / 维护成本”排；任何新功能必须有 golden 或一次手工验证记录，否则不进 `--list`。
+
+| 方向 | 价值 | 代价 | 判断 |
+| --- | --- | --- | --- |
+| CI 接入 + `make test-casegen` | 高：golden 是唯一防漂移手段 | 0.5–1 天 | 已做（本轮） |
+| DSL 数学函数 / 向量分量 / 白名单字段 | 高：解锁真实自定义算子 | 1–1.5 周 | 已做（本轮） |
+| 3D CUDA 等价基线、plain+MPI 取舍 | 中：补两个验证洞 | 1–2 天 | 已做（本轮） |
+| `open` / `anti_pressure` | 中高：最大的缺失边界族 | 1–2 周 | 有真实开边界用例再做 |
+| 区域初值 `set_value` | 中：AABB 之外最实用的缺口 | 3–5 天 | 先于形状几何 |
+| 目录扩展（力变体 / 非牛顿 / 热） | 中：每个 1–2 天 + 一个 golden | 需求驱动 | 按用例加 |
+| 生成 Makefile 的 `-O3 -march=native` 选项 | 低中：避免生成算例比手写慢 | 0.5 天 | 顺手做 |
+| CA / 自由面 / AMR / 运行期解释器 | — | 数月 | 不做 |
+
+### 本轮已执行（1–3）
+
+1. **CI + `make test-casegen`**：`tools/casegen/check.sh` 先跑 137 个单测，再对 10 个
+   golden 逐个 clean→build→run；根 Makefile 与 `.github/workflows/ci.yml` 都接入了。
+   CUDA 目录按 nvcc/GPU 自动跳过。
+2. **DSL 表达力**：`sqrt/abs/min/max/clamp`、`u[0..2]`、`field(RHO/VELOCITY/FORCE/
+   SMAGORINSKY)`；`force()` 保留为 `field(FORCE)` 别名。验收算例
+   `tests/feature/casegen_dsl_math`：POP `586.5034095`、RHO `1155.987548`。
+3. **验证洞**：3D CUDA 基线 CPU(float) RHO `5831.932013`，GPU 实测 `5831.9294`
+   （相对 `4.5e-7`，容差 `1e-5`）；`plain` 生成代码在 `mpi().getSize() > 1` 时明确
+   报错，`mpirun -np 2` 已实测 exit 1，`-np 1` 校验和不变。
+
+### 暂缓
+
+- `open`/`anti_pressure`：需要进/出口区域、压力边界和另一套主循环；没有真实用例时
+  只增加组合矩阵。
+- 形状几何（Circle/Cylinder/STL）：仓库 examples 里 0 引用；先做 `set_value` 更实用。
+- 目录扩展：每个条目都要一个 golden，没有对应算例时维护成本大于收益。
+- CA / 自由面 / AMR：另一套骨架，不是 casegen 的增量。
