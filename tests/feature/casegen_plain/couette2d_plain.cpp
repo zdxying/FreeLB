@@ -71,6 +71,11 @@ int main(int argc, char* argv[]) {
   constexpr std::uint8_t PeriodicFlag = std::uint8_t(16);
 
   mpi().init(&argc, &argv);
+  // plain + MPI has not been validated; fail before simulating
+  if (mpi().getSize() > 1) {
+    std::cerr << "[couette2d_plain] plain schedule with MPI is not validated; run with a single rank" << std::endl;
+    return 1;
+  }
   MPI_DEBUG_WAIT;
   Printer::Print_BigBanner(std::string("Initializing..."));
   readParam();

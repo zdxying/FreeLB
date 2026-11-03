@@ -6,7 +6,9 @@ the filesystem.  The caller writes the files and owns ``--check`` / ``--force``.
 Only the Phase 1-3 subset is emitted: 2D D2Q9 and 3D D3Q19/D3Q27,
 RHO/VELOCITY/POP/FORCE/SMAGORINSKY, the catalog BGK / BGK-force / MRT (D2Q9) /
 Smagorinsky-LES collisions, normal / moving-wall bounce-back, the hidden and
-plain schedules (plain with an optional serial periodic axis), single or auto
+plain schedules (plain with an optional serial periodic axis; it accepts a
+single MPI rank only, because the plain ordering has not been validated under
+MPI), single or auto
 block decomposition, rho/velocity writers, checkpoint/restart and the
 pop/rho checksums.
 
@@ -1045,6 +1047,19 @@ def _render_cpp(spec: CaseSpec) -> str:
     lines.append("")
 
     lines.append("  mpi().init(&argc, &argv);")
+    if _manager_schedule(spec):
+        # The plain schedule has only been validated as a serial run.  Its
+        # BlockBoundaryManager and Communicate ordering under MPI is untested,
+        # and a wrong ordering corrupts the result silently, so refuse ranks
+        # instead of producing numbers nobody has checked.
+        lines.append("  // plain + MPI has not been validated; fail before simulating")
+        lines.append("  if (mpi().getSize() > 1) {")
+        lines.append(
+            '    std::cerr << "[%s] plain schedule with MPI is not validated; '
+            'run with a single rank" << std::endl;' % spec.name
+        )
+        lines.append("    return 1;")
+        lines.append("  }")
     lines.append("  MPI_DEBUG_WAIT;")
     lines.append('  Printer::Print_BigBanner(std::string("Initializing..."));')
     lines.append("  readParam();")
