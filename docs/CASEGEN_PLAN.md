@@ -105,7 +105,7 @@ tol = 1e-6
 ```
 
 `[physics]` 的 `converter` 二选一：`simplified` 用 `char_u/rt`；`full` 用
-`cell_len(mm)/rho_ref/kine_visc/u_max`，特征长度取 `Ni*cell_len`。两组的 key 互斥校验。
+`cell_len(mm)/rho_ref/kine_visc/u_max/rt`，特征长度取 `Ni*cell_len`。两组的 key 互斥校验。
 `float` 与 `-DFLOAT_TYPE` 双源，生成器只写 `-DFLOAT_TYPE`，`[case] float` 必须与之一致。
 
 ### 2.2 几何语义（按审计修正）
@@ -250,16 +250,23 @@ operator my_bgk_force {
 - 验收：`.op` 重写的 BGK 算例与 Phase 1 catalog 算例的 POP/RHO 校验和**逐位一致**；
   `tools/casegen/tests/` 覆盖语法错误、未知字段、向量误用三类诊断。
 
-### Phase 3：3D、目录、边界、CUDA
+### Phase 3：3D、目录、plain/periodic、CUDA（已落地）
 
-- 3D：D3Q19/D3Q27、`n = Ni,Nj,Nk`、`BlockGeometryHelper3D`。
-- 目录：`bgk_force`（`FORCE` + Guo）、`mrt`（仅 D2Q9）、`les`（Smagorinsky BGK）。
-- 调度/边界：`plain`（`BdManager`）、`open`（`anti_pressure`）、`periodic`（串行）。
+- 3D：D3Q19/D3Q27、`n = Ni,Nj,Nk`、`BlockGeometryHelper3D`；2D 产物逐字节不变。
+- 目录：`bgk_force`（`FORCE` + Guo）、`mrt`（仅 D2Q9）、`les`（SMAGORINSKY + RHO）。
+- 调度/边界：`plain`（`BdManager`）+ `periodic`（串行、单块、单轴，要求 `periodic` flag）。
+  `open`/`anti_pressure` **未实现**：生成期给出明确错误，`--list` 不列出。
 - CUDA：`cuda = 1` 生成 `.cu`，按 `examples/cavity2d_cu` 的 `cudev::Cell` +
-  `ExtractCudevFieldPack` + `FlagFM.copyToDevice()` + `ReplaceCell` + H2D/`copyToHost`
-  + `cudaGetLastError()`/`cudaDeviceSynchronize()`。
-- 验收：生成 cavity3d 固定步数并与手写等价算例同参数对比（固定常量基线，不读手写例子的
-  `.ini`）；CUDA 版本编译并在本机 GPU 跑小网格，CPU(float) 与 CUDA 的校验和相对 1e-6 一致。
+  `ExtractCudevFieldPack` + `FlagFM.copyToDevice()` + H2D/`copyToHost` +
+  `cudaGetLastError()`/`cudaDeviceSynchronize()`。生成的任务表直接以 `cudev::Cell`
+  为 CELL，因此不需要 `ReplaceCell`。
+- 验收：3D 16³ D3Q19 固定常量基线 `POP=1327.451851`、`RHO=5831.917013`；CUDA 2D
+  32×32、200 步用 `RHO=1155.991855`（float，相对 1e-5）。CPU hidden 是 stream→collide、
+  CUDA 是 collide→stream（与 `cavity2d_cu` 一致），边界相位差使 `maxabs` 差约 `4.9e-4`，
+  但聚合量只差 `1.5e-7`，所以跨后端只钉 RHO sumsq。
+- 附带修复：`FixedPeriodicBoundaryManager::Init()` 给 comm 容器预留槽位，避免 `Setup`
+  的 `emplace_back` 重分配使 `BasicComm&` 悬垂。这是本阶段唯一 `src/` 改动，门禁为
+  `make test-cpu` + `tests/regression/cavity2d`。
 
 ## 6. 测试与门禁
 
@@ -279,7 +286,8 @@ operator my_bgk_force {
       @command -v python3 >/dev/null || { echo "casegen: python3 required" >&2; exit 1; }
       python3 $(CG) $(SPEC) -o . --check
   ```
-- 只提交 4 个 golden 目录：`casegen/`、`casegen_dsl/`、`casegen_3d/`、`casegen_cu/`。
+- 提交 8 个 golden 目录：`casegen/`、`casegen_dsl/`、`casegen_3d/`、`casegen_cu/`、
+  `casegen_force/`、`casegen_mrt/`、`casegen_les/`、`casegen_plain/`。
   组合矩阵由 `tools/casegen/tests/` 的 spec 级测试覆盖，不建目录。
 - 生成的 `main` 必须对 `[checksum]` 做断言并 `return 1`；`run_tests.sh` 只看退出码。
 - CUDA 目录首列写 `CXXC := nvcc`（`--no-cuda` 依赖这个字面量），`TARGET` 写字面量。
@@ -309,13 +317,14 @@ operator my_bgk_force {
 
 ## 9. 提交拆分
 
-1. `[docs] casegen: plan the case generator and operator DSL`
+1. `[docs] casegen: plan the case generator and operator DSL`（已提交 `98b91a8`）
    `Verified: none (docs only)`
-2. `[feat] casegen: generate 2D cavity cases from a spec`
-   `Verified: make test-cpu (summary), tests/feature/casegen (checksum 7728.702031)`
-3. `[feat] casegen: add the per-cell operator DSL`
-   `Verified: tests/feature/casegen_dsl (bit-identical POP/RHO)`
-4. `[feat] casegen: add 3D, operator catalog and CUDA output`
-   `Verified: tests/feature/casegen_3d, casegen_cu (GPU checksum), make test-cpu`
+2. `[fix] boundary: keep periodic comm objects stable across setup`
+   `Verified: make test-cpu (PASS 24 / FAIL 0 / SKIP 3), tests/regression/cavity2d`
+3. `[feat] casegen: generate 2D/3D cases and per-cell operators from a spec`
+   `Verified: 8 golden dirs, python3 -m unittest (123), make test-cpu`
+4. `[docs] casegen: record the delivered Phase 3 scope`
+   `Verified: none (docs only)`
 
-每提交只含一个阶段；`docs/` 与代码分开。
+Phase 1/2/3 的代码在同一分支落地，按“src 修复 / 工具与测试 / 文档”拆成三个提交；
+`src/` 与 `docs/` 不混在 feature 提交里。
