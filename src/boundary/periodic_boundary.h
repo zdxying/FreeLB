@@ -171,6 +171,15 @@ class FixedPeriodicBoundaryManager {
       BdBlocks.emplace_back(LatMan.getBlockLat(i),
                             BlockFManager.getBlockField(i).getField(0), BdCellFlag,
                             voidFlag);
+      // LatticeComm holds a reference to the BasicComm it wraps, so growing
+      // BaseCommSet after storing that reference dangles it (see the note in
+      // Setup below).  Setup adds at most two entries per vector per face
+      // pair; reserving for three axes keeps every BasicComm in place.
+      auto &bd = BdBlocks.back();
+      bd.getBaseCommSet().Recvs.reserve(16);
+      bd.getBaseCommSet().Sends.reserve(16);
+      bd.getLatticeComm().Recvs.reserve(16);
+      bd.getLatticeComm().Sends.reserve(16);
     }
   }
 
