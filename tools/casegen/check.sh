@@ -36,7 +36,7 @@ done
 have() { command -v "$1" >/dev/null 2>&1; }
 
 # Order matches the golden list in docs/CASEGEN_PLAN.md.
-CASES=(casegen casegen_dsl casegen_dsl_math casegen_3d casegen_3d_cu casegen_cu casegen_force casegen_mrt casegen_les casegen_plain)
+CASES=(casegen casegen_op casegen_dsl casegen_dsl_math casegen_3d casegen_3d_cu casegen_cu casegen_force casegen_mrt casegen_les casegen_plain)
 
 UNITTEST_LOG="$(mktemp)"
 BUILD_LOG="$(mktemp)"

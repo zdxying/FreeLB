@@ -887,7 +887,13 @@ def validate_case(spec: CaseSpec, sections: Optional[Dict[str, _Section]] = None
                 "planned together with the 'open' schedule",
                 span,
             )
-        if task.op in catalogue:
+        if task.op in spec.operators:
+            # Custom .op operators: the field closure lives in the parsed
+            # operator (op.needs), which casegen.py attaches after validation.
+            # Checked before the catalogue so a custom name that also exists
+            # there is not rejected by its dims/needs metadata.
+            pass
+        elif task.op in catalogue:
             kind, meta = catalogue[task.op]
             missing = sorted(meta["needs"] - fields)
             if missing:
@@ -900,10 +906,6 @@ def validate_case(spec: CaseSpec, sections: Optional[Dict[str, _Section]] = None
                 raise CasegenError(
                     f"operator '{task.op}' does not support dim = {dim}", span
                 )
-        elif task.op in spec.operators:
-            # Custom .op operators: the field closure lives in the parsed
-            # operator (op.needs), which casegen.py attaches after validation.
-            pass
         else:
             allowed = ", ".join(sorted(catalogue))
             extra = (

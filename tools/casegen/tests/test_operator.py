@@ -17,11 +17,11 @@ from flbcase import model, operator_dsl  # noqa: E402
 OPERATORS = Path(__file__).resolve().parents[1] / "operators"
 
 
-def parse_source(text, name="probe.op"):
+def parse_source(text, name="probe.op", q=None, dim=None):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / name
         path.write_text(textwrap.dedent(text), encoding="utf-8")
-        return operator_dsl.parse_operator(path)
+        return operator_dsl.parse_operator(path, q=q, dim=dim)
 
 
 class ParseAndRenderTests(unittest.TestCase):
@@ -300,9 +300,9 @@ class ParseAndRenderTests(unittest.TestCase):
 
 
 class DiagnosticTests(unittest.TestCase):
-    def assert_error(self, text, needle, line=None):
+    def assert_error(self, text, needle, line=None, q=None, dim=None):
         with self.assertRaises(model.CasegenError) as raised:
-            parse_source(text)
+            parse_source(text, q=q, dim=dim)
         message = str(raised.exception)
         self.assertIn(needle, message)
         if line is not None:
@@ -1018,6 +1018,121 @@ class DiagnosticTests(unittest.TestCase):
             "field() takes 1 argument",
             4,
         )
+
+
+class LatticeIndexBoundTests(unittest.TestCase):
+    def assert_error(self, text, needle, line, q=None, dim=None):
+        with self.assertRaises(model.CasegenError) as raised:
+            parse_source(text, q=q, dim=dim)
+        message = str(raised.exception)
+        self.assertIn(needle, message)
+        self.assertIn(f":{line}:", message)
+        return message
+
+    def test_population_index_at_q_is_rejected(self):
+        self.assert_error(
+            """\
+            operator probe {
+              var rho: scalar
+              body {
+                rho = moment0(f)
+                f[9] = rho
+              }
+            }
+            """,
+            "index 9 is out of range",
+            5,
+            q=9,
+        )
+
+    def test_array_index_at_q_is_rejected(self):
+        self.assert_error(
+            """\
+            operator probe {
+              var rho: scalar
+              var feq: array
+              body {
+                rho = moment0(f)
+                feq[9] = rho
+              }
+            }
+            """,
+            "index 9 is out of range",
+            6,
+            q=9,
+        )
+
+    def test_weight_index_at_q_is_rejected(self):
+        self.assert_error(
+            """\
+            operator probe {
+              var rho: scalar
+              body {
+                rho = w(9)
+              }
+            }
+            """,
+            "index 9 is out of range",
+            4,
+            q=9,
+        )
+
+    def test_feq2_index_at_q_is_rejected(self):
+        self.assert_error(
+            """\
+            operator probe {
+              var rho: scalar
+              var u: vector
+              var feq: array
+              body {
+                rho = moment0(f)
+                u = moment1(f, rho)
+                feq[0] = feq2(rho, u, 9)
+              }
+            }
+            """,
+            "index 9 is out of range",
+            8,
+            q=9,
+        )
+
+    def test_component_index_at_dim_is_rejected(self):
+        self.assert_error(
+            """\
+            operator probe {
+              var rho: scalar
+              var u: vector
+              body {
+                u = force()
+                rho = u[2]
+              }
+            }
+            """,
+            "component index 2 of vector 'u' is out of range",
+            6,
+            q=9,
+            dim=2,
+        )
+
+    def test_indices_at_the_top_of_the_range_are_accepted(self):
+        op = parse_source(
+            """\
+            operator probe {
+              var rho: scalar
+              var u: vector
+              var feq: array
+              body {
+                u = force()
+                rho = u[1]
+                f[8] = rho
+                feq[8] = feq2(rho, u, 8)
+              }
+            }
+            """,
+            q=9,
+            dim=2,
+        )
+        self.assertEqual(op.name, "probe")
 
 
 if __name__ == "__main__":

@@ -148,7 +148,7 @@ def _attach_operators(spec: Any) -> None:
                 f"[operators] {name}: cannot read '{op_path}'",
                 SourceSpan(spec.path, 1),
             )
-        op = parse_operator(str(op_path))
+        op = parse_operator(str(op_path), q=spec.q, dim=spec.dim)
         if op.name != name:
             raise CasegenError(
                 f"[operators] {name} points at a file declaring operator "

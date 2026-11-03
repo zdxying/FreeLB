@@ -313,6 +313,60 @@ class CliTest(unittest.TestCase):
         code, out, err = self.generate("--check")
         self.assertEqual((code, err), (0, ""))
 
+    def test_custom_operator_joins_the_rho_u_pass(self) -> None:
+        # bulk stays on the catalogue bgk; obstacle is a custom .op.  Both are
+        # collision operators, so both need an rho/U task alias.
+        bgk_op = Path(casegen.__file__).resolve().parent / "operators" / "bgk.op"
+        self.write_operator(
+            bgk_op.read_text(encoding="utf-8").replace(
+                "operator bgk", "operator my_op"
+            ),
+            rel="ops/my_op.op",
+        )
+        text = BASE.replace(
+            "[region.body]",
+            "[operators]\nmy_op = ops/my_op.op\n\n[region.body]",
+        )
+        text = text.replace("wall = 4", "wall = 4\nobstacle = 8")
+        text = text.replace(
+            "[region.walls]",
+            "[region.obstacle]\nshape = aabb\nbox = 2, 2, 4, 4\n"
+            "action = paint\nflag = obstacle\n\n[region.walls]",
+        )
+        text = text.replace(
+            "[tasks]\nbulk = bgk\nwall = normal",
+            "[tasks]\nbulk = bgk\nobstacle = my_op\nwall = normal",
+        )
+        self.spec.write_text(text, encoding="utf-8")
+
+        code, out, err = self.generate()
+        self.assertEqual((code, err), (0, ""))
+
+        cpp = (self.out / "demo.cpp").read_text(encoding="utf-8")
+        collection = next(
+            line
+            for line in cpp.splitlines()
+            if "using TaskCollectionRhoU" in line
+        )
+        self.assertIn("RhoUTask_0_Bulk", collection)
+        self.assertIn("RhoUTask_1_Obstacle", collection)
+
+    def test_cuda_rejects_the_smagorinsky_field(self) -> None:
+        text = BASE.replace(
+            "list = RHO, VELOCITY, POP",
+            "list = RHO, VELOCITY, POP, SMAGORINSKY",
+        )
+        text = text.replace("init_u = 0, 0", "init_u = 0, 0\nsmagorinsky = 0.1")
+        text = text.replace("bulk = bgk", "bulk = les")
+        text = text.replace("latset = D2Q9", "latset = D2Q9\ncuda = 1")
+        self.spec.write_text(text, encoding="utf-8")
+
+        code, out, err = self.generate()
+        self.assertEqual(code, 1)
+        self.assertIn("cuda = 1", err)
+        self.assertIn("SMAGORINSKY", err)
+        self.assertIn("device field", err)
+
     # -- rendered path escapes --------------------------------------------
 
     def test_rendered_path_escape_is_rejected(self) -> None:

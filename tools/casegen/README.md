@@ -232,7 +232,7 @@ cross-backend comparisons.
 
 ```ini
 [operators]
-my_bgk = ../operators/bgk.op
+my_bgk = ../operators/my_bgk.op   # key must equal `operator NAME` in the file
 
 [tasks]
 bulk = my_bgk
@@ -294,6 +294,7 @@ The golden directories pin these values (relative 1e-6 unless noted):
 | Case | POP sumsq | RHO sumsq |
 | --- | --- | --- |
 | `tests/feature/casegen` (2D BGK) | 7728.702031 | 1155.971535 |
+| `tests/feature/casegen_op` (custom-only `.op` BGK) | 7728.702031 | 1155.971535 |
 | `tests/feature/casegen_dsl` (2D `.op` BGK) | 7728.702031 | 1155.971535 |
 | `tests/feature/casegen_3d` (16³ D3Q19) | 1327.451851 | 5831.917013 |
 | `tests/feature/casegen_force` | 586.5301684 | 1155.983056 |
@@ -330,8 +331,10 @@ in the committed output fails the build.
 * AABB geometry only; `boundary` boxes must cover the full domain.
 * Initial density is 1; initial velocity is uniform per case (plus
   `set_velocity` wall values).
-* Vector indexing accepts `0..2` regardless of dimension; a `u[2]` in a 2D case
-  is rejected by the C++ compiler, not by the DSL.
-* CUDA is `hidden` + `single` only; the CUDA loop is collide→stream (matching
-  `examples/cavity2d_cu`), while the CPU hidden loop is stream→collide, so the
-  boundary phase differs by a few ulps in `maxabs`.
+* Vector components and array indices are checked against the case's `dim`/`q`
+  when the operator is attached; `u[2]` in a 2D case or `f[9]` in D2Q9 is a
+  generation-time error.
+* CUDA is `hidden` + `single` only. It cannot carry `SMAGORINSKY`, so the `les`
+  collision and `field(SMAGORINSKY)` are rejected with `cuda = 1`. The CUDA loop
+  is collide→stream (matching `examples/cavity2d_cu`), while the CPU hidden loop
+  is stream→collide, so the boundary phase differs by a few ulps in `maxabs`.

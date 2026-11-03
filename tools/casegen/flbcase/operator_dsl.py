@@ -20,7 +20,7 @@ Grammar (comments start a line with ``#``)::
 
 ``f`` is the population alias of the cell and ``q`` the direction count.
 Vectors combine with ``+ -`` and with scalars; arrays are element-wise only.
-``u[0]``..``u[2]`` read a vector component (integer literal only).
+``u[k]`` reads a vector component (integer literal only, ``0 <= k < dim``).
 ``field(NAME)`` reads RHO, VELOCITY, FORCE or SMAGORINSKY from the cell;
 ``sqrt``, ``abs``, ``min``, ``max`` and ``clamp`` are scalar math builtins.
 ``moment0``, ``moment1``, ``moment1_force`` and ``force_term`` emit statements,
@@ -517,9 +517,17 @@ def _used_calls(statements: Sequence[_Stmt]) -> Set[str]:
 
 
 class _Checker:
-    def __init__(self, path: str, variables: Dict[str, str]) -> None:
+    def __init__(
+        self,
+        path: str,
+        variables: Dict[str, str],
+        q: Optional[int] = None,
+        dim: Optional[int] = None,
+    ) -> None:
         self._path = path
         self._vars = dict(variables)
+        self._q = q
+        self._dim = dim
         self._defined: Set[str] = set()
         self._loop: Optional[str] = None
         self._loop_defined: Set[str] = set()
@@ -638,7 +646,7 @@ class _Checker:
             )
         if kind != "array":
             raise self._error(target.line, f"'{name}' is a {_kind_label(kind)} and cannot be subscripted")
-        self._check_index(target.index, "the subscript")
+        self._check_index(target.index, "the subscript", self._q, "q")
         expr = statement.expr
         if isinstance(expr, _Call) and expr.name in _REDUCERS:
             raise self._error(
@@ -718,7 +726,7 @@ class _Checker:
                     self._require_defined(base)
             else:
                 raise self._error(node.line, f"'{node.base}' is a {_kind_label(kind)} and cannot be subscripted")
-            self._check_index(node.index, "the subscript")
+            self._check_index(node.index, "the subscript", self._q, "q")
             return "scalar"
         if isinstance(node, _Unary):
             kind = self._check_value(node.operand)
@@ -748,7 +756,7 @@ class _Checker:
         return kind
 
     def _check_component(self, node: _Index) -> None:
-        """A vector component is a read-only integer literal ``u[0..2]``."""
+        """A vector component is a read-only integer literal ``u[0..dim-1]``."""
         index = node.index
         if not isinstance(index, _Literal) or not index.is_int:
             raise self._error(
@@ -757,11 +765,17 @@ class _Checker:
                 f"literal 0, 1 or 2",
             )
         value = int(index.text)
-        if not 0 <= value <= 2:
+        limit = self._dim if self._dim is not None else 3
+        if not 0 <= value < limit:
+            allowed = (
+                f"use 0, 1 or 2"
+                if self._dim is None
+                else f"use 0..{limit - 1} (dim = {limit})"
+            )
             raise self._error(
                 index.line,
                 f"component index {value} of vector '{node.base}' is out of "
-                f"range; use 0, 1 or 2",
+                f"range; {allowed}",
             )
 
     def _check_binary(self, node: _Binary) -> str:
@@ -805,7 +819,9 @@ class _Checker:
             self._check_value(node.args[0], "scalar")
             velocity = self._check_value(node.args[1])
             self._expect_vector(velocity, node.args[1], "the second argument of feq2()")
-            self._check_index(node.args[2], "the third argument of feq2()")
+            self._check_index(
+                node.args[2], "the third argument of feq2()", self._q, "q"
+            )
             if self._loop is not None:
                 for inner in _walk_expr(node.args[1]):
                     if isinstance(inner, _Name) and inner.name in self._vars:
@@ -820,7 +836,7 @@ class _Checker:
             return "scalar"
         if name in ("w", "c"):
             self._check_arity(node, 1, f"{name}(i)")
-            self._check_index(node.args[0], f"the argument of {name}()")
+            self._check_index(node.args[0], f"the argument of {name}()", self._q, "q")
             return "scalar" if name == "w" else "vector"
         if name == "dot":
             self._check_arity(node, 2, "dot(a, b)")
@@ -945,13 +961,26 @@ class _Checker:
                 f"({signature}), got {len(node.args)}",
             )
 
-    def _check_index(self, node: _Expr, what: str) -> None:
+    def _check_index(
+        self,
+        node: _Expr,
+        what: str,
+        limit: Optional[int] = None,
+        limit_name: str = "q",
+    ) -> None:
         if isinstance(node, _Literal):
             if not node.is_int:
                 raise self._error(
                     node.line,
                     f"{what} must be the loop index or an integer literal, "
                     f"found the float literal {node.text}",
+                )
+            value = int(node.text)
+            if limit is not None and not 0 <= value < limit:
+                raise self._error(
+                    node.line,
+                    f"index {value} is out of range for {what}; valid indices "
+                    f"are 0..{limit - 1} ({limit_name} = {limit})",
                 )
             return
         if isinstance(node, _Name):
@@ -1266,13 +1295,16 @@ class _Renderer:
 # ---------------------------------------------------------------------------
 
 
-def parse_operator(path) -> model.OperatorSpec:
+def parse_operator(
+    path, q: Optional[int] = None, dim: Optional[int] = None
+) -> model.OperatorSpec:
     """Parse and type-check a ``.op`` file.
 
     Returns a ``model.OperatorSpec`` whose ``body`` is the checked AST and
     whose ``needs`` is the field closure (``POP`` plus ``FORCE`` when the
     operator reads the force field).  Errors are ``model.CasegenError`` with
-    ``<path>:<line>`` in the message.
+    ``<path>:<line>`` in the message.  When ``q``/``dim`` are given, literal
+    lattice and component indices are range-checked against them.
     """
     path = os.fspath(path)
     try:
@@ -1285,7 +1317,7 @@ def parse_operator(path) -> model.OperatorSpec:
         raise model.CasegenError(f"{path}: not valid UTF-8: {exc}")
 
     parsed = _Parser(_lex(text, path), path).parse()
-    needs = _Checker(path, parsed.variables).check(parsed.body)
+    needs = _Checker(path, parsed.variables, q=q, dim=dim).check(parsed.body)
     return model.OperatorSpec(
         name=parsed.name,
         path=path,

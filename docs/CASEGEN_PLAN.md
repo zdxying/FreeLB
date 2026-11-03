@@ -59,12 +59,12 @@
 
 ## 5. 验收基线
 
-- `python3 -m unittest discover -s tools/casegen/tests`：137 项。
-- 10 个 golden 目录：
-  `tests/feature/casegen{,_dsl,_dsl_math,_3d,_3d_cu,_cu,_force,_mrt,_les,_plain}`，
+- `python3 -m unittest discover -s tools/casegen/tests`：145 项。
+- 11 个 golden 目录：
+  `tests/feature/casegen{,_op,_dsl,_dsl_math,_3d,_3d_cu,_cu,_force,_mrt,_les,_plain}`，
   每个 `make` 前跑 `--check --selftest`。
 - `make test-casegen`：单测 + 全部 golden；无 nvcc/GPU 时跳过两个 CUDA 目录。
-- `make test-cpu`：PASS 25 / FAIL 0 / SKIP 4；`tests/regression/cavity2d` 仍为
+- `make test-cpu`：PASS 26 / FAIL 0 / SKIP 4；`tests/regression/cavity2d` 仍为
   `7728.702031`。
 - 固定值表在 `tools/casegen/README.md` 的 “Exact checksums”；实现细节以代码为准。
 
@@ -100,6 +100,15 @@
 3. **验证洞**：3D CUDA 基线 CPU(float) RHO `5831.932013`，GPU 实测 `5831.9294`
    （相对 `4.5e-7`，容差 `1e-5`）；`plain` 生成代码在 `mpi().getSize() > 1` 时明确
    报错，`mpirun -np 2` 已实测 exit 1，`-np 1` 校验和不变。
+
+### 本轮 P0 修复（审计后）
+
+- 自定义 `.op` 算子进入 rho/U pass：`casegen_op`（独占 `my_bgk`）与目录 BGK 的
+  POP/RHO 校验和逐位一致；`bulk = bgk` + `obstacle = my_op` 的混用任务也有单测。
+- DSL 按 `q/dim` 检查字面量下标：`f[9]`（D2Q9）、`w(9)`、2D 的 `u[2]` 在生成期报
+  `file:line`，不再生成越界访问。
+- `cuda = 1` 且字段含 `SMAGORINSKY` 在生成期拒绝：设备字段集没有该镜像，
+  `les`/`field(SMAGORINSKY)` 无法在 CUDA 下编译。
 
 ### 暂缓
 

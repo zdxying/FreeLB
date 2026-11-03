@@ -307,6 +307,16 @@ def _check_supported(spec: CaseSpec) -> None:
             "supported"
         )
 
+    if spec.cuda and "SMAGORINSKY" in spec.fields:
+        # cudev mirrors the fields through cudev_FieldType; SMAGORINSKY is a
+        # Data<T, ...> without one, so les and field(SMAGORINSKY) cannot be
+        # instantiated on the device.
+        raise CasegenError(
+            "[case] cuda = 1 with SMAGORINSKY in [fields]: the CUDA device "
+            "field set has no SMAGORINSKY mirror, so the les collision and "
+            "field(SMAGORINSKY) cannot be built for the device"
+        )
+
     # BaseConverter::getLatRhoInit() is 1 by construction; a different lattice
     # initial density would need a converter change, not a spec key.
     rho_init = float(spec.physics.get("rho_init", 1))
@@ -629,7 +639,7 @@ def _task_lines(
         key = _key_expr(task.flags, flag_ids)
         collision.append("using %s = tmp::Key_TypePair<%s, %s>;" % (name, key, cpp))
         names.append(name)
-        if task.op in OPERATORS:
+        if task.op in OPERATORS or task.op in spec.operator_specs:
             rho_name = "RhoUTask_%d_%s" % (index, suffix)
             rho_u.append(
                 "using %s = tmp::Key_TypePair<%s, moment::rhoU<CELL, true>>;"
