@@ -594,17 +594,20 @@ class BlockLatManagerCoupling {
         const std::size_t voxNum = blocklat0.getVoxNum();
         #ifdef _VOX_ENABLED
         const VoxelMap& map = blocklat0.getBlock().getVoxelMap();
+        if (map.isInitialized()) {
+          for (std::size_t id = 0; id < voxNum; ++id) {
+            const std::size_t cellId = map[id];
+            cell0.setId(cellId);
+            cell1.setId(cellId);
+            CELLDYNAMICS::Execute(flagArray[cellId], cell0, cell1);
+          }
+          continue;
+        }
         #endif
         for (std::size_t id = 0; id < voxNum; ++id) {
-          #ifdef _VOX_ENABLED
-          cell0.setId(map[id]);
-          cell1.setId(map[id]);
-          CELLDYNAMICS::Execute(flagArray[map[id]], cell0, cell1);
-          #else
           cell0.setId(id);
           cell1.setId(id);
           CELLDYNAMICS::Execute(flagArray[id], cell0, cell1);
-          #endif
         }
       }
     }
@@ -623,17 +626,20 @@ class BlockLatManagerCoupling {
       const std::size_t voxNum = blocklat0.getVoxNum();
       #ifdef _VOX_ENABLED
       const VoxelMap& map = blocklat0.getBlock().getVoxelMap();
+      if (map.isInitialized()) {
+        for (std::size_t id = 0; id < voxNum; ++id) {
+          const std::size_t cellId = map[id];
+          cell0.setId(cellId);
+          cell1.setId(cellId);
+          CELLDYNAMICS::Execute(flagArray[cellId], cell0, cell1);
+        }
+        continue;
+      }
       #endif
       for (std::size_t id = 0; id < voxNum; ++id) {
-        #ifdef _VOX_ENABLED
-        cell0.setId(map[id]);
-        cell1.setId(map[id]);
-        CELLDYNAMICS::Execute(flagArray[map[id]], cell0, cell1);
-        #else
         cell0.setId(id);
         cell1.setId(id);
         CELLDYNAMICS::Execute(flagArray[id], cell0, cell1);
-        #endif
       }
     }
   }
@@ -650,15 +656,19 @@ class BlockLatManagerCoupling {
       const std::size_t voxNum = blocklat0.getVoxNum();
       #ifdef _VOX_ENABLED
       const VoxelMap& map = blocklat0.getBlock().getVoxelMap();
+      if (map.isInitialized()) {
+        for (std::size_t id = 0; id < voxNum; ++id) {
+          const std::size_t cellId = map[id];
+          cell0.setId(cellId);
+          cell1.setId(cellId);
+          DYNAMICS::apply(cell0, cell1);
+        }
+        continue;
+      }
       #endif
       for (std::size_t id = 0; id < voxNum; ++id) {
-        #ifdef _VOX_ENABLED
-        cell0.setId(map[id]);
-        cell1.setId(map[id]);
-        #else
         cell0.setId(id);
         cell1.setId(id);
-        #endif
         DYNAMICS::apply(cell0, cell1);
       }
     }

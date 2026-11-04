@@ -134,20 +134,26 @@ template <typename CELLDYNAMICS, typename ArrayType>
 void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamics(const ArrayType& flagarr) {
   Cell<T, LatSet, TypePack> cell(0, *this);
   const std::size_t voxNum = this->getVoxNum();
-  #ifdef _VOX_ENABLED
+#ifdef _VOX_ENABLED
   const VoxelMap& map = this->getBlock().getVoxelMap();
-  #endif
+  if (map.isInitialized()) {
+#ifdef SingleBlock_OMP
+#pragma omp parallel for num_threads(Thread_Num) schedule(static) firstprivate(cell)
+#endif
+    for (std::size_t id = 0; id < voxNum; ++id) {
+      const std::size_t cellId = map[id];
+      cell.setId(cellId);
+      CELLDYNAMICS::Execute(flagarr[cellId], cell);
+    }
+    return;
+  }
+#endif
 #ifdef SingleBlock_OMP
 #pragma omp parallel for num_threads(Thread_Num) schedule(static) firstprivate(cell)
 #endif
   for (std::size_t id = 0; id < voxNum; ++id) {
-    #ifdef _VOX_ENABLED
-    cell.setId(map[id]);
-    CELLDYNAMICS::Execute(flagarr[map[id]], cell);
-    #else
     cell.setId(id);
     CELLDYNAMICS::Execute(flagarr[id], cell);
-    #endif
   }
 }
 
@@ -156,18 +162,24 @@ template <typename CELLDYNAMICS>
 void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamics() {
   Cell<T, LatSet, TypePack> cell(0, *this);
   const std::size_t voxNum = this->getVoxNum();
-  #ifdef _VOX_ENABLED
+#ifdef _VOX_ENABLED
   const VoxelMap& map = this->getBlock().getVoxelMap();
-  #endif
+  if (map.isInitialized()) {
+#ifdef SingleBlock_OMP
+#pragma omp parallel for num_threads(Thread_Num) schedule(static) firstprivate(cell)
+#endif
+    for (std::size_t id = 0; id < voxNum; ++id) {
+      cell.setId(map[id]);
+      CELLDYNAMICS::apply(cell);
+    }
+    return;
+  }
+#endif
 #ifdef SingleBlock_OMP
 #pragma omp parallel for num_threads(Thread_Num) schedule(static) firstprivate(cell)
 #endif
   for (std::size_t id = 0; id < voxNum; ++id) {
-    #ifdef _VOX_ENABLED
-    cell.setId(map[id]);
-    #else
     cell.setId(id);
-    #endif
     CELLDYNAMICS::apply(cell);
   }
 }

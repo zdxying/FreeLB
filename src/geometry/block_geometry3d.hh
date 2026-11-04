@@ -451,6 +451,76 @@ void BlockGeometry3D<T>::InitVoxelMap(FieldType& FieldM, std::uint8_t voidflag) 
 
 
 template <typename T>
+template <typename FieldType>
+std::size_t BlockGeometry3D<T>::getTotalActiveCellNum(const FieldType& FieldM,
+                                                      std::uint8_t voidflag) const {
+  std::size_t sum{};
+  for (std::size_t iblock = 0; iblock < _Blocks.size(); ++iblock) {
+    const auto& field =
+      FieldM.getBlockField(static_cast<int>(iblock)).getField(0);
+    for (std::size_t id = 0; id < field.size(); ++id) {
+      if (field[id] != voidflag) ++sum;
+    }
+  }
+#ifdef MPI_ENABLED
+  std::size_t result{};
+  mpi().barrier();
+  mpi().reduce(sum, result, MPI_SUM);
+  return result;
+#else
+  return sum;
+#endif
+}
+
+template <typename T>
+template <typename FieldType>
+double BlockGeometry3D<T>::getFillRatio(const FieldType& FieldM,
+                                        std::uint8_t voidflag) const {
+  const std::size_t allocated = getTotalCellNum();
+  if (allocated == 0) return 0.;
+  return static_cast<double>(getTotalActiveCellNum(FieldM, voidflag)) /
+         static_cast<double>(allocated);
+}
+
+template <typename T>
+template <typename FieldType>
+void BlockGeometry3D<T>::PrintFillRatio(const FieldType& FieldM,
+                                        std::uint8_t voidflag) const {
+  std::size_t localActive{};
+  std::size_t localAllocated{};
+  double localMin{1.};
+  double localMax{};
+  for (std::size_t iblock = 0; iblock < _Blocks.size(); ++iblock) {
+    const auto& field =
+      FieldM.getBlockField(static_cast<int>(iblock)).getField(0);
+    std::size_t active{};
+    for (std::size_t id = 0; id < field.size(); ++id) {
+      if (field[id] != voidflag) ++active;
+    }
+    const std::size_t allocated = _Blocks[iblock].getN();
+    localActive += active;
+    localAllocated += allocated;
+    if (allocated > 0) {
+      const double f = static_cast<double>(active) / static_cast<double>(allocated);
+      localMin = std::min(localMin, f);
+      localMax = std::max(localMax, f);
+    }
+  }
+  const std::size_t active = getTotalActiveCellNum(FieldM, voidflag);
+  const std::size_t allocated = getTotalCellNum();
+  const double fill = allocated ? static_cast<double>(active) / allocated : 0.;
+  const double localAvg =
+    localAllocated ? static_cast<double>(localActive) / localAllocated : 0.;
+  MPI_RANK(0)
+  std::cout << "[BlockGeometry3D::PrintFillRatio]:\n"
+            << "  Allocated cells (block-local, halo included): " << allocated << "\n"
+            << "  Active cells    (block-local, halo included): " << active << "\n"
+            << "  Fill ratio: " << fill << "\n"
+            << "  Block fill (local): min " << localMin << ", avg " << localAvg
+            << ", max " << localMax << std::endl;
+}
+
+template <typename T>
 std::size_t BlockGeometry3D<T>::getTotalCellNum() const {
   std::size_t sum{};
   for (const Block3D<T> &block : _Blocks) sum += block.getN();
