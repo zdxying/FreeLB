@@ -171,15 +171,6 @@ class FixedPeriodicBoundaryManager {
       BdBlocks.emplace_back(LatMan.getBlockLat(i),
                             BlockFManager.getBlockField(i).getField(0), BdCellFlag,
                             voidFlag);
-      // LatticeComm holds a reference to the BasicComm it wraps, so growing
-      // BaseCommSet after storing that reference dangles it (see the note in
-      // Setup below).  Setup adds at most two entries per vector per face
-      // pair; reserving for three axes keeps every BasicComm in place.
-      auto &bd = BdBlocks.back();
-      bd.getBaseCommSet().Recvs.reserve(16);
-      bd.getBaseCommSet().Sends.reserve(16);
-      bd.getLatticeComm().Recvs.reserve(16);
-      bd.getLatticeComm().Sends.reserve(16);
     }
   }
 
@@ -202,10 +193,8 @@ class FixedPeriodicBoundaryManager {
 
         if (box0in && box1in) {
 
-          // known bugs(25.03.14): emplace_back() leads to reallocation of memory,
-          // which invalidates the reference to the element in the vector: BaseCommSet.Recvs and BaseCommSet.Sends
-          // current FixedPeriodicBoundaryManager does not support MPI
-          // in this case, we may consider using Communicator like Block<T, D> to store the communication info (TODO)
+          // BasicCommSet stores BasicComm in a std::deque, so the
+          // LatticeComm references taken below survive later appends.
 
           // 2 boxes are in the same block
           BaseCommSet.Recvs.emplace_back(&block);

@@ -37,9 +37,9 @@
   `Stream→collide` 与 `collide→Stream`；Phase 1 因此同时钉 RHO sumsq。CUDA 沿用
   `cavity2d_cu` 的 `collide→Stream`，与 CPU 的 `Stream→collide` 相比边界相位差使
   `maxabs` 差约 `4.9e-4`，但 RHO sumsq 只差 `1.5e-7`，所以跨后端只钉 RHO。
-- **周期边界的 `BasicComm&` 必须稳定。** `FixedPeriodicBoundaryManager::Init()` 存放
-  `BasicComm&`，`Setup` 的 `emplace_back` 重分配会使其悬垂；在 `Init()` 预留槽位是本阶段
-  唯一的 `src/` 改动。
+- **周期边界的 `BasicComm&` 必须稳定。** `LatticeComm` 持有 `BasicComm&`；
+  `BasicCommSet` 用 `std::deque` 存储，`emplace_back` 不会使已有元素引用失效，
+  这是本阶段唯一的 `src/` 改动；`reserve(16)` 那类容量补丁不再需要。
 
 ## 3. 被否决的方案
 

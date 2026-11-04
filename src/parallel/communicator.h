@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include <deque>
 #include <vector>
 
 #include "utils/nbr_direction.h"
@@ -368,8 +369,11 @@ struct BasicComm {
 // a collection of BasicComm for one block
 template <typename T, unsigned int D>
 struct BasicCommSet {
-  std::vector<BasicComm<T, D>> Sends;
-  std::vector<BasicComm<T, D>> Recvs;
+  // LatticeComm keeps a reference to the BasicComm it wraps, so the storage
+  // must not move elements when a new comm is appended.  A deque guarantees
+  // that references stay valid; a vector would dangle on reallocation.
+  std::deque<BasicComm<T, D>> Sends;
+  std::deque<BasicComm<T, D>> Recvs;
 
   // find the BasicComm with the given BlockId
   const BasicComm<T, D>& getSendComm(int BlockId) const { 
