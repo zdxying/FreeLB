@@ -144,8 +144,14 @@ class BlockGeometry2D : public BasicBlock<T, 2> {
   std::size_t getTotalActiveCellNum(const FieldType& FieldM,
                                     std::uint8_t voidflag = std::uint8_t{1}) const;
   template <typename FieldType>
+  std::size_t getTotalOwnedCellNum(const FieldType& FieldM,
+                                   std::uint8_t voidflag = std::uint8_t{1}) const;
+  template <typename FieldType>
   double getFillRatio(const FieldType& FieldM,
                       std::uint8_t voidflag = std::uint8_t{1}) const;
+  template <typename FieldType>
+  double getOwnedFillRatio(const FieldType& FieldM,
+                           std::uint8_t voidflag = std::uint8_t{1}) const;
   template <typename FieldType>
   void PrintFillRatio(const FieldType& FieldM,
                       std::uint8_t voidflag = std::uint8_t{1}) const;
@@ -388,4 +394,10 @@ class BlockGeometryHelper2D : public BasicBlock<T, 2> {
   // find which rank the block belongs to
   int whichRank(int blockid);
 #endif
+
+ private:
+  void InvalidateBlockIndexPtrs() {
+    _BlockIndexPtr0.clear();
+    _BlockIndexPtr1.clear();
+  }
 };

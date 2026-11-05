@@ -126,6 +126,14 @@ template <typename T>
 BlockGeometry2D<T>::BlockGeometry2D(BlockGeometryHelper2D<T> &GeoHelper)
     : BasicBlock<T, 2>(GeoHelper), _BaseBlock(GeoHelper.getBaseBlock()), 
       _overlap(GeoHelper.getOverlap()), _MaxLevel(GeoHelper.getMaxLevel()) {
+  // The rank-local pointer table is derived state built by LoadBalancing().
+  if (!GeoHelper.getAllBasicBlocks().empty() &&
+      GeoHelper.getAllBlockIndexPtrs().empty()) {
+    std::cerr << "[BlockGeometry2D]: call LoadBalancing() after the block "
+                 "decomposition before constructing the geometry"
+              << std::endl;
+    exit(1);
+  }
   // create blocks from GeoHelper; same overlap rule as Init(), so a rebuild
   // does not shift the ghost-cell indices
   for (BasicBlock<T, 2> *baseblock : GeoHelper.getBasicBlocks()) {
@@ -202,6 +210,7 @@ void BlockGeometry2D<T>::InitVoxelMap(FieldType& FieldM, std::uint8_t voidflag) 
   #ifdef _VOX_ENABLED
   std::size_t TotalRemoved{};
   std::size_t TotalvoxNum{};
+  std::size_t TotalOwnedNum{};
   int iblock{};
   for (Block2D<T>& block : _Blocks) {
     auto& field = FieldM.getBlockField(iblock).getFieldType().getField(0);
@@ -209,7 +218,7 @@ void BlockGeometry2D<T>::InitVoxelMap(FieldType& FieldM, std::uint8_t voidflag) 
     std::size_t voxNum{};
     std::vector<std::size_t> vox_to_aabb;
     vox_to_aabb.reserve(N);
-    
+
     for (std::size_t id = 0; id < N; ++id) {
       if (field[id] != voidflag) {
         vox_to_aabb.emplace_back(id);
@@ -217,12 +226,20 @@ void BlockGeometry2D<T>::InitVoxelMap(FieldType& FieldM, std::uint8_t voidflag) 
       }
     }
     TotalvoxNum += voxNum;
-    
-    block.getVoxelMap().Init(voxNum);
-    std::size_t* vox_aabb = block.getVoxelMap().getVox_to_AABB();
+
+    const BasicBlock<T, 2>& base = block.getBaseBlock();
+    const Vector<int, 2> baseMesh = base.getMesh();
+    const int overlap = block.getOverlap();
+    block.getVoxelMap().Init(N, voxNum);
     for (std::size_t idx = 0; idx < voxNum; ++idx) {
-      vox_aabb[idx] = vox_to_aabb[idx];
+      const std::size_t id = vox_to_aabb[idx];
+      const Vector<int, 2> loc = block.getLoc(id);
+      const bool owned =
+        loc[0] >= overlap && loc[0] < overlap + baseMesh[0] &&
+        loc[1] >= overlap && loc[1] < overlap + baseMesh[1];
+      block.getVoxelMap().setSlot(idx, id, owned);
     }
+    TotalOwnedNum += block.getVoxelMap().getOwnedNum();
 
     // remove void cells from communicator
     Communicator& COMM = block.getCommunicator();
@@ -353,11 +370,13 @@ void BlockGeometry2D<T>::InitVoxelMap(FieldType& FieldM, std::uint8_t voidflag) 
   #ifdef MPI_ENABLED
 		mpi().reduceAndBcast(TotalRemoved, MPI_SUM);
     mpi().reduceAndBcast(TotalvoxNum, MPI_SUM);
+    mpi().reduceAndBcast(TotalOwnedNum, MPI_SUM);
   #endif
 
   MPI_RANK(0)
   std::cout << "[BlockGeometry::InitVoxelMap]:\n"
-            << "  Total voxel number: " << TotalvoxNum << "\n"
+            << "  Active voxel number: " << TotalvoxNum << "\n"
+            << "  Owned voxel number:  " << TotalOwnedNum << "\n"
             << "  Removed: " << TotalRemoved << " cell pairs in Communicator" << std::endl;
 
   #endif
@@ -388,11 +407,50 @@ std::size_t BlockGeometry2D<T>::getTotalActiveCellNum(const FieldType& FieldM,
 
 template <typename T>
 template <typename FieldType>
+std::size_t BlockGeometry2D<T>::getTotalOwnedCellNum(const FieldType& FieldM,
+                                                     std::uint8_t voidflag) const {
+  std::size_t sum{};
+  for (std::size_t iblock = 0; iblock < _Blocks.size(); ++iblock) {
+    const auto& field =
+      FieldM.getBlockField(static_cast<int>(iblock)).getField(0);
+    const Block2D<T>& block = _Blocks[iblock];
+    const Vector<int, 2> mesh = block.getBaseBlock().getMesh();
+    const int overlap = block.getOverlap();
+    for (int y = 0; y < mesh[1]; ++y) {
+      for (int x = 0; x < mesh[0]; ++x) {
+        const std::size_t id =
+          block.getIndex(Vector<int, 2>{x + overlap, y + overlap});
+        if (field[id] != voidflag) ++sum;
+      }
+    }
+  }
+#ifdef MPI_ENABLED
+  std::size_t result{};
+  mpi().barrier();
+  mpi().reduce(sum, result, MPI_SUM);
+  return result;
+#else
+  return sum;
+#endif
+}
+
+template <typename T>
+template <typename FieldType>
 double BlockGeometry2D<T>::getFillRatio(const FieldType& FieldM,
                                         std::uint8_t voidflag) const {
   const std::size_t allocated = getTotalCellNum();
   if (allocated == 0) return 0.;
   return static_cast<double>(getTotalActiveCellNum(FieldM, voidflag)) /
+         static_cast<double>(allocated);
+}
+
+template <typename T>
+template <typename FieldType>
+double BlockGeometry2D<T>::getOwnedFillRatio(const FieldType& FieldM,
+                                             std::uint8_t voidflag) const {
+  const std::size_t allocated = getTotalCellNum();
+  if (allocated == 0) return 0.;
+  return static_cast<double>(getTotalOwnedCellNum(FieldM, voidflag)) /
          static_cast<double>(allocated);
 }
 
@@ -421,16 +479,21 @@ void BlockGeometry2D<T>::PrintFillRatio(const FieldType& FieldM,
     }
   }
   const std::size_t active = getTotalActiveCellNum(FieldM, voidflag);
+  const std::size_t owned = getTotalOwnedCellNum(FieldM, voidflag);
   const std::size_t allocated = getTotalCellNum();
   const double fill = allocated ? static_cast<double>(active) / allocated : 0.;
+  const double ownedFill =
+    allocated ? static_cast<double>(owned) / allocated : 0.;
   const double localAvg =
     localAllocated ? static_cast<double>(localActive) / localAllocated : 0.;
   MPI_RANK(0)
   std::cout << "[BlockGeometry2D::PrintFillRatio]:\n"
             << "  Allocated cells (block-local, halo included): " << allocated << "\n"
             << "  Active cells    (block-local, halo included): " << active << "\n"
-            << "  Fill ratio: " << fill << "\n"
-            << "  Block fill (local): min " << localMin << ", avg " << localAvg
+            << "  Owned cells     (unique across blocks):      " << owned << "\n"
+            << "  Active fill ratio: " << fill << "\n"
+            << "  Owned fill ratio:  " << ownedFill << "\n"
+            << "  Block active fill (local): min " << localMin << ", avg " << localAvg
             << ", max " << localMax << std::endl;
 }
 
@@ -992,6 +1055,7 @@ BlockGeometryHelper2D<T>::BlockGeometryHelper2D(const BlockReader<T,2>& blockrea
   BasicBlocks.clear();
   // now old blocks become new blocks
   _Exchanged = !_Exchanged;
+  InvalidateBlockIndexPtrs();
   // create blocks from Block Reader
   int iblock{};
   for (const BasicBlock<T, 2> &baseblock : blockreader.getBlocks()) {
@@ -1045,6 +1109,7 @@ void BlockGeometryHelper2D<T>::CreateBlocks() {
   BasicBlocks.clear();
   // now old blocks become new blocks
   _Exchanged = !_Exchanged;
+  InvalidateBlockIndexPtrs();
   // get max refine level
   // int maxlevel = 0;
   // for (const BasicBlock<T, 2>& block : _BlockCells) {
@@ -1141,6 +1206,7 @@ void BlockGeometryHelper2D<T>::CreateBlocks(int blockXNum, int blockYNum) {
   BasicBlocks.clear();
   // now old blocks become new blocks
   _Exchanged = !_Exchanged;
+  InvalidateBlockIndexPtrs();
   // divide blocks manually
   DivideBlock2D(_BaseBlock, blockXNum, blockYNum, BasicBlocks);
 }
@@ -1272,6 +1338,7 @@ void BlockGeometryHelper2D<T>::Optimize(std::vector<BasicBlock<T, 2>> &Blocks,
   for (std::size_t i = 0; i < Blocks.size(); ++i) {
     Blocks[i].setBlockId(i);
   }
+  InvalidateBlockIndexPtrs();
 }
 
 template <typename T>

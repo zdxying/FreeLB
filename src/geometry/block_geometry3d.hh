@@ -297,6 +297,7 @@ void BlockGeometry3D<T>::InitVoxelMap(FieldType& FieldM, std::uint8_t voidflag) 
   #ifdef _VOX_ENABLED
   std::size_t TotalRemoved{};
   std::size_t TotalvoxNum{};
+  std::size_t TotalOwnedNum{};
   int iblock{};
   for (Block3D<T>& block : _Blocks) {
     auto& field = FieldM.getBlockField(iblock).getFieldType().getField(0);
@@ -313,11 +314,20 @@ void BlockGeometry3D<T>::InitVoxelMap(FieldType& FieldM, std::uint8_t voidflag) 
     }
     TotalvoxNum += voxNum;
 
-    block.getVoxelMap().Init(voxNum);
-    std::size_t* vox_aabb = block.getVoxelMap().getVox_to_AABB();
+    const BasicBlock<T, 3>& base = block.getBaseBlock();
+    const Vector<int, 3> baseMesh = base.getMesh();
+    const int overlap = block.getOverlap();
+    block.getVoxelMap().Init(N, voxNum);
     for (std::size_t idx = 0; idx < voxNum; ++idx) {
-      vox_aabb[idx] = vox_to_aabb[idx];
+      const std::size_t id = vox_to_aabb[idx];
+      const Vector<int, 3> loc = block.getLoc(id);
+      const bool owned =
+        loc[0] >= overlap && loc[0] < overlap + baseMesh[0] &&
+        loc[1] >= overlap && loc[1] < overlap + baseMesh[1] &&
+        loc[2] >= overlap && loc[2] < overlap + baseMesh[2];
+      block.getVoxelMap().setSlot(idx, id, owned);
     }
+    TotalOwnedNum += block.getVoxelMap().getOwnedNum();
 
     // remove void cells from communicator
     // remove void cells from communicator
@@ -449,11 +459,13 @@ void BlockGeometry3D<T>::InitVoxelMap(FieldType& FieldM, std::uint8_t voidflag) 
   #ifdef MPI_ENABLED
     mpi().reduceAndBcast(TotalRemoved, MPI_SUM);
     mpi().reduceAndBcast(TotalvoxNum, MPI_SUM);
+    mpi().reduceAndBcast(TotalOwnedNum, MPI_SUM);
   #endif
 
   MPI_RANK(0)
   std::cout << "[BlockGeometry::InitVoxelMap]:\n"
-            << "  Total voxel number: " << TotalvoxNum << "\n"
+            << "  Active voxel number: " << TotalvoxNum << "\n"
+            << "  Owned voxel number:  " << TotalOwnedNum << "\n"
             << "  Removed: " << TotalRemoved << " cell pairs in Communicator" << std::endl;
   
   #endif
@@ -484,11 +496,52 @@ std::size_t BlockGeometry3D<T>::getTotalActiveCellNum(const FieldType& FieldM,
 
 template <typename T>
 template <typename FieldType>
+std::size_t BlockGeometry3D<T>::getTotalOwnedCellNum(const FieldType& FieldM,
+                                                     std::uint8_t voidflag) const {
+  std::size_t sum{};
+  for (std::size_t iblock = 0; iblock < _Blocks.size(); ++iblock) {
+    const auto& field =
+      FieldM.getBlockField(static_cast<int>(iblock)).getField(0);
+    const Block3D<T>& block = _Blocks[iblock];
+    const Vector<int, 3> mesh = block.getBaseBlock().getMesh();
+    const int overlap = block.getOverlap();
+    for (int z = 0; z < mesh[2]; ++z) {
+      for (int y = 0; y < mesh[1]; ++y) {
+        for (int x = 0; x < mesh[0]; ++x) {
+          const std::size_t id =
+            block.getIndex(Vector<int, 3>{x + overlap, y + overlap, z + overlap});
+          if (field[id] != voidflag) ++sum;
+        }
+      }
+    }
+  }
+#ifdef MPI_ENABLED
+  std::size_t result{};
+  mpi().barrier();
+  mpi().reduce(sum, result, MPI_SUM);
+  return result;
+#else
+  return sum;
+#endif
+}
+
+template <typename T>
+template <typename FieldType>
 double BlockGeometry3D<T>::getFillRatio(const FieldType& FieldM,
                                         std::uint8_t voidflag) const {
   const std::size_t allocated = getTotalCellNum();
   if (allocated == 0) return 0.;
   return static_cast<double>(getTotalActiveCellNum(FieldM, voidflag)) /
+         static_cast<double>(allocated);
+}
+
+template <typename T>
+template <typename FieldType>
+double BlockGeometry3D<T>::getOwnedFillRatio(const FieldType& FieldM,
+                                             std::uint8_t voidflag) const {
+  const std::size_t allocated = getTotalCellNum();
+  if (allocated == 0) return 0.;
+  return static_cast<double>(getTotalOwnedCellNum(FieldM, voidflag)) /
          static_cast<double>(allocated);
 }
 
@@ -517,16 +570,21 @@ void BlockGeometry3D<T>::PrintFillRatio(const FieldType& FieldM,
     }
   }
   const std::size_t active = getTotalActiveCellNum(FieldM, voidflag);
+  const std::size_t owned = getTotalOwnedCellNum(FieldM, voidflag);
   const std::size_t allocated = getTotalCellNum();
   const double fill = allocated ? static_cast<double>(active) / allocated : 0.;
+  const double ownedFill =
+    allocated ? static_cast<double>(owned) / allocated : 0.;
   const double localAvg =
     localAllocated ? static_cast<double>(localActive) / localAllocated : 0.;
   MPI_RANK(0)
   std::cout << "[BlockGeometry3D::PrintFillRatio]:\n"
             << "  Allocated cells (block-local, halo included): " << allocated << "\n"
             << "  Active cells    (block-local, halo included): " << active << "\n"
-            << "  Fill ratio: " << fill << "\n"
-            << "  Block fill (local): min " << localMin << ", avg " << localAvg
+            << "  Owned cells     (unique across blocks):      " << owned << "\n"
+            << "  Active fill ratio: " << fill << "\n"
+            << "  Owned fill ratio:  " << ownedFill << "\n"
+            << "  Block active fill (local): min " << localMin << ", avg " << localAvg
             << ", max " << localMax << std::endl;
 }
 
@@ -1128,6 +1186,7 @@ BlockGeometryHelper3D<T>::BlockGeometryHelper3D(int Nx, int Ny, int Nz,
     std::vector<BasicBlock<T, 3>> &BasicBlocks = getAllOldBasicBlocks();
     BasicBlocks.clear();
     _Exchanged = !_Exchanged;
+  InvalidateBlockIndexPtrs();
     BasicBlocks.push_back(_BaseBlock);
   }
 }
@@ -1224,6 +1283,7 @@ BlockGeometryHelper3D<T>::BlockGeometryHelper3D(const StlReader<T>& reader, int 
     std::vector<BasicBlock<T, 3>> &BasicBlocks = getAllOldBasicBlocks();
     BasicBlocks.clear();
     _Exchanged = !_Exchanged;
+  InvalidateBlockIndexPtrs();
     BasicBlocks.push_back(_BaseBlock);
   }
 }
@@ -1238,6 +1298,7 @@ BlockGeometryHelper3D<T>::BlockGeometryHelper3D(const BlockReader<T,3>& blockrea
   BasicBlocks.clear();
   // now old blocks become new blocks
   _Exchanged = !_Exchanged;
+  InvalidateBlockIndexPtrs();
   // create blocks from Block Reader
   int iblock{};
   for (const BasicBlock<T, 3> &baseblock : blockreader.getBlocks()) {
@@ -1329,6 +1390,7 @@ void BlockGeometryHelper3D<T>::CreateBlocks(bool CreateFromInsideTag, bool outpu
   BasicBlocks.clear();
   // now old blocks become new blocks
   _Exchanged = !_Exchanged;
+  InvalidateBlockIndexPtrs();
   // get max refine level
   // int maxlevel = 0;
   // for (const BasicBlock<T, 3>& block : _BlockCells) {
@@ -1460,6 +1522,7 @@ void BlockGeometryHelper3D<T>::CreateBlocks(int blockXNum, int blockYNum, int bl
   BasicBlocks.clear();
   // now old blocks become new blocks
   _Exchanged = !_Exchanged;
+  InvalidateBlockIndexPtrs();
   // divide blocks manually
   DivideBlock3D(_BaseBlock, blockXNum, blockYNum, blockZNum, BasicBlocks);
 }
@@ -1602,6 +1665,7 @@ void BlockGeometryHelper3D<T>::Optimize(std::vector<BasicBlock<T, 3>> &Blocks,
   for (std::size_t i = 0; i < Blocks.size(); ++i) {
     Blocks[i].setBlockId(i);
   }
+  InvalidateBlockIndexPtrs();
 }
 
 // only for movable neighbor blocks with face overlap
@@ -2000,6 +2064,7 @@ T BlockGeometryHelper3D<T>::IterateAndOptimizeImp(int ProcNum, int BlockCellLen)
       ForcedMergeSmallBlocks(Blocks, NbrInfos, ProcNum);
     else
       MergeSmallBlocks(Blocks, NbrInfos);
+    InvalidateBlockIndexPtrs();
   // 6. divide blocks again, this time enforce exactly ProcNum parts
     Optimize(ProcNum, true, false);
   //    and remove unused cells using _FlagField
@@ -2387,6 +2452,7 @@ void BlockGeometryHelper3D<T>::TRCBOptimization(int ProcNum, bool verbose) {
 template <typename T>
 void BlockGeometryHelper3D<T>::LoadOptimization(int maxiter, T tolstddev, bool outputinfo) {
   std::vector<BasicBlock<T, 3>> &originBlocks = getAllBasicBlocks();
+  InvalidateBlockIndexPtrs();
   if (originBlocks.size() == 1) return;
   // copy Blocks to a buffer vector
   std::vector<BasicBlock<T, 3>> Blocks = originBlocks;
@@ -2631,6 +2697,7 @@ void BlockGeometryHelper3D<T>::Init(int blockcelllen) {
   // clear all vectors
   _BasicBlocks0.clear();
   _BasicBlocks1.clear();
+  InvalidateBlockIndexPtrs();
   static_cast<BasicBlock<T, 3>&>(*this) = BasicBlock<T, 3>(
     _Reader->getVoxelSize(), 
     _Reader->getMesh().getAABB().getExtended((_Overlap+_Ext) * _Reader->getVoxelSize()),

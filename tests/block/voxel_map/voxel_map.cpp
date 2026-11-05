@@ -88,8 +88,24 @@ int main() {
   CHECK_EQ(block.getVoxelMap().getVoxNum(), expected);
   CHECK_EQ(block.getVoxNum(), expected);
   CHECK_EQ(Geo.getTotalActiveCellNum(FlagFM, VoidFlag), expected);
+  CHECK_EQ(Geo.getTotalOwnedCellNum(FlagFM, VoidFlag), std::size_t(Ny * Nz));
+  CHECK_EQ(block.getVoxelMap().getOwnedNum(), std::size_t(Ny * Nz));
   CHECK_NEAR(Geo.getFillRatio(FlagFM, VoidFlag),
              static_cast<double>(expected) / static_cast<double>(allocated), 1e-12);
+  CHECK_NEAR(Geo.getOwnedFillRatio(FlagFM, VoidFlag),
+             static_cast<double>(Ny * Nz) / static_cast<double>(allocated), 1e-12);
+  bool sawActive = false;
+  bool sawVoid = false;
+  for (std::size_t id = 0; id < allocated; ++id) {
+    if (block.getVoxelMap().isActive(id)) {
+      CHECK_EQ(block.getVoxelMap()[block.getVoxelMap().aabbToSlot(id)], id);
+      sawActive = true;
+    } else {
+      sawVoid = true;
+    }
+  }
+  CHECK(sawActive);
+  CHECK(sawVoid);
   for (std::size_t i = 0; i < expected; ++i) {
     CHECK_EQ(block.getLoc(block.getVoxelMap()[i])[0], overlap + Nx / 2);
   }
@@ -126,7 +142,10 @@ int main() {
   CHECK(block.getVoxelMap().empty());
   CHECK_EQ(block.getVoxNum(), 0);
   CHECK_EQ(Geo.getTotalActiveCellNum(FlagFM, VoidFlag), 0);
+  CHECK_EQ(Geo.getTotalOwnedCellNum(FlagFM, VoidFlag), 0);
+  CHECK_EQ(block.getVoxelMap().getOwnedNum(), 0);
   CHECK_NEAR(Geo.getFillRatio(FlagFM, VoidFlag), 0., 1e-12);
+  CHECK_NEAR(Geo.getOwnedFillRatio(FlagFM, VoidFlag), 0., 1e-12);
   CountDynamics::count = 0;
   NSLattice.ApplyCellDynamics<CountDynamics>(FlagFM);
   CHECK_EQ(CountDynamics::count, 0);
@@ -136,7 +155,11 @@ int main() {
   for (std::size_t id = 0; id < flags.size(); ++id) flags[id] = ActiveFlag;
   Geo.InitVoxelMap(FlagFM);
   CHECK_EQ(block.getVoxNum(), allocated);
+  CHECK_EQ(block.getVoxelMap().getOwnedNum(), std::size_t(Nx * Ny * Nz));
+  CHECK_EQ(Geo.getTotalOwnedCellNum(FlagFM, VoidFlag), std::size_t(Nx * Ny * Nz));
   CHECK_NEAR(Geo.getFillRatio(FlagFM, VoidFlag), 1., 1e-12);
+  CHECK_NEAR(Geo.getOwnedFillRatio(FlagFM, VoidFlag),
+             static_cast<double>(Nx * Ny * Nz) / static_cast<double>(allocated), 1e-12);
   CountDynamics::count = 0;
   NSLattice.ApplyCellDynamics<CountDynamics>(FlagFM);
   CHECK_EQ(CountDynamics::count, allocated);
@@ -158,8 +181,12 @@ int main() {
   Geo2.InitVoxelMap(FlagFM2);
   CHECK_EQ(block2.getVoxNum(), expected2);
   CHECK_EQ(Geo2.getTotalActiveCellNum(FlagFM2, VoidFlag), expected2);
+  CHECK_EQ(block2.getVoxelMap().getOwnedNum(), std::size_t(8));
+  CHECK_EQ(Geo2.getTotalOwnedCellNum(FlagFM2, VoidFlag), std::size_t(8));
   CHECK_NEAR(Geo2.getFillRatio(FlagFM2, VoidFlag),
              static_cast<double>(expected2) / static_cast<double>(block2.getN()), 1e-12);
+  CHECK_NEAR(Geo2.getOwnedFillRatio(FlagFM2, VoidFlag),
+             static_cast<double>(8) / static_cast<double>(block2.getN()), 1e-12);
   for (std::size_t i = 0; i < expected2; ++i) {
     CHECK_EQ(block2.getLoc(block2.getVoxelMap()[i])[0], block2.getOverlap() + 4);
   }

@@ -156,8 +156,14 @@ class BlockGeometry3D : public BasicBlock<T, 3> {
   std::size_t getTotalActiveCellNum(const FieldType& FieldM,
                                     std::uint8_t voidflag = std::uint8_t{1}) const;
   template <typename FieldType>
+  std::size_t getTotalOwnedCellNum(const FieldType& FieldM,
+                                   std::uint8_t voidflag = std::uint8_t{1}) const;
+  template <typename FieldType>
   double getFillRatio(const FieldType& FieldM,
                       std::uint8_t voidflag = std::uint8_t{1}) const;
+  template <typename FieldType>
+  double getOwnedFillRatio(const FieldType& FieldM,
+                           std::uint8_t voidflag = std::uint8_t{1}) const;
   template <typename FieldType>
   void PrintFillRatio(const FieldType& FieldM,
                       std::uint8_t voidflag = std::uint8_t{1}) const;
@@ -658,4 +664,11 @@ class BlockGeometryHelper3D : public BasicBlock<T, 3> {
   int whichRank(int blockid);
 #endif
 
+ private:
+  // The rank-local pointer table is derived from getAllBasicBlocks() and is
+  // rebuilt by LoadBalancing().  Every block replacement must clear it.
+  void InvalidateBlockIndexPtrs() {
+    _BlockIndexPtr0.clear();
+    _BlockIndexPtr1.clear();
+  }
 };
