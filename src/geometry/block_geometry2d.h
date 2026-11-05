@@ -120,6 +120,8 @@ class BlockGeometry2D : public BasicBlock<T, 2> {
   int _overlap;
   // max level
   std::uint8_t _MaxLevel;
+  // bumped whenever the active mask or voxel map changes
+  std::uint64_t _geometryGeneration = 0;
 
  public:
   // construct uniform blockgeometry
@@ -180,6 +182,8 @@ class BlockGeometry2D : public BasicBlock<T, 2> {
   }
 
   inline std::uint8_t getMaxLevel() const { return _MaxLevel; }
+  std::uint64_t getGeometryGeneration() const { return _geometryGeneration; }
+  void bumpGeometryGeneration() { ++_geometryGeneration; }
 
   int getBlockNum() const { return _Blocks.size(); }
   // get total number of cells, overlapped cells included

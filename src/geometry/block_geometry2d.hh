@@ -208,6 +208,7 @@ template <typename T>
 template <typename FieldType>
 void BlockGeometry2D<T>::InitVoxelMap(FieldType& FieldM, std::uint8_t voidflag) {
   #ifdef _VOX_ENABLED
+  ++_geometryGeneration;
   std::size_t TotalRemoved{};
   std::size_t TotalvoxNum{};
   std::size_t TotalOwnedNum{};
@@ -251,7 +252,8 @@ void BlockGeometry2D<T>::InitVoxelMap(FieldType& FieldM, std::uint8_t voidflag) 
       std::vector<std::size_t> newSendRecvs;
       newSendRecvs.reserve(comm.SendRecvCells.size());
       for (std::size_t i = 0; i < comm.SendRecvCells.size(); i += 2) {
-        if (field[comm.SendRecvCells[i+1]] != voidflag) {
+        if (field[comm.SendRecvCells[i]] != voidflag &&
+            field[comm.SendRecvCells[i+1]] != voidflag) {
           newSendRecvs.emplace_back(comm.SendRecvCells[i]);
           newSendRecvs.emplace_back(comm.SendRecvCells[i+1]);
         }
@@ -269,7 +271,8 @@ void BlockGeometry2D<T>::InitVoxelMap(FieldType& FieldM, std::uint8_t voidflag) 
       std::vector<std::size_t> newSendRecvs;
       newSendRecvs.reserve(comm.SendRecvCells.size());
       for (std::size_t i = 0; i < comm.SendRecvCells.size(); i += 2) {
-        if (field[comm.SendRecvCells[i+1]] != voidflag) {
+        if (field[comm.SendRecvCells[i]] != voidflag &&
+            field[comm.SendRecvCells[i+1]] != voidflag) {
           newSendRecvs.emplace_back(comm.SendRecvCells[i]);
           newSendRecvs.emplace_back(comm.SendRecvCells[i+1]);
         }

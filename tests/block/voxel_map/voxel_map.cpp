@@ -84,7 +84,9 @@ int main() {
       ++expected;
     }
   }
+  const std::uint64_t generationBefore = Geo.getGeometryGeneration();
   Geo.InitVoxelMap(FlagFM);
+  CHECK_EQ(Geo.getGeometryGeneration(), generationBefore + 1);
   CHECK_EQ(block.getVoxelMap().getVoxNum(), expected);
   CHECK_EQ(block.getVoxNum(), expected);
   CHECK_EQ(Geo.getTotalActiveCellNum(FlagFM, VoidFlag), expected);

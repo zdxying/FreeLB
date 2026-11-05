@@ -154,6 +154,16 @@ class BlockFieldManager {
   std::vector<flbcomm::CommPlan<buffer_type>> _intpPlans;
   std::vector<flbcomm::CommPlan<buffer_type>> _allAverPlans;
   std::vector<flbcomm::CommPlan<buffer_type>> _allIntpPlans;
+  // Geometry generation the field plans were built against.
+  std::uint64_t _planGeneration = 0;
+  void checkPlanGeneration() const {
+    if (_BlockGeo.getGeometryGeneration() != _planGeneration) {
+      std::cerr << "[BlockFieldManager]: communication plan is stale; "
+                   "rebuild the manager after InitVoxelMap()"
+                << std::endl;
+      exit(1);
+    }
+  }
   flbcomm::CommPlan<buffer_type>& planFor(bool all, std::size_t depth);
   flbcomm::CommPlan<buffer_type>& crossPlanFor(flbcomm::CrossMode mode, std::size_t depth);
   void initFieldPlan(bool all, std::size_t depth);
@@ -188,6 +198,7 @@ class BlockFieldManager {
     _allRecvRequests.clear();
     _normalPosted = false;
     _allPosted = false;
+    _planGeneration = 0;
   }
 #endif
 

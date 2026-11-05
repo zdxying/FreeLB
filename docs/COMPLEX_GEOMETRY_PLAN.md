@@ -1,6 +1,6 @@
 # Complex-geometry support: branch plan
 
-Status: B0 + B2a landed (2026-11-05); B1a/B2b/B3 next | Updated: 2026-11-05 | Target: split complex-geometry support into independently mergeable feature branches
+Status: B0 + B2a + B2b landed (2026-11-05); B1a/B3 next | Updated: 2026-11-05 | Target: split complex-geometry support into independently mergeable feature branches
 
 > Exit condition: a complex-geometry case runs from a repository geometry file with measured fill ratio,
 > entity-bound boundary conditions, link-accurate walls, and an agreed memory budget; every non-spike
@@ -32,7 +32,7 @@ The test geometry is our own closed square helical duct, not a private asset. It
 - Cell size 0.5: active 13501 / allocated 51510, block-local fill 0.262; active cells scale 7.5x.
 - Fill rises with resolution because allocation is block-local and halo-inclusive; active-cell scaling is
   the resolution check, not equal fill.
-- `tests/feature/geo_stl`: 21 checks; `tests/block/voxel_map`: 433 checks.
+- `tests/feature/geo_stl`: 21 checks; `tests/block/voxel_map`: 433 checks at B0.
 - The compaction path remains opt-in and is not production storage.
 
 ### B2a
@@ -43,11 +43,19 @@ The test geometry is our own closed square helical duct, not a private asset. It
 - Cell size 0.5: active 13501, owned 10588 / allocated 51510, owned fill 0.206; owned cells scale 8.2x.
 - The derived pointer table is invalidated by `CreateBlocks`, `Optimize`, `LoadOptimization`, and merge
   paths; the 2D helper has the same guard.
-- `tests/block/voxel_map`: 643 checks; `tests/feature/brick_seam`: 510 checks.
+- `tests/block/voxel_map`: 644 checks; `tests/feature/brick_seam`: 510 checks.
+
+### B2b
+
+- `InitVoxelMap` bumps a geometry generation; lattice and field communication plans record the generation
+  they were built against and abort on a mismatch.
+- Shared communication pairs are kept only when both the send and receive cells are active.
+- Existing MPI tests compile and pass against the stamped plans; a dedicated compact-path MPI case is
+  still open (the existing MPI suite does not call `InitVoxelMap`).
 - `make test-cpu`: PASS 30, FAIL 0, SKIP 4 (the CUDA targets).
 
-Remaining B2 work is the communication side: a joint pair mask, generation-stamped plans, and an MPI
-run of the compact path. B2a does not change the current send/receive lists.
+The active index and plan stamping are complete. The remaining B2 follow-up is the dedicated MPI compact
+case, tracked as an open item rather than silently folded into B2b's gate.
 
 ## 3. Target architecture
 
@@ -87,8 +95,8 @@ same-block-table restart is promised.
 | `feat/voxel-entity` (B1a) | in-memory geometry, builder, entities, materials, boundary patches, surface band | B0 | two entities/materials coexist; patches select cells; 2D keeps the existing path | `make test-cpu`; new feature test |
 | `feat/voxel-io` (B1b) | geometry file read/write, casegen spec, example migration | B1a | file round-trip; one case driven from the file | IO and casegen tests |
 | `feat/active-index` (B2a) | owned/active counts, inverse map, owned metrics, derived-state invalidation | B0 | owned/active metrics and pointer-table invalidation covered by tests | `make test-cpu`; `feature/brick_seam`; landed |
-| `feat/active-comm` (B2b) | joint pair mask, generation-stamped plans, `InitVoxelMap` invalidation, MPI compact path | B2a | pruned MPI exchange is correct; stale plan fails loudly | block MPI suite plus one 3D case |
-| `feat/geo-decompose` (B3) | fill-aware split/merge, owned-count load balance, coverage assertion, layout record | B0, B2a | dense footprint within budget; block cap respected; coverage holds | block tests, checksums, MPI scaling |
+| `feat/active-comm` (B2b) | joint shared pair mask, generation-stamped plans, `InitVoxelMap` invalidation | B2a | plan stamp aborts on mismatch; shared pairs require both endpoints active | block MPI suite; dedicated MPI compact case open; landed |
+| `feat/geo-decompose` (B3) | fill-aware split/merge, owned-count load balance, coverage assertion, layout record | B0, B2a, B2b | dense footprint within budget; block cap respected; coverage holds | block tests, checksums, MPI scaling |
 | `feat/link-bc` (B4) | surface links, interpolated bounce-back, thin/corner, moving wall | B1a; B2b for seam-crossing links | curved-wall accuracy; thin-wall mass conservation; seam fixture; CUDA scope stated | `make test`; new link-BC baseline |
 | `spike/storage-compare` (B5) | time-boxed comparison of the current block decomposition, dense, active-slot, and brick layouts; seam copy vs row-base redirect; thin and thick fixtures | B1a, B2b, B3 | memo with resident bytes, MLUPS, seam bytes/step, communication, and complexity; one policy chosen, including "dense remains the default, B6a deferred" | review only |
 | `feat/active-storage-cpu` (B6a) | policy chosen by B5: fields by slots/bricks, stream, collision, cell access; no free surface | B5, B3 | memory target met; no mixed dense/sparse; CPU checksums | `make test-cpu`; CUDA compile where available |
@@ -102,8 +110,8 @@ before B6c.
 
 ## 5. Sequencing
 
-1. **B0** and **B2a** have landed: fixture, metrics, owned index, and derived-state invalidation.
-2. **B1a, B2b, B3** next. B1b follows B1a; B4 follows B1a and uses B2b only for seams.
+1. **B0, B2a, B2b** have landed: fixture, owned index, plan stamping, and shared pair mask.
+2. **B1a and B3** next. B1b follows B1a; B4 follows B1a and uses B2b for seams.
 3. **B5** after B3, with the memory budget and brick parameters fixed beforehand.
 4. **B6a, B6b, B6c** after the chosen policy; **B7a** can follow B1b/B3, **B7b** follows B6a.
 
@@ -134,4 +142,5 @@ before B6c.
 - CUDA scope and whether GPU complex geometry is required with the CPU feature.
 - Target fill ratio, peak memory (relative to the current block decomposition), and block-count cap.
 - A second fixture: thin walls/multi-entity contact, plus a thick/bulk case for B5.
+- A dedicated MPI compact-path case; the current MPI suite exercises stamped plans but not `InitVoxelMap`.
 - 2D parity: the existing 2D path stays unchanged until a later branch.

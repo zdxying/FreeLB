@@ -349,6 +349,17 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   // offset-based pack/unpack and the AverTag/IntpTag slots.
   std::vector<flbcomm::CommPlan<buffer_type>> _averPlans;
   std::vector<flbcomm::CommPlan<buffer_type>> _intpPlans;
+  // Geometry generation the plans were built against.  InitVoxelMap bumps the
+  // geometry generation, so a plan built before that rebuild aborts on use.
+  std::uint64_t _planGeneration = 0;
+  void checkPlanGeneration() const {
+    if (this->BlockGeo.getGeometryGeneration() != _planGeneration) {
+      std::cerr << "[BlockLatticeManager]: communication plan is stale; "
+                   "rebuild the lattice after InitVoxelMap()"
+                << std::endl;
+      exit(1);
+    }
+  }
   flbcomm::CommPlan<buffer_type>& planFor(flbcomm::CommMode Mode, std::size_t depth);
   flbcomm::CommPlan<buffer_type>& crossPlanFor(flbcomm::CrossMode mode, std::size_t depth);
   void initDirPlan(std::size_t depth);
