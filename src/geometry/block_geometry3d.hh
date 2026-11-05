@@ -184,6 +184,16 @@ template <typename T>
 BlockGeometry3D<T>::BlockGeometry3D(BlockGeometryHelper3D<T> &GeoHelper)
     : BasicBlock<T, 3>(GeoHelper), _BaseBlock(GeoHelper.getBaseBlock()), 
       _overlap(GeoHelper.getOverlap()), _MaxLevel(GeoHelper.getMaxLevel()) {
+  // The rank-local pointer table is derived state built by LoadBalancing().
+  // A decomposition that only replaces getAllBasicBlocks() leaves it empty;
+  // fail loudly instead of iterating an empty/stale table.
+  if (!GeoHelper.getAllBasicBlocks().empty() &&
+      GeoHelper.getAllBlockIndexPtrs().empty()) {
+    std::cerr << "[BlockGeometry3D]: call LoadBalancing() after the block "
+                 "decomposition before constructing the geometry"
+              << std::endl;
+    exit(1);
+  }
   // create blocks from GeoHelper; same overlap rule as Init(), so a rebuild
   // does not shift the ghost-cell indices
   for (BasicBlock<T, 3> *baseblock : GeoHelper.getBasicBlocks()) {
@@ -2258,6 +2268,9 @@ void BlockGeometryHelper3D<T>::RCBOptimization(int ProcNum, bool verbose) {
     BasicBlocks.push_back(_BaseBlock);
     BasicBlocks[0].setBlockId(0);
     RemoveUnusedCells(std::uint8_t{1}, true);
+    // Derived from the previous block set; LoadBalancing() rebuilds it.
+    _BlockIndexPtr0.clear();
+    _BlockIndexPtr1.clear();
     return;
   }
   // 1. check if the ProcNum is power of 2 
@@ -2290,6 +2303,9 @@ void BlockGeometryHelper3D<T>::RCBOptimization(int ProcNum, bool verbose) {
   std::vector<BasicBlock<T, 3>> &BasicBlocks = getAllBasicBlocks();
   BasicBlocks.clear();
   BasicBlocks = divideBlocks;
+  // Derived from the previous block set; LoadBalancing() rebuilds it.
+  _BlockIndexPtr0.clear();
+  _BlockIndexPtr1.clear();
 
   // 4. update block id
   for (std::size_t i = 0; i < BasicBlocks.size(); ++i) {
@@ -2349,6 +2365,9 @@ void BlockGeometryHelper3D<T>::TRCBOptimization(int ProcNum, bool verbose) {
   std::vector<BasicBlock<T, 3>> &BasicBlocks = getAllBasicBlocks();
   BasicBlocks.clear();
   BasicBlocks = divideBlocks;
+  // Derived from the previous block set; LoadBalancing() rebuilds it.
+  _BlockIndexPtr0.clear();
+  _BlockIndexPtr1.clear();
 
   // 5. remove unused cells
   RemoveUnusedCells(std::uint8_t{1}, false);
@@ -2356,7 +2375,6 @@ void BlockGeometryHelper3D<T>::TRCBOptimization(int ProcNum, bool verbose) {
   for (std::size_t i = 0; i < BasicBlocks.size(); ++i) {
     BasicBlocks[i].setBlockId(i);
   }
-
   // 6. output info
   T stddev = ComputeBlockNStdDev(BasicBlocks, _FlagField);
   IF_MPI_RANK(0) {

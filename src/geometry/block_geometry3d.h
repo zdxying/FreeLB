@@ -625,6 +625,8 @@ class BlockGeometryHelper3D : public BasicBlock<T, 3> {
   // recursive coordinate bisection along longest axis based on _FlagField
   // geometry is divided into exactly ProcNum blocks, ProcNum should be power of 2 for simplicity
   // this will NOT use the _BlockCells
+  // replaces the basic blocks only; call LoadBalancing(...) before BlockGeometry3D(helper),
+  // like the other decomposition steps
   void RCBOptimization(int ProcNum, bool verbose = false);
 
   // (triple) recursive coordinate bisection along z - y - x axis based on _FlagField
@@ -632,6 +634,8 @@ class BlockGeometryHelper3D : public BasicBlock<T, 3> {
   // to get the minimal communication overhead
   // geometry is divided into exactly ProcNum blocks, ProcNum should be power of 8 for best result
   // this will NOT use the _BlockCells
+  // replaces the basic blocks only; call LoadBalancing(...) before BlockGeometry3D(helper),
+  // like the other decomposition steps
 	void TRCBOptimization(int ProcNum, bool verbose = false);
 
 	// optimize block's geometry to make each block has similar number of cells
