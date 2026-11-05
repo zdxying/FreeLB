@@ -50,12 +50,12 @@ The test geometry is our own closed square helical duct, not a private asset. It
 - `InitVoxelMap` bumps a geometry generation; lattice and field communication plans record the generation
   they were built against and abort on a mismatch.
 - Shared communication pairs are kept only when both the send and receive cells are active.
-- Existing MPI tests compile and pass against the stamped plans; a dedicated compact-path MPI case is
-  still open (the existing MPI suite does not call `InitVoxelMap`).
-- `make test-cpu`: PASS 30, FAIL 0, SKIP 4 (the CUDA targets).
+- `tests/block/compact_mpi` runs on 2 ranks with `InitVoxelMap` before the plan: 1296 allocated,
+  1152 active, 72 communicator pairs removed, plan stamp accepted, compact count matches.
+- Existing MPI tests compile and pass against the stamped plans.
+- `make test-cpu`: PASS 31, FAIL 0, SKIP 4 (the CUDA targets).
 
-The active index and plan stamping are complete. The remaining B2 follow-up is the dedicated MPI compact
-case, tracked as an open item rather than silently folded into B2b's gate.
+The active index, plan stamping, and the compact MPI case are complete.
 
 ## 3. Target architecture
 
@@ -95,7 +95,7 @@ same-block-table restart is promised.
 | `feat/voxel-entity` (B1a) | in-memory geometry, builder, entities, materials, boundary patches, surface band | B0 | two entities/materials coexist; patches select cells; 2D keeps the existing path | `make test-cpu`; new feature test |
 | `feat/voxel-io` (B1b) | geometry file read/write, casegen spec, example migration | B1a | file round-trip; one case driven from the file | IO and casegen tests |
 | `feat/active-index` (B2a) | owned/active counts, inverse map, owned metrics, derived-state invalidation | B0 | owned/active metrics and pointer-table invalidation covered by tests | `make test-cpu`; `feature/brick_seam`; landed |
-| `feat/active-comm` (B2b) | joint shared pair mask, generation-stamped plans, `InitVoxelMap` invalidation | B2a | plan stamp aborts on mismatch; shared pairs require both endpoints active | block MPI suite; dedicated MPI compact case open; landed |
+| `feat/active-comm` (B2b) | joint shared pair mask, generation-stamped plans, `InitVoxelMap` invalidation, 2-rank compact smoke test | B2a | plan stamp aborts on mismatch; shared pairs require both endpoints active; compact MPI test passes | block MPI suite; `tests/block/compact_mpi`; landed |
 | `feat/geo-decompose` (B3) | fill-aware split/merge, owned-count load balance, coverage assertion, layout record | B0, B2a, B2b | dense footprint within budget; block cap respected; coverage holds | block tests, checksums, MPI scaling |
 | `feat/link-bc` (B4) | surface links, interpolated bounce-back, thin/corner, moving wall | B1a; B2b for seam-crossing links | curved-wall accuracy; thin-wall mass conservation; seam fixture; CUDA scope stated | `make test`; new link-BC baseline |
 | `spike/storage-compare` (B5) | time-boxed comparison of the current block decomposition, dense, active-slot, and brick layouts; seam copy vs row-base redirect; thin and thick fixtures | B1a, B2b, B3 | memo with resident bytes, MLUPS, seam bytes/step, communication, and complexity; one policy chosen, including "dense remains the default, B6a deferred" | review only |
@@ -142,5 +142,4 @@ before B6c.
 - CUDA scope and whether GPU complex geometry is required with the CPU feature.
 - Target fill ratio, peak memory (relative to the current block decomposition), and block-count cap.
 - A second fixture: thin walls/multi-entity contact, plus a thick/bulk case for B5.
-- A dedicated MPI compact-path case; the current MPI suite exercises stamped plans but not `InitVoxelMap`.
 - 2D parity: the existing 2D path stays unchanged until a later branch.
