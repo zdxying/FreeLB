@@ -1,6 +1,6 @@
 # Complex-geometry support: branch plan
 
-Status: B0 mechanism landed (2026-11-04); B1a/B2/B3 next | Updated: 2026-11-04 | Target: split complex-geometry support into independently mergeable feature branches
+Status: B0 mechanism landed (2026-11-04); B1a/B2/B3 next | Updated: 2026-11-05 | Target: split complex-geometry support into independently mergeable feature branches
 
 > Exit condition: a complex-geometry case runs from a repository geometry file with measured fill ratio,
 > entity-bound boundary conditions, link-accurate walls, and an agreed memory budget; every non-spike
@@ -17,7 +17,8 @@ Complex geometry is four separable concerns, not one missing mesh reader:
 3. **Boundary physics** — a surface-link table carries distance/fraction, wall velocity, and entity;
    interpolated bounce-back replaces staircase reflection.
 4. **Storage / execution** — dense AABB remains the default; active-cell storage is a policy. Brick-sparse
-   is the preferred compressed form only if its upstream-halo cost is acceptable.
+   is a measured choice, not an assumed win: the baseline is the current block decomposition, and B5 may
+   keep dense.
 
 The test geometry is our own closed square helical duct, not a private asset. It is tracked under
 `tests/feature/geo_stl/stl/` and used by `tests/feature/geo_stl` for polarity and fill-ratio checks.
@@ -32,7 +33,7 @@ The P0 mechanism has landed; B0 measured the fixture, not a private case:
 - Fill rises with resolution because allocation is block-local and halo-inclusive; active-cell scaling is
   the resolution check, not equal fill.
 - `tests/feature/geo_stl`: 21 checks, 0 failures. `tests/block/voxel_map`: 433 checks, 0 failures.
-- `make test-cpu`: PASS 29, FAIL 0, SKIP 4 (the CUDA targets).
+- `make test-cpu`: PASS 30, FAIL 0, SKIP 4 (the CUDA targets).
 - Decision: the existing compaction path remains opt-in and is not production storage. B2 owns the active
   index, joint communication mask, and plan invalidation.
 
@@ -56,8 +57,9 @@ bounce-back is the default for curved walls; sub-cell walls are either rejected 
 honoured by streaming and communication.
 
 **Storage.** Dense AABB is the default and bit-identical for a fixed decomposition. Active-cell storage
-uses a slot map. Brick-sparse needs an upstream halo or boundary-plane exchange; its footprint includes
-`(B+2)^3/B^3`, so it is a measured choice, not an assumed win.
+uses a slot map. Brick-sparse needs an upstream halo or boundary-plane exchange; the measured seam
+fraction, not only `(B+2)^3/B^3`, decides it. A full rectangular brick is the finest unit that keeps the
+per-brick rotation.
 
 **Communication and IO.** Plans are derived data stamped with the geometry generation; a mismatch aborts
 and the caller rebuilds. Sender and receiver apply the same pair mask; a size mismatch is a hard error.
@@ -75,8 +77,8 @@ same-block-table restart is promised.
 | `feat/active-index` (B2) | owned/active counts, mask, joint communication filter, generation-stamped plans | B0, B1a | pruned MPI exchange is correct; stale plan fails loudly | block MPI suite plus one 3D case |
 | `feat/geo-decompose` (B3) | fill-aware split/merge, owned-count load balance, coverage assertion, layout record | B0, B2 | dense footprint within budget; block cap respected; coverage holds | block tests, checksums, MPI scaling |
 | `feat/link-bc` (B4) | surface links, interpolated bounce-back, thin/corner, moving wall | B1a; B2 for seam-crossing links | curved-wall accuracy; thin-wall mass conservation; seam fixture; CUDA scope stated | `make test`; new link-BC baseline |
-| `spike/storage-compare` (B5) | time-boxed comparison of dense, active-slot, and brick layouts | B1a, B2, B3 | memo with resident bytes, MLUPS, communication, and complexity; one policy chosen | review only |
-| `feat/active-storage-cpu` (B6a) | fields by slots/bricks, stream, collision, cell access; no free surface | B5, B3 | memory target met; no mixed dense/sparse; CPU checksums | `make test-cpu`; CUDA compile where available |
+| `spike/storage-compare` (B5) | time-boxed comparison of the current block decomposition, dense, active-slot, and brick layouts; seam copy vs row-base redirect; thin and thick fixtures | B1a, B2, B3 | memo with resident bytes, MLUPS, seam bytes/step, communication, and complexity; one policy chosen, including "dense remains the default, B6a deferred" | review only |
+| `feat/active-storage-cpu` (B6a) | policy chosen by B5: fields by slots/bricks, stream, collision, cell access; no free surface | B5, B3 | memory target met; no mixed dense/sparse; CPU checksums | `make test-cpu`; CUDA compile where available |
 | `feat/active-storage-physics` (B6b) | free surface, CA, statistics, writers, checkpoint consumers | B6a | free-surface and CA fixtures pass; memory report | `make test-cpu`; checkpoint tests |
 | `feat/active-cuda` (B6c) | device mirror and kernels for the chosen storage | B6b | full test suite and FP16 run green; CPU/GPU checksum | CUDA gate |
 | `feat/geo-io` (B7a/B7b) | B7a: checkpoint origin/entity/patch/digest, same block-table restart; B7b: active mask and policy tag | B7a: B1b, B3; B7b: B6a | different rank count restarts; digest mismatch rejected; mask round-trips | checkpoint tests; format-version approval |
@@ -106,6 +108,10 @@ before B6c.
   rivals the populations and worsens locality. Compare it in B5.
 - **Brick-sparse without an upstream halo.** Rejected: rotation would move values across a brick face
   without the upstream data.
+- **Cell-level compact active set with one global cyclic shift.** Rejected: the stencil translations
+  generate the full lattice; a full rectangular brick is the finest unit that keeps the rotation.
+- **Per-cell pointer/index redirect as the first storage scheme.** Rejected: slower than a structured
+  seam copy; the row-base redirect is at best ~1–2% faster and needs a read-before-write phase.
 - **Unbounded block splitting.** Rejected: overlap cost and block count grow; B3 stops at a measured
   fill/overhead optimum.
 
@@ -113,6 +119,6 @@ before B6c.
 
 - Primary geometry format versus an optional `.vti` export.
 - CUDA scope and whether GPU complex geometry is required with the CPU feature.
-- Target fill ratio, peak memory, and block-count cap for the chosen fixture.
-- Whether a second synthetic fixture is needed for thin walls and multi-entity contact.
+- Target fill ratio, peak memory (relative to the current block decomposition), and block-count cap.
+- A second fixture: thin walls/multi-entity contact, plus a thick/bulk case for B5.
 - 2D parity: the existing 2D path stays unchanged until a later branch.
