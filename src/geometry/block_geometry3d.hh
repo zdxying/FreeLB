@@ -270,6 +270,15 @@ void BlockGeometry3D<T>::PrintInfo() const {
 
 template <typename T>
 void BlockGeometry3D<T>::Init(BlockGeometryHelper3D<T> &GeoHelper) {
+  // The rank-local pointer table is derived state built by LoadBalancing(); a
+  // rebuild from an empty table would silently create no blocks.
+  if (!GeoHelper.getAllBasicBlocks().empty() &&
+      GeoHelper.getAllBlockIndexPtrs().empty()) {
+    std::cerr << "[BlockGeometry3D]: call LoadBalancing() after the block "
+                 "decomposition before rebuilding the geometry"
+              << std::endl;
+    exit(1);
+  }
   ;
   _Blocks.clear();
   _BasicBlocks.clear();
@@ -287,6 +296,8 @@ void BlockGeometry3D<T>::Init(BlockGeometryHelper3D<T> &GeoHelper) {
 #ifdef MPI_ENABLED
   InitAllMPIComm(GeoHelper);
 #endif
+  // New blocks and communicators: plans built against the old set are stale.
+  ++_geometryGeneration;
   PrintInfo();
 }
 
@@ -297,11 +308,29 @@ void BlockGeometry3D<T>::InitVoxelMap(FieldType& FieldM, std::uint8_t voidflag) 
   #ifdef _VOX_ENABLED
   ++_geometryGeneration;
   std::size_t TotalRemoved{};
+  std::size_t TotalSharedPairs{};
+  std::size_t TotalMpiCells{};
   std::size_t TotalvoxNum{};
   std::size_t TotalOwnedNum{};
   int iblock{};
   for (Block3D<T>& block : _Blocks) {
     auto& field = FieldM.getBlockField(iblock).getFieldType().getField(0);
+    // A same-level shared link packs Scell, Rcell: the even slot indexes the
+    // SEND block (comm.SendBlockId), the odd slot this block.  Testing the send
+    // slot against this block's field prunes live pairs whenever the two masks
+    // disagree at the same local index.
+    auto peerField = [&](const SharedComm& comm) -> decltype(auto) {
+      if (!hasBlock(comm.SendBlockId)) {
+        std::cerr << "[BlockGeometry3D<T>::InitVoxelMap]: send block "
+                  << comm.SendBlockId << " of block " << block.getBlockId()
+                  << " is not in this geometry" << std::endl;
+        exit(1);
+      }
+      return FieldM
+        .getBlockField(static_cast<int>(findBlockIndex(comm.SendBlockId)))
+        .getFieldType()
+        .getField(0);
+    };
     std::size_t N = block.getN();
     std::size_t voxNum{};
     std::vector<std::size_t> vox_to_aabb;
@@ -331,128 +360,58 @@ void BlockGeometry3D<T>::InitVoxelMap(FieldType& FieldM, std::uint8_t voidflag) 
     TotalOwnedNum += block.getVoxelMap().getOwnedNum();
 
     // remove void cells from communicator
-    // remove void cells from communicator
     Communicator& COMM = block.getCommunicator();
-    // comm
-    std::vector<SharedComm>& comms = COMM.Comm.Comms;
-    for (SharedComm& comm : comms) {
-      // because indices are ordered as: Scell0, Rcell0; Scell1, Rcell1, ...
-      // use iterator seems complex, we create a new vector instead
-      std::vector<std::size_t> newSendRecvs;
-      newSendRecvs.reserve(comm.SendRecvCells.size());
-      for (std::size_t i = 0; i < comm.SendRecvCells.size(); i += 2) {
-        if (field[comm.SendRecvCells[i]] != voidflag &&
-            field[comm.SendRecvCells[i+1]] != voidflag) {
-          newSendRecvs.emplace_back(comm.SendRecvCells[i]);
-          newSendRecvs.emplace_back(comm.SendRecvCells[i+1]);
+    auto pruneSharedPairs = [&](std::vector<SharedComm>& comms) {
+      for (SharedComm& comm : comms) {
+        // because indices are ordered as: Scell0, Rcell0; Scell1, Rcell1, ...
+        // use iterator seems complex, we create a new vector instead
+        const auto& sendField = peerField(comm);
+        std::vector<std::size_t> newSendRecvs;
+        newSendRecvs.reserve(comm.SendRecvCells.size());
+        for (std::size_t i = 0; i < comm.SendRecvCells.size(); i += 2) {
+          if (sendField[comm.SendRecvCells[i]] != voidflag &&
+              field[comm.SendRecvCells[i+1]] != voidflag) {
+            newSendRecvs.emplace_back(comm.SendRecvCells[i]);
+            newSendRecvs.emplace_back(comm.SendRecvCells[i+1]);
+          }
+        }
+        if (newSendRecvs.size() != comm.SendRecvCells.size()) {
+          const std::size_t removed =
+            (comm.SendRecvCells.size() - newSendRecvs.size()) / 2;
+          TotalRemoved += removed;
+          TotalSharedPairs += removed;
+          comm.SendRecvCells = newSendRecvs;
+          comm.SendRecvCells.shrink_to_fit();
         }
       }
-      if (newSendRecvs.size() != comm.SendRecvCells.size()) {
-        comm.SendRecvCells = newSendRecvs;
-        comm.SendRecvCells.shrink_to_fit();
-      }
-    }
-    // all comm
-    std::vector<SharedComm>& allcomms = COMM.AllComm.Comms;
-    for (SharedComm& comm : allcomms) {
-      // because indices are ordered as: Scell0, Rcell0; Scell1, Rcell1, ...
-      // use iterator seems complex, we create a new vector instead
-      std::vector<std::size_t> newSendRecvs;
-      newSendRecvs.reserve(comm.SendRecvCells.size());
-      for (std::size_t i = 0; i < comm.SendRecvCells.size(); i += 2) {
-        if (field[comm.SendRecvCells[i]] != voidflag &&
-            field[comm.SendRecvCells[i+1]] != voidflag) {
-          newSendRecvs.emplace_back(comm.SendRecvCells[i]);
-          newSendRecvs.emplace_back(comm.SendRecvCells[i+1]);
-        }
-      }
-      if (newSendRecvs.size() != comm.SendRecvCells.size()) {
-        TotalRemoved += (comm.SendRecvCells.size() - newSendRecvs.size()) / 2;
-        comm.SendRecvCells = newSendRecvs;
-        comm.SendRecvCells.shrink_to_fit();
-      }
-    }
+    };
+    pruneSharedPairs(COMM.Comm.Comms);
+    pruneSharedPairs(COMM.AllComm.Comms);
 
   #ifdef MPI_ENABLED
 
-    std::vector<DistributedComm>& Recvs = COMM.MPIComm.Recvs;
-    for (DistributedComm& comm : Recvs) {
-      std::vector<std::size_t> newcells;
-      newcells.reserve(comm.Cells.size());
-      for (std::size_t id : comm.Cells) {
-        if (field[id] != voidflag) newcells.emplace_back(id);
+    auto pruneMpiCells = [&](std::vector<DistributedComm>& comms) {
+      for (DistributedComm& comm : comms) {
+        std::vector<std::size_t> newcells;
+        newcells.reserve(comm.Cells.size());
+        for (std::size_t id : comm.Cells) {
+          if (field[id] != voidflag) newcells.emplace_back(id);
+        }
+        if (newcells.size() != comm.Cells.size()) {
+          const std::size_t removed = comm.Cells.size() - newcells.size();
+          TotalRemoved += removed;
+          TotalMpiCells += removed;
+          comm.Cells = newcells;
+          comm.Cells.shrink_to_fit();
+        }
       }
-      if (newcells.size() != comm.Cells.size()) {
-        comm.Cells = newcells;
-        comm.Cells.shrink_to_fit();
-      }
-    }
-
-    std::vector<DistributedComm>& Sends = COMM.MPIComm.Sends;
-    for (DistributedComm& comm : Sends) {
-      std::vector<std::size_t> newcells;
-      newcells.reserve(comm.Cells.size());
-      for (std::size_t id : comm.Cells) {
-        if (field[id] != voidflag) newcells.emplace_back(id);
-      }
-      if (newcells.size() != comm.Cells.size()) {
-        comm.Cells = newcells;
-        comm.Cells.shrink_to_fit();
-      }
-    }
-
-    std::vector<DistributedComm>& allRecvs = COMM.AllMPIComm.Recvs;
-    for (DistributedComm& comm : allRecvs) {
-      std::vector<std::size_t> newcells;
-      newcells.reserve(comm.Cells.size());
-      for (std::size_t id : comm.Cells) {
-        if (field[id] != voidflag) newcells.emplace_back(id);
-      }
-      if (newcells.size() != comm.Cells.size()) {
-        TotalRemoved += comm.Cells.size() - newcells.size();
-        comm.Cells = newcells;
-        comm.Cells.shrink_to_fit();
-      }
-    }
-
-    std::vector<DistributedComm>& allSends = COMM.AllMPIComm.Sends;
-    for (DistributedComm& comm : allSends) {
-      std::vector<std::size_t> newcells;
-      newcells.reserve(comm.Cells.size());
-      for (std::size_t id : comm.Cells) {
-        if (field[id] != voidflag) newcells.emplace_back(id);
-      }
-      if (newcells.size() != comm.Cells.size()) {
-        comm.Cells = newcells;
-        comm.Cells.shrink_to_fit();
-      }
-    }
-
-    std::vector<DistributedComm>& dirRecvs = COMM.DirRecvs;
-    for (DistributedComm& comm : dirRecvs) {
-      std::vector<std::size_t> newcells;
-      newcells.reserve(comm.Cells.size());
-      for (std::size_t id : comm.Cells) {
-        if (field[id] != voidflag) newcells.emplace_back(id);
-      }
-      if (newcells.size() != comm.Cells.size()) {
-        comm.Cells = newcells;
-        comm.Cells.shrink_to_fit();
-      }
-    }
-
-    std::vector<DistributedComm>& dirSends = COMM.DirSends;
-    for (DistributedComm& comm : dirSends) {
-      std::vector<std::size_t> newcells;
-      newcells.reserve(comm.Cells.size());
-      for (std::size_t id : comm.Cells) {
-        if (field[id] != voidflag) newcells.emplace_back(id);
-      }
-      if (newcells.size() != comm.Cells.size()) {
-        comm.Cells = newcells;
-        comm.Cells.shrink_to_fit();
-      }
-    }
+    };
+    pruneMpiCells(COMM.MPIComm.Recvs);
+    pruneMpiCells(COMM.MPIComm.Sends);
+    pruneMpiCells(COMM.AllMPIComm.Recvs);
+    pruneMpiCells(COMM.AllMPIComm.Sends);
+    pruneMpiCells(COMM.DirRecvs);
+    pruneMpiCells(COMM.DirSends);
 
   #endif
 
@@ -464,12 +423,20 @@ void BlockGeometry3D<T>::InitVoxelMap(FieldType& FieldM, std::uint8_t voidflag) 
     mpi().reduceAndBcast(TotalvoxNum, MPI_SUM);
     mpi().reduceAndBcast(TotalOwnedNum, MPI_SUM);
   #endif
+#ifdef MPI_ENABLED
+  mpi().reduceAndBcast(TotalSharedPairs, MPI_SUM);
+  mpi().reduceAndBcast(TotalMpiCells, MPI_SUM);
+#endif
+  _lastPrunedSharedPairs = TotalSharedPairs;
+  _lastPrunedMpiCells = TotalMpiCells;
 
   MPI_RANK(0)
   std::cout << "[BlockGeometry::InitVoxelMap]:\n"
             << "  Active voxel number: " << TotalvoxNum << "\n"
             << "  Owned voxel number:  " << TotalOwnedNum << "\n"
-            << "  Removed: " << TotalRemoved << " cell pairs in Communicator" << std::endl;
+            << "  Removed: " << TotalRemoved << " entries in Communicator ("
+            << TotalSharedPairs << " shared cell pairs, "
+            << TotalMpiCells << " MPI cells)" << std::endl;
   
   #endif
 }
@@ -653,6 +620,8 @@ void BlockGeometry3D<T>::CreateBlocks(int blocknum, int blockXNum, int blockYNum
     _BasicBlocks.emplace_back(voxsize, aabb, blockaabb, blockid);
     blockid++;
   }
+  // The block set was replaced; plans built against the old one are stale.
+  ++_geometryGeneration;
 }
 
 template <typename T>

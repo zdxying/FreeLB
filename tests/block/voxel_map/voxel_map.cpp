@@ -213,6 +213,17 @@ int main() {
   CHECK(a.isInitialized());
   CHECK(a.empty());
 
+  // --- Init(BlockGeometryHelper&) rebuild bumps the generation -------------
+  BlockGeometryHelper3D<T> helper(Nx, Ny, Nz, domain, T(1), 4, 1);
+  helper.CreateBlocks(2, 2, 1);
+  helper.LoadBalancing(1);
+  BlockGeometry3D<T> helperGeo(helper);
+  CHECK_EQ(helperGeo.getBlockNum(), 4);
+  const std::uint64_t helperGeneration = helperGeo.getGeometryGeneration();
+  helperGeo.Init(helper);
+  CHECK(helperGeo.getGeometryGeneration() > helperGeneration);
+  CHECK_EQ(helperGeo.getBlockNum(), 4);
+
   // --- diagnostics presence ------------------------------------------------
 #if defined(__linux__)
   CHECK(flbmem::peakRssBytes() > 0);

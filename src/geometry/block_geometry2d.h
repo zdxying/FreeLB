@@ -122,6 +122,10 @@ class BlockGeometry2D : public BasicBlock<T, 2> {
   std::uint8_t _MaxLevel;
   // bumped whenever the active mask or voxel map changes
   std::uint64_t _geometryGeneration = 0;
+  // diagnostics of the last InitVoxelMap(): pruned shared send/recv pairs and
+  // pruned MPI cells, kept apart because they are different kinds of link
+  std::size_t _lastPrunedSharedPairs = 0;
+  std::size_t _lastPrunedMpiCells = 0;
 
  public:
   // construct uniform blockgeometry
@@ -184,6 +188,9 @@ class BlockGeometry2D : public BasicBlock<T, 2> {
   inline std::uint8_t getMaxLevel() const { return _MaxLevel; }
   std::uint64_t getGeometryGeneration() const { return _geometryGeneration; }
   void bumpGeometryGeneration() { ++_geometryGeneration; }
+  // Pruning diagnostics of the last InitVoxelMap(), summed over all ranks.
+  std::size_t getLastPrunedSharedPairs() const { return _lastPrunedSharedPairs; }
+  std::size_t getLastPrunedMpiCells() const { return _lastPrunedMpiCells; }
 
   int getBlockNum() const { return _Blocks.size(); }
   // get total number of cells, overlapped cells included
