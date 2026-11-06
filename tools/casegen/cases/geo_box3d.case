@@ -1,9 +1,10 @@
 # geo_box3d: [geometry] acceptance spec for tools/casegen.
 #
-# The domain/void mask comes from the voxel geometry file instead of AABB
-# regions.  `file` is used verbatim in the generated code and is resolved
-# against the binary's working directory; the 16^3 fixture is tracked in
-# tests/feature/casegen_geo_box3d, the golden case generated from this spec.
+# The domain/void mask comes from the voxel geometry file named by `file`.
+# The [geometry.source.domain] recipe below is emitted as geo_box3d.geo, and
+# the generated Makefile rebuilds geo_box3d.flbgeo from it with
+# tools/geometry_build before linking the case.  The .flbgeo is a build
+# product, not a tracked fixture.
 #
 # Boundary patches stored in the geometry file are not wired into tasks yet:
 # task selection still comes from [tasks] and [region.<name>].
@@ -39,6 +40,13 @@ init_u = 0, 0, 0
 file = geo_box3d.flbgeo
 domain_flag = bulk
 void_flag = void
+
+[geometry.source.domain]
+shape = box
+entity = 1
+material = 1
+role = domain
+box = 0, 0, 0, 16, 16, 16
 
 [tasks]
 bulk = bgk

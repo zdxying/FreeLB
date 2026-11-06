@@ -310,6 +310,206 @@ class GeometrySectionTest(CaseFileTest):
         )
 
 
+class GeometrySourceSectionTest(CaseFileTest):
+    def source(self, name: str = "body", body: str = "") -> str:
+        if not body:
+            body = (
+                "shape = box\n"
+                "entity = 1\n"
+                "material = 2\n"
+                "role = domain\n"
+                "box = 0, 0, 0, 4, 4, 4\n"
+            )
+        return "\n[geometry.source.%s]\n%s" % (name, body)
+
+    def test_box_source_defaults(self) -> None:
+        spec = self.parse_text(BASE3D + GEOMETRY + self.source())
+        self.assertEqual(len(spec.geometry.sources), 1)
+        source = spec.geometry.sources[0]
+        self.assertEqual(source.name, "body")
+        self.assertEqual(source.shape, "box")
+        self.assertEqual(source.entity, 1)
+        self.assertEqual(source.material, 2)
+        self.assertEqual(source.role, "domain")
+        self.assertEqual(source.box, (0.0, 0.0, 0.0, 4.0, 4.0, 4.0))
+        self.assertEqual(spec.geometry.band_width, 1.5)
+        self.assertEqual(spec.geometry.origin, (0.0, 0.0, 0.0))
+
+    def test_band_width_and_origin_are_optional(self) -> None:
+        geometry = GEOMETRY.replace(
+            "void_flag = void",
+            "void_flag = void\nband_width = 2.5\norigin = 1, 2, 3",
+        )
+        spec = self.parse_text(BASE3D + geometry + self.source())
+        self.assertEqual(spec.geometry.band_width, 2.5)
+        self.assertEqual(spec.geometry.origin, (1.0, 2.0, 3.0))
+
+    def test_sources_follow_file_order(self) -> None:
+        text = BASE3D + GEOMETRY + self.source("outer")
+        text += self.source(
+            "inner",
+            "shape = sphere\n"
+            "entity = 2\n"
+            "material = 3\n"
+            "role = solid\n"
+            "center = 2, 2, 2\n"
+            "radius = 1.5\n",
+        )
+        spec = self.parse_text(text)
+        self.assertEqual([item.name for item in spec.geometry.sources], ["outer", "inner"])
+        sphere = spec.geometry.sources[1]
+        self.assertEqual(sphere.shape, "sphere")
+        self.assertEqual(sphere.center, (2.0, 2.0, 2.0))
+        self.assertEqual(sphere.radius, 1.5)
+        self.assertEqual(sphere.role, "solid")
+
+    def test_stl_source_and_closed_default(self) -> None:
+        body = (
+            "shape = stl\n"
+            "entity = 3\n"
+            "material = 4\n"
+            "role = solid\n"
+            "path = parts/blade.stl\n"
+        )
+        spec = self.parse_text(BASE3D + GEOMETRY + self.source("blade", body))
+        source = spec.geometry.sources[0]
+        self.assertEqual(source.path, "parts/blade.stl")
+        self.assertTrue(source.closed)
+
+        closed = body + "closed = 0\n"
+        spec = self.parse_text(BASE3D + GEOMETRY + self.source("blade", closed))
+        self.assertFalse(spec.geometry.sources[0].closed)
+
+    def test_missing_shape(self) -> None:
+        body = "entity = 1\nmaterial = 2\nrole = domain\nbox = 0, 0, 0, 4, 4, 4\n"
+        self.assert_error(
+            BASE3D + GEOMETRY + self.source(body=body),
+            "missing required key 'shape'",
+        )
+
+    def test_missing_entity(self) -> None:
+        body = "shape = box\nmaterial = 2\nrole = domain\nbox = 0, 0, 0, 4, 4, 4\n"
+        self.assert_error(
+            BASE3D + GEOMETRY + self.source(body=body),
+            "missing required key 'entity'",
+        )
+
+    def test_missing_box_for_box_source(self) -> None:
+        body = "shape = box\nentity = 1\nmaterial = 2\nrole = domain\n"
+        self.assert_error(
+            BASE3D + GEOMETRY + self.source(body=body),
+            "missing required key 'box'",
+        )
+
+    def test_missing_radius_for_sphere(self) -> None:
+        body = (
+            "shape = sphere\n"
+            "entity = 1\n"
+            "material = 2\n"
+            "role = solid\n"
+            "center = 1, 1, 1\n"
+        )
+        self.assert_error(
+            BASE3D + GEOMETRY + self.source(body=body),
+            "missing required key 'radius'",
+        )
+
+    def test_missing_path_for_stl(self) -> None:
+        body = "shape = stl\nentity = 1\nmaterial = 2\nrole = solid\n"
+        self.assert_error(
+            BASE3D + GEOMETRY + self.source(body=body),
+            "missing required key 'path'",
+        )
+
+    def test_unknown_shape(self) -> None:
+        body = "shape = cylinder\nentity = 1\nmaterial = 2\nrole = solid\n"
+        self.assert_error(
+            BASE3D + GEOMETRY + self.source(body=body),
+            "unsupported source shape 'cylinder'",
+        )
+
+    def test_unknown_key(self) -> None:
+        body = (
+            "shape = box\n"
+            "entity = 1\n"
+            "material = 2\n"
+            "role = domain\n"
+            "box = 0, 0, 0, 4, 4, 4\n"
+            "bogus = 1\n"
+        )
+        self.assert_error(
+            BASE3D + GEOMETRY + self.source(body=body),
+            "unknown key 'bogus'",
+        )
+
+    def test_key_belongs_to_another_shape(self) -> None:
+        body = (
+            "shape = stl\n"
+            "entity = 1\n"
+            "material = 2\n"
+            "role = solid\n"
+            "path = x.stl\n"
+            "radius = 1\n"
+        )
+        self.assert_error(
+            BASE3D + GEOMETRY + self.source(body=body),
+            "unknown key 'radius'",
+        )
+
+    def test_invalid_role(self) -> None:
+        body = (
+            "shape = box\n"
+            "entity = 1\n"
+            "material = 2\n"
+            "role = fluid\n"
+            "box = 0, 0, 0, 4, 4, 4\n"
+        )
+        self.assert_error(
+            BASE3D + GEOMETRY + self.source(body=body),
+            "invalid role 'fluid'",
+        )
+
+    def test_box_with_reversed_axis(self) -> None:
+        body = (
+            "shape = box\n"
+            "entity = 1\n"
+            "material = 2\n"
+            "role = domain\n"
+            "box = 4, 0, 0, 0, 4, 4\n"
+        )
+        self.assert_error(
+            BASE3D + GEOMETRY + self.source(body=body),
+            "must satisfy lo < hi",
+        )
+
+    def test_source_needs_the_geometry_section(self) -> None:
+        self.assert_error(
+            BASE3D + self.source(),
+            "needs a [geometry] section with 'file'",
+        )
+
+    def test_source_section_needs_a_name(self) -> None:
+        self.assert_error(
+            BASE3D + GEOMETRY + "\n[geometry.source]\nshape = box\n",
+            "a geometry source section needs a name",
+        )
+
+    def test_geometry_sources_are_3d_only(self) -> None:
+        geometry = (
+            "[geometry]\n"
+            "file = geo.flbgeo\n"
+            "domain_flag = bulk\n"
+        )
+        text = BASE.replace("[tasks]", geometry + "\n" + self.source() + "\n[tasks]")
+        self.assert_error(text, "only supported for dim = 3")
+
+    def test_duplicate_source_name(self) -> None:
+        self.assert_error(
+            BASE3D + GEOMETRY + self.source() + self.source(),
+            "duplicate section [geometry.source.body]",
+        )
+
+
 class InvalidSpecTest(CaseFileTest):
     def test_unknown_section(self) -> None:
         self.assert_error(BASE + "\n[bogus]\nx = 1\n", "unknown section [bogus]")
