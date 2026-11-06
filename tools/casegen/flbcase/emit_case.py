@@ -314,6 +314,18 @@ def _check_supported(spec: CaseSpec) -> None:
             "supported"
         )
 
+    if spec.geometry is not None:
+        if spec.dim != 3:
+            raise CasegenError(
+                f"[geometry] is only supported for dim = 3, got dim = {spec.dim}"
+            )
+        for key in ("domain_flag", "void_flag"):
+            name = getattr(spec.geometry, key)
+            if name not in spec.flags:
+                raise CasegenError(
+                    f"[geometry] '{key}' names undefined flag '{name}'"
+                )
+
     if spec.cuda and "SMAGORINSKY" in spec.fields:
         # cudev mirrors the fields through cudev_FieldType; SMAGORINSKY is a
         # Data<T, ...> without one, so les and field(SMAGORINSKY) cannot be
@@ -515,6 +527,39 @@ def _aabb_lines(spec: CaseSpec, region_ids: List[str]) -> List[str]:
             % (spec.dim, region_ids[index], _box_expr(region, spec.dim))
         )
     return lines
+
+
+def _cpp_string(value: str) -> str:
+    """A C++ string literal for a path that must be used verbatim."""
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return '"%s"' % escaped
+
+
+def _geometry_lines(spec: CaseSpec, flag_ids: Dict[str, str]) -> List[str]:
+    """Read the optional voxel geometry and apply its domain/void mask.
+
+    ``writeVoxelFlags`` overwrites the whole flag field, so this runs after the
+    region actions and before the flag-count self-check.
+    """
+    geometry = spec.geometry
+    if geometry is None:
+        return []
+    if spec.dim != 3:
+        raise CasegenError(
+            f"[geometry] is only supported for dim = 3, got dim = {spec.dim}"
+        )
+    for key in ("domain_flag", "void_flag"):
+        name = getattr(geometry, key)
+        if name not in flag_ids:
+            raise CasegenError(f"[geometry] '{key}' names undefined flag '{name}'")
+    return [
+        "{",
+        "  auto geometry_file = flbgeo::readGeometryFile<T>(%s);"
+        % _cpp_string(geometry.file),
+        "  flbgeo::writeVoxelFlags(geometry_file.Geometry, FlagFM, %s, %s);"
+        % (flag_ids[geometry.domain_flag], flag_ids[geometry.void_flag]),
+        "}",
+    ]
 
 
 def _flag_action_lines(
@@ -1316,6 +1361,11 @@ def _render_cpp(spec: CaseSpec) -> str:
             "  BlockFieldManager<FLAG, T, LatSet::d> FlagFM(Geo, std::uint8_t(1));"
         )
     lines.extend("  " + line for line in _flag_action_lines(spec, region_ids, flag_ids))
+    geometry_lines = _geometry_lines(spec, flag_ids)
+    if geometry_lines:
+        lines.append("")
+        lines.append("  // geometry file: the voxel record owns the domain/void split")
+        lines.extend("  " + line for line in geometry_lines)
     lines.append("")
     lines.append("  // spec-vs-geometry self-check: a flag that painted nothing is a")
     lines.append("  // silently non-colliding region, so fail instead of running it.")

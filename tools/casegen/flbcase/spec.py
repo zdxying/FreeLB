@@ -34,6 +34,7 @@ from .model import (
     WRITERS,
     CaseSpec,
     CasegenError,
+    GeometrySpec,
     Region,
     SourceSpan,
     Task,
@@ -52,6 +53,7 @@ _FIXED_SECTIONS = (
     "flags",
     "grid",
     "physics",
+    "geometry",
     "operators",
     "tasks",
     "schedule",
@@ -426,6 +428,34 @@ def _build_flags(path: str, sections: Dict[str, _Section]) -> Dict[str, int]:
     return flags
 
 
+def _build_geometry(
+    path: str, sections: Dict[str, _Section], dim: int, flags: Dict[str, int]
+) -> Optional[GeometrySpec]:
+    if "geometry" not in sections:
+        return None
+    view = _View(path, sections["geometry"])
+    view.reject_unknown(("file", "domain_flag", "void_flag"))
+    if dim != 3:
+        view.error(
+            f"[geometry] is only supported for dim = 3, got dim = {dim}", None
+        )
+    file = view.get_str("file")
+    assert file is not None
+    domain_flag = view.get_str("domain_flag")
+    assert domain_flag is not None
+    void_flag = view.get_str("void_flag", required=False, default="void")
+    assert void_flag is not None
+    for key, name in (("domain_flag", domain_flag), ("void_flag", void_flag)):
+        if name not in flags:
+            known = ", ".join(flags)
+            view.error(
+                f"[geometry] '{key}' names undefined flag {name!r} "
+                f"(defined: {known})",
+                key,
+            )
+    return GeometrySpec(file=file, domain_flag=domain_flag, void_flag=void_flag)
+
+
 def _build_grid(path: str, sections: Dict[str, _Section], dim: int) -> Dict[str, Any]:
     view = _View(path, sections["grid"])
     view.reject_unknown(("n", "cell_len", "block_cell_len", "thread_num", "decompose"))
@@ -723,6 +753,7 @@ def _build_spec(path: str, sections: Dict[str, _Section]) -> CaseSpec:
     case_values = _build_case(path, sections, dim)
     fields = _build_fields(path, sections)
     flags = _build_flags(path, sections)
+    geometry = _build_geometry(path, sections, dim, flags)
     grid = _build_grid(path, sections, dim)
     physics = _build_physics(path, sections, dim)
     regions = _build_regions(path, sections, dim)
@@ -754,6 +785,7 @@ def _build_spec(path: str, sections: Dict[str, _Section]) -> CaseSpec:
         path=path,
         operators=operators,
         selftest=case_values["selftest"],
+        geometry=geometry,
     )
     # [case] mpi is a case-file switch, not part of the frozen block model;
     # CaseSpec is a plain dataclass, so it travels on the instance.
@@ -900,6 +932,19 @@ def validate_case(spec: CaseSpec, sections: Optional[Dict[str, _Section]] = None
         raise CasegenError(
             "the [flags] section must define 'void'", _span_for(path, sections, "flags")
         )
+    if spec.geometry is not None:
+        if dim != 3:
+            raise CasegenError(
+                f"[geometry] is only supported for dim = 3, got dim = {dim}",
+                _span_for(path, sections, "geometry"),
+            )
+        for key in ("domain_flag", "void_flag"):
+            name = getattr(spec.geometry, key)
+            if name not in spec.flags:
+                raise CasegenError(
+                    f"[geometry] '{key}' names undefined flag '{name}'",
+                    _span_for(path, sections, "geometry", key),
+                )
 
     # 2-3. catalogue, field closure, task-key overlap ---------------------
     catalogue: Dict[str, Tuple[str, Dict[str, Any]]] = {}

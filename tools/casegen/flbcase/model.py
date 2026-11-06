@@ -126,6 +126,15 @@ class Task:
 
 
 @dataclass
+class GeometrySpec:
+    """Optional voxel-geometry file that supplies the domain/void mask."""
+
+    file: str                        # path as written, relative to the run dir
+    domain_flag: str
+    void_flag: str = "void"
+
+
+@dataclass
 class CaseSpec:
     name: str
     dim: int
@@ -150,6 +159,7 @@ class CaseSpec:
     operators: Dict[str, str] = field(default_factory=dict)
     operator_specs: Dict[str, Any] = field(default_factory=dict)
     selftest: bool = False
+    geometry: Optional[GeometrySpec] = None
 
     # ---- convenience -----------------------------------------------------
 

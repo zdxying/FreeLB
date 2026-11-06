@@ -80,6 +80,49 @@ tol = 0
 
 OPERATOR_SECTION = "[operators]\nbgk = ops/bgk.op\n\n"
 
+BASE3D = """\
+[case]
+name = geo_box3d
+dim = 3
+float = double
+latset = D3Q19
+
+[fields]
+list = RHO, VELOCITY, POP
+
+[flags]
+void = 1
+bulk = 2
+
+[grid]
+n = 4, 4, 4
+cell_len = 1
+block_cell_len = 4
+thread_num = 1
+decompose = single
+
+[physics]
+converter = simplified
+char_u = 0.1
+rt = 0.56
+rho_init = 1
+init_u = 0, 0, 0
+
+[tasks]
+bulk = bgk
+
+[schedule]
+type = hidden
+steps = 10
+output_step = 10
+tol = 0
+
+[geometry]
+file = geo_box3d.flbgeo
+domain_flag = bulk
+void_flag = void
+"""
+
 
 class CliTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -274,6 +317,41 @@ class CliTest(unittest.TestCase):
         lines = (self.out / "Makefile").read_text(encoding="utf-8").splitlines()
         self.assertIn("FLAGS += -O2", lines)
         self.assertNotIn("FLAGS += -O3 -march=native", lines)
+
+    # -- [geometry] --------------------------------------------------------
+
+    def test_geometry_file_is_read_before_the_flag_check(self) -> None:
+        self.spec.write_text(BASE3D, encoding="utf-8")
+        code, out, err = self.generate()
+        self.assertEqual((code, err), (0, ""))
+
+        cpp = (self.out / "geo_box3d.cpp").read_text(encoding="utf-8")
+        self.assertIn(
+            'auto geometry_file = '
+            'flbgeo::readGeometryFile<T>("geo_box3d.flbgeo");',
+            cpp,
+        )
+        self.assertIn(
+            "flbgeo::writeVoxelFlags("
+            "geometry_file.Geometry, FlagFM, BulkFlag, VoidFlag);",
+            cpp,
+        )
+        # The mask owns the whole flag field, so it must run after the field
+        # manager exists and before the flag-count self-check reads it.
+        self.assertLess(
+            cpp.index("BlockFieldManager<FLAG"), cpp.index("writeVoxelFlags")
+        )
+        self.assertLess(
+            cpp.index("writeVoxelFlags"),
+            cpp.index("spec-vs-geometry self-check"),
+        )
+
+    def test_without_geometry_no_read_call_is_emitted(self) -> None:
+        code, out, err = self.generate()
+        self.assertEqual((code, err), (0, ""))
+        cpp = (self.out / "demo.cpp").read_text(encoding="utf-8")
+        self.assertNotIn("readGeometryFile", cpp)
+        self.assertNotIn("writeVoxelFlags", cpp)
 
     # -- MPI ---------------------------------------------------------------
 

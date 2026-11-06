@@ -104,6 +104,52 @@ expect_rho = 1155.971535
 tol = 1e-6
 """
 
+BASE3D = """\
+[case]
+name = geo_box3d
+dim = 3
+float = double
+latset = D3Q19
+
+[fields]
+list = RHO, VELOCITY, POP
+
+[flags]
+void = 1
+bulk = 2
+
+[grid]
+n = 4, 4, 4
+cell_len = 1
+block_cell_len = 4
+thread_num = 1
+decompose = single
+
+[physics]
+converter = simplified
+char_u = 0.1
+rt = 0.56
+rho_init = 1
+init_u = 0, 0, 0
+
+[tasks]
+bulk = bgk
+
+[schedule]
+type = hidden
+steps = 10
+output_step = 10
+tol = 0
+"""
+
+GEOMETRY = """
+
+[geometry]
+file = geo_box3d.flbgeo
+domain_flag = bulk
+void_flag = void
+"""
+
 
 class CaseFileTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -203,6 +249,65 @@ init_u = 0, 0""",
         spec = self.parse_text(text)
         self.assertEqual(spec.output["writers"], [])
         self.assertFalse(spec.checksum["enable"])
+
+
+class GeometrySectionTest(CaseFileTest):
+    def test_geometry_is_absent_by_default(self) -> None:
+        self.assertIsNone(self.parse_text(BASE3D).geometry)
+
+    def test_parses_a_3d_geometry_file(self) -> None:
+        spec = self.parse_text(BASE3D + GEOMETRY)
+        self.assertIsNotNone(spec.geometry)
+        self.assertEqual(spec.geometry.file, "geo_box3d.flbgeo")
+        self.assertEqual(spec.geometry.domain_flag, "bulk")
+        self.assertEqual(spec.geometry.void_flag, "void")
+
+    def test_void_flag_defaults_to_void(self) -> None:
+        spec = self.parse_text(BASE3D + GEOMETRY.replace("void_flag = void\n", ""))
+        self.assertEqual(spec.geometry.void_flag, "void")
+
+    def test_geometry_is_3d_only(self) -> None:
+        self.assert_error(BASE + GEOMETRY, "only supported for dim = 3")
+
+    def test_missing_file(self) -> None:
+        self.assert_error(
+            BASE3D + "\n[geometry]\ndomain_flag = bulk\n",
+            "missing required key 'file'",
+        )
+
+    def test_missing_domain_flag(self) -> None:
+        self.assert_error(
+            BASE3D + "\n[geometry]\nfile = geo_box3d.flbgeo\n",
+            "missing required key 'domain_flag'",
+        )
+
+    def test_unknown_domain_flag(self) -> None:
+        self.assert_error(
+            BASE3D + GEOMETRY.replace("domain_flag = bulk", "domain_flag = ghost"),
+            "undefined flag 'ghost'",
+        )
+
+    def test_unknown_void_flag(self) -> None:
+        self.assert_error(
+            BASE3D + GEOMETRY.replace("void_flag = void", "void_flag = ghost"),
+            "undefined flag 'ghost'",
+        )
+
+    def test_unknown_key(self) -> None:
+        self.assert_error(
+            BASE3D + GEOMETRY.replace("void_flag = void", "void_flag = void\nbogus = 1"),
+            "unknown key 'bogus'",
+        )
+
+    def test_duplicate_key(self) -> None:
+        self.assert_error(
+            BASE3D
+            + GEOMETRY.replace(
+                "file = geo_box3d.flbgeo",
+                "file = a.flbgeo\nfile = b.flbgeo",
+            ),
+            "duplicate key 'file'",
+        )
 
 
 class InvalidSpecTest(CaseFileTest):

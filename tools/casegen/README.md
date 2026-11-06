@@ -25,10 +25,13 @@ Supported today:
 * writers `rho`, `velocity`, `flag`, checkpoint/restart, checksum assertions;
 * custom `.op` collision operators, shared by the host and CUDA paths;
 * MPI output (`mpi = 1`) with `decompose = auto` and inner-cell checksums;
-* CUDA output (`cuda = 1`) for `hidden`, single-block cases.
+* CUDA output (`cuda = 1`) for `hidden`, single-block cases;
+* an optional 3D voxel-geometry file (`[geometry]`, `.flbgeo`) that supplies
+  the domain/void mask.
 
 Not supported: `open`/`anti_pressure`, CA solidification, free surface, AMR,
-STL/CSG geometry.
+STL/CSG import. A prebuilt geometry file is supported; casegen does not build
+one from STL/CSG.
 
 ## Invocation
 
@@ -184,6 +187,30 @@ uses `BlockGeometryHelper2D/3D` with a rank-independent `CreateBlocks` plus
 Optional `force = fx, fy[, fz]` fills the `FORCE` field; `smagorinsky = value`
 fills `SMAGORINSKY`. The field list must contain the corresponding field.
 
+### `[geometry]` (optional, 3D only)
+
+A prebuilt voxel-geometry file supplies the domain/void mask:
+
+```ini
+[geometry]
+file = geo_box3d.flbgeo
+domain_flag = bulk
+void_flag = void
+```
+
+| Key | Required | Value |
+| --- | --- | --- |
+| `file` | yes | path to a `.flbgeo` file, used verbatim in the generated code |
+| `domain_flag` | yes | flag assigned to domain cells; must be defined in `[flags]` |
+| `void_flag` | no | flag assigned to solid/outside cells; defaults to `void` |
+
+The path is resolved against the generated binary's working directory, not the
+spec file; casegen neither copies the file nor emits a `.vti` export. The
+generated code reads the record with `flbgeo::readGeometryFile<T>` and applies
+it with `flbgeo::writeVoxelFlags`. That call overwrites the whole flag field,
+so it runs after the `[region.<name>]` actions and replaces their paints on the
+same cells. The flag-count self-check then sees the file's mask.
+
 ### Geometry: `[region.<name>]`
 
 Only `shape = aabb`. `box` is an **AABB endpoint** list in cell units
@@ -338,7 +365,8 @@ change that is not mirrored in the committed output fails the build.
 
 ## Limits
 
-* No CA solidification, free surface, AMR, STL/CSG geometry.
+* No CA solidification, free surface, AMR, or STL/CSG import. A prebuilt
+  `.flbgeo` file is supported through `[geometry]`; casegen does not create one.
 * No `open`/`anti_pressure`; `periodic` is serial, single-block, one axis.
 * `plain` is single-rank: the generated `main` rejects `mpi().getSize() > 1`
   until plain+MPI has a test.
@@ -347,7 +375,8 @@ change that is not mirrored in the committed output fails the build.
 * `mpi = 1` requires `decompose = auto`; it selects `mpic++` and cannot be
   combined with `cuda`. Its checksum uses inner cells and a cross-rank reduction,
   so `expect_pop_mpi`/`expect_rho_mpi` are the values to pin.
-* AABB geometry only; `boundary` boxes must cover the full domain.
+* `[region]` geometry is AABB only; a 3D `[geometry]` file can supply the
+  domain/void mask instead. `boundary` boxes must cover the full domain.
 * Initial density is 1; initial velocity is uniform per case (plus
   `set_velocity` wall values).
 * Vector components and array indices are checked against the case's `dim`/`q`
