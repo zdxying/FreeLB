@@ -184,6 +184,16 @@ template <typename T>
 BlockGeometry3D<T>::BlockGeometry3D(BlockGeometryHelper3D<T> &GeoHelper)
     : BasicBlock<T, 3>(GeoHelper), _BaseBlock(GeoHelper.getBaseBlock()), 
       _overlap(GeoHelper.getOverlap()), _MaxLevel(GeoHelper.getMaxLevel()) {
+  // The rank-local pointer table is derived state built by LoadBalancing().
+  // A decomposition that only replaces getAllBasicBlocks() leaves it empty;
+  // fail loudly instead of iterating an empty/stale table.
+  if (!GeoHelper.getAllBasicBlocks().empty() &&
+      GeoHelper.getAllBlockIndexPtrs().empty()) {
+    std::cerr << "[BlockGeometry3D]: call LoadBalancing() after the block "
+                 "decomposition before constructing the geometry"
+              << std::endl;
+    exit(1);
+  }
   // create blocks from GeoHelper; same overlap rule as Init(), so a rebuild
   // does not shift the ghost-cell indices
   for (BasicBlock<T, 3> *baseblock : GeoHelper.getBasicBlocks()) {
@@ -260,6 +270,15 @@ void BlockGeometry3D<T>::PrintInfo() const {
 
 template <typename T>
 void BlockGeometry3D<T>::Init(BlockGeometryHelper3D<T> &GeoHelper) {
+  // The rank-local pointer table is derived state built by LoadBalancing(); a
+  // rebuild from an empty table would silently create no blocks.
+  if (!GeoHelper.getAllBasicBlocks().empty() &&
+      GeoHelper.getAllBlockIndexPtrs().empty()) {
+    std::cerr << "[BlockGeometry3D]: call LoadBalancing() after the block "
+                 "decomposition before rebuilding the geometry"
+              << std::endl;
+    exit(1);
+  }
   ;
   _Blocks.clear();
   _BasicBlocks.clear();
@@ -277,6 +296,8 @@ void BlockGeometry3D<T>::Init(BlockGeometryHelper3D<T> &GeoHelper) {
 #ifdef MPI_ENABLED
   InitAllMPIComm(GeoHelper);
 #endif
+  // New blocks and communicators: plans built against the old set are stale.
+  ++_geometryGeneration;
   PrintInfo();
 }
 
@@ -285,11 +306,31 @@ template <typename T>
 template <typename FieldType>
 void BlockGeometry3D<T>::InitVoxelMap(FieldType& FieldM, std::uint8_t voidflag) {
   #ifdef _VOX_ENABLED
+  ++_geometryGeneration;
   std::size_t TotalRemoved{};
+  std::size_t TotalSharedPairs{};
+  std::size_t TotalMpiCells{};
   std::size_t TotalvoxNum{};
+  std::size_t TotalOwnedNum{};
   int iblock{};
   for (Block3D<T>& block : _Blocks) {
     auto& field = FieldM.getBlockField(iblock).getFieldType().getField(0);
+    // A same-level shared link packs Scell, Rcell: the even slot indexes the
+    // SEND block (comm.SendBlockId), the odd slot this block.  Testing the send
+    // slot against this block's field prunes live pairs whenever the two masks
+    // disagree at the same local index.
+    auto peerField = [&](const SharedComm& comm) -> decltype(auto) {
+      if (!hasBlock(comm.SendBlockId)) {
+        std::cerr << "[BlockGeometry3D<T>::InitVoxelMap]: send block "
+                  << comm.SendBlockId << " of block " << block.getBlockId()
+                  << " is not in this geometry" << std::endl;
+        exit(1);
+      }
+      return FieldM
+        .getBlockField(static_cast<int>(findBlockIndex(comm.SendBlockId)))
+        .getFieldType()
+        .getField(0);
+    };
     std::size_t N = block.getN();
     std::size_t voxNum{};
     std::vector<std::size_t> vox_to_aabb;
@@ -303,133 +344,74 @@ void BlockGeometry3D<T>::InitVoxelMap(FieldType& FieldM, std::uint8_t voidflag) 
     }
     TotalvoxNum += voxNum;
 
-    block.getVoxelMap().Init(voxNum);
-    std::size_t* vox_aabb = block.getVoxelMap().getVox_to_AABB();
+    const BasicBlock<T, 3>& base = block.getBaseBlock();
+    const Vector<int, 3> baseMesh = base.getMesh();
+    const int overlap = block.getOverlap();
+    block.getVoxelMap().Init(N, voxNum);
     for (std::size_t idx = 0; idx < voxNum; ++idx) {
-      vox_aabb[idx] = vox_to_aabb[idx];
+      const std::size_t id = vox_to_aabb[idx];
+      const Vector<int, 3> loc = block.getLoc(id);
+      const bool owned =
+        loc[0] >= overlap && loc[0] < overlap + baseMesh[0] &&
+        loc[1] >= overlap && loc[1] < overlap + baseMesh[1] &&
+        loc[2] >= overlap && loc[2] < overlap + baseMesh[2];
+      block.getVoxelMap().setSlot(idx, id, owned);
     }
+    TotalOwnedNum += block.getVoxelMap().getOwnedNum();
 
     // remove void cells from communicator
-    // remove void cells from communicator
     Communicator& COMM = block.getCommunicator();
-    // comm
-    std::vector<SharedComm>& comms = COMM.Comm.Comms;
-    for (SharedComm& comm : comms) {
-      // because indices are ordered as: Scell0, Rcell0; Scell1, Rcell1, ...
-      // use iterator seems complex, we create a new vector instead
-      std::vector<std::size_t> newSendRecvs;
-      newSendRecvs.reserve(comm.SendRecvCells.size());
-      for (std::size_t i = 0; i < comm.SendRecvCells.size(); i += 2) {
-        if (field[comm.SendRecvCells[i+1]] != voidflag) {
-          newSendRecvs.emplace_back(comm.SendRecvCells[i]);
-          newSendRecvs.emplace_back(comm.SendRecvCells[i+1]);
+    auto pruneSharedPairs = [&](std::vector<SharedComm>& comms) {
+      for (SharedComm& comm : comms) {
+        // because indices are ordered as: Scell0, Rcell0; Scell1, Rcell1, ...
+        // use iterator seems complex, we create a new vector instead
+        const auto& sendField = peerField(comm);
+        std::vector<std::size_t> newSendRecvs;
+        newSendRecvs.reserve(comm.SendRecvCells.size());
+        for (std::size_t i = 0; i < comm.SendRecvCells.size(); i += 2) {
+          if (sendField[comm.SendRecvCells[i]] != voidflag &&
+              field[comm.SendRecvCells[i+1]] != voidflag) {
+            newSendRecvs.emplace_back(comm.SendRecvCells[i]);
+            newSendRecvs.emplace_back(comm.SendRecvCells[i+1]);
+          }
+        }
+        if (newSendRecvs.size() != comm.SendRecvCells.size()) {
+          const std::size_t removed =
+            (comm.SendRecvCells.size() - newSendRecvs.size()) / 2;
+          TotalRemoved += removed;
+          TotalSharedPairs += removed;
+          comm.SendRecvCells = newSendRecvs;
+          comm.SendRecvCells.shrink_to_fit();
         }
       }
-      if (newSendRecvs.size() != comm.SendRecvCells.size()) {
-        comm.SendRecvCells = newSendRecvs;
-        comm.SendRecvCells.shrink_to_fit();
-      }
-    }
-    // all comm
-    std::vector<SharedComm>& allcomms = COMM.AllComm.Comms;
-    for (SharedComm& comm : allcomms) {
-      // because indices are ordered as: Scell0, Rcell0; Scell1, Rcell1, ...
-      // use iterator seems complex, we create a new vector instead
-      std::vector<std::size_t> newSendRecvs;
-      newSendRecvs.reserve(comm.SendRecvCells.size());
-      for (std::size_t i = 0; i < comm.SendRecvCells.size(); i += 2) {
-        if (field[comm.SendRecvCells[i+1]] != voidflag) {
-          newSendRecvs.emplace_back(comm.SendRecvCells[i]);
-          newSendRecvs.emplace_back(comm.SendRecvCells[i+1]);
-        }
-      }
-      if (newSendRecvs.size() != comm.SendRecvCells.size()) {
-        TotalRemoved += (comm.SendRecvCells.size() - newSendRecvs.size()) / 2;
-        comm.SendRecvCells = newSendRecvs;
-        comm.SendRecvCells.shrink_to_fit();
-      }
-    }
+    };
+    pruneSharedPairs(COMM.Comm.Comms);
+    pruneSharedPairs(COMM.AllComm.Comms);
 
   #ifdef MPI_ENABLED
 
-    std::vector<DistributedComm>& Recvs = COMM.MPIComm.Recvs;
-    for (DistributedComm& comm : Recvs) {
-      std::vector<std::size_t> newcells;
-      newcells.reserve(comm.Cells.size());
-      for (std::size_t id : comm.Cells) {
-        if (field[id] != voidflag) newcells.emplace_back(id);
+    auto pruneMpiCells = [&](std::vector<DistributedComm>& comms) {
+      for (DistributedComm& comm : comms) {
+        std::vector<std::size_t> newcells;
+        newcells.reserve(comm.Cells.size());
+        for (std::size_t id : comm.Cells) {
+          if (field[id] != voidflag) newcells.emplace_back(id);
+        }
+        if (newcells.size() != comm.Cells.size()) {
+          const std::size_t removed = comm.Cells.size() - newcells.size();
+          TotalRemoved += removed;
+          TotalMpiCells += removed;
+          comm.Cells = newcells;
+          comm.Cells.shrink_to_fit();
+        }
       }
-      if (newcells.size() != comm.Cells.size()) {
-        comm.Cells = newcells;
-        comm.Cells.shrink_to_fit();
-      }
-    }
-
-    std::vector<DistributedComm>& Sends = COMM.MPIComm.Sends;
-    for (DistributedComm& comm : Sends) {
-      std::vector<std::size_t> newcells;
-      newcells.reserve(comm.Cells.size());
-      for (std::size_t id : comm.Cells) {
-        if (field[id] != voidflag) newcells.emplace_back(id);
-      }
-      if (newcells.size() != comm.Cells.size()) {
-        comm.Cells = newcells;
-        comm.Cells.shrink_to_fit();
-      }
-    }
-
-    std::vector<DistributedComm>& allRecvs = COMM.AllMPIComm.Recvs;
-    for (DistributedComm& comm : allRecvs) {
-      std::vector<std::size_t> newcells;
-      newcells.reserve(comm.Cells.size());
-      for (std::size_t id : comm.Cells) {
-        if (field[id] != voidflag) newcells.emplace_back(id);
-      }
-      if (newcells.size() != comm.Cells.size()) {
-        TotalRemoved += comm.Cells.size() - newcells.size();
-        comm.Cells = newcells;
-        comm.Cells.shrink_to_fit();
-      }
-    }
-
-    std::vector<DistributedComm>& allSends = COMM.AllMPIComm.Sends;
-    for (DistributedComm& comm : allSends) {
-      std::vector<std::size_t> newcells;
-      newcells.reserve(comm.Cells.size());
-      for (std::size_t id : comm.Cells) {
-        if (field[id] != voidflag) newcells.emplace_back(id);
-      }
-      if (newcells.size() != comm.Cells.size()) {
-        comm.Cells = newcells;
-        comm.Cells.shrink_to_fit();
-      }
-    }
-
-    std::vector<DistributedComm>& dirRecvs = COMM.DirRecvs;
-    for (DistributedComm& comm : dirRecvs) {
-      std::vector<std::size_t> newcells;
-      newcells.reserve(comm.Cells.size());
-      for (std::size_t id : comm.Cells) {
-        if (field[id] != voidflag) newcells.emplace_back(id);
-      }
-      if (newcells.size() != comm.Cells.size()) {
-        comm.Cells = newcells;
-        comm.Cells.shrink_to_fit();
-      }
-    }
-
-    std::vector<DistributedComm>& dirSends = COMM.DirSends;
-    for (DistributedComm& comm : dirSends) {
-      std::vector<std::size_t> newcells;
-      newcells.reserve(comm.Cells.size());
-      for (std::size_t id : comm.Cells) {
-        if (field[id] != voidflag) newcells.emplace_back(id);
-      }
-      if (newcells.size() != comm.Cells.size()) {
-        comm.Cells = newcells;
-        comm.Cells.shrink_to_fit();
-      }
-    }
+    };
+    pruneMpiCells(COMM.MPIComm.Recvs);
+    pruneMpiCells(COMM.MPIComm.Sends);
+    pruneMpiCells(COMM.AllMPIComm.Recvs);
+    pruneMpiCells(COMM.AllMPIComm.Sends);
+    pruneMpiCells(COMM.DirRecvs);
+    pruneMpiCells(COMM.DirSends);
 
   #endif
 
@@ -439,16 +421,142 @@ void BlockGeometry3D<T>::InitVoxelMap(FieldType& FieldM, std::uint8_t voidflag) 
   #ifdef MPI_ENABLED
     mpi().reduceAndBcast(TotalRemoved, MPI_SUM);
     mpi().reduceAndBcast(TotalvoxNum, MPI_SUM);
+    mpi().reduceAndBcast(TotalOwnedNum, MPI_SUM);
   #endif
+#ifdef MPI_ENABLED
+  mpi().reduceAndBcast(TotalSharedPairs, MPI_SUM);
+  mpi().reduceAndBcast(TotalMpiCells, MPI_SUM);
+#endif
+  _lastPrunedSharedPairs = TotalSharedPairs;
+  _lastPrunedMpiCells = TotalMpiCells;
 
   MPI_RANK(0)
   std::cout << "[BlockGeometry::InitVoxelMap]:\n"
-            << "  Total voxel number: " << TotalvoxNum << "\n"
-            << "  Removed: " << TotalRemoved << " cell pairs in Communicator" << std::endl;
+            << "  Active voxel number: " << TotalvoxNum << "\n"
+            << "  Owned voxel number:  " << TotalOwnedNum << "\n"
+            << "  Removed: " << TotalRemoved << " entries in Communicator ("
+            << TotalSharedPairs << " shared cell pairs, "
+            << TotalMpiCells << " MPI cells)" << std::endl;
   
   #endif
 }
 
+
+template <typename T>
+template <typename FieldType>
+std::size_t BlockGeometry3D<T>::getTotalActiveCellNum(const FieldType& FieldM,
+                                                      std::uint8_t voidflag) const {
+  std::size_t sum{};
+  for (std::size_t iblock = 0; iblock < _Blocks.size(); ++iblock) {
+    const auto& field =
+      FieldM.getBlockField(static_cast<int>(iblock)).getField(0);
+    for (std::size_t id = 0; id < field.size(); ++id) {
+      if (field[id] != voidflag) ++sum;
+    }
+  }
+#ifdef MPI_ENABLED
+  std::size_t result{};
+  mpi().barrier();
+  mpi().reduce(sum, result, MPI_SUM);
+  return result;
+#else
+  return sum;
+#endif
+}
+
+template <typename T>
+template <typename FieldType>
+std::size_t BlockGeometry3D<T>::getTotalOwnedCellNum(const FieldType& FieldM,
+                                                     std::uint8_t voidflag) const {
+  std::size_t sum{};
+  for (std::size_t iblock = 0; iblock < _Blocks.size(); ++iblock) {
+    const auto& field =
+      FieldM.getBlockField(static_cast<int>(iblock)).getField(0);
+    const Block3D<T>& block = _Blocks[iblock];
+    const Vector<int, 3> mesh = block.getBaseBlock().getMesh();
+    const int overlap = block.getOverlap();
+    for (int z = 0; z < mesh[2]; ++z) {
+      for (int y = 0; y < mesh[1]; ++y) {
+        for (int x = 0; x < mesh[0]; ++x) {
+          const std::size_t id =
+            block.getIndex(Vector<int, 3>{x + overlap, y + overlap, z + overlap});
+          if (field[id] != voidflag) ++sum;
+        }
+      }
+    }
+  }
+#ifdef MPI_ENABLED
+  std::size_t result{};
+  mpi().barrier();
+  mpi().reduce(sum, result, MPI_SUM);
+  return result;
+#else
+  return sum;
+#endif
+}
+
+template <typename T>
+template <typename FieldType>
+double BlockGeometry3D<T>::getFillRatio(const FieldType& FieldM,
+                                        std::uint8_t voidflag) const {
+  const std::size_t allocated = getTotalCellNum();
+  if (allocated == 0) return 0.;
+  return static_cast<double>(getTotalActiveCellNum(FieldM, voidflag)) /
+         static_cast<double>(allocated);
+}
+
+template <typename T>
+template <typename FieldType>
+double BlockGeometry3D<T>::getOwnedFillRatio(const FieldType& FieldM,
+                                             std::uint8_t voidflag) const {
+  const std::size_t allocated = getTotalCellNum();
+  if (allocated == 0) return 0.;
+  return static_cast<double>(getTotalOwnedCellNum(FieldM, voidflag)) /
+         static_cast<double>(allocated);
+}
+
+template <typename T>
+template <typename FieldType>
+void BlockGeometry3D<T>::PrintFillRatio(const FieldType& FieldM,
+                                        std::uint8_t voidflag) const {
+  std::size_t localActive{};
+  std::size_t localAllocated{};
+  double localMin{1.};
+  double localMax{};
+  for (std::size_t iblock = 0; iblock < _Blocks.size(); ++iblock) {
+    const auto& field =
+      FieldM.getBlockField(static_cast<int>(iblock)).getField(0);
+    std::size_t active{};
+    for (std::size_t id = 0; id < field.size(); ++id) {
+      if (field[id] != voidflag) ++active;
+    }
+    const std::size_t allocated = _Blocks[iblock].getN();
+    localActive += active;
+    localAllocated += allocated;
+    if (allocated > 0) {
+      const double f = static_cast<double>(active) / static_cast<double>(allocated);
+      localMin = std::min(localMin, f);
+      localMax = std::max(localMax, f);
+    }
+  }
+  const std::size_t active = getTotalActiveCellNum(FieldM, voidflag);
+  const std::size_t owned = getTotalOwnedCellNum(FieldM, voidflag);
+  const std::size_t allocated = getTotalCellNum();
+  const double fill = allocated ? static_cast<double>(active) / allocated : 0.;
+  const double ownedFill =
+    allocated ? static_cast<double>(owned) / allocated : 0.;
+  const double localAvg =
+    localAllocated ? static_cast<double>(localActive) / localAllocated : 0.;
+  MPI_RANK(0)
+  std::cout << "[BlockGeometry3D::PrintFillRatio]:\n"
+            << "  Allocated cells (block-local, halo included): " << allocated << "\n"
+            << "  Active cells    (block-local, halo included): " << active << "\n"
+            << "  Owned cells     (unique across blocks):      " << owned << "\n"
+            << "  Active fill ratio: " << fill << "\n"
+            << "  Owned fill ratio:  " << ownedFill << "\n"
+            << "  Block active fill (local): min " << localMin << ", avg " << localAvg
+            << ", max " << localMax << std::endl;
+}
 
 template <typename T>
 std::size_t BlockGeometry3D<T>::getTotalCellNum() const {
@@ -512,6 +620,8 @@ void BlockGeometry3D<T>::CreateBlocks(int blocknum, int blockXNum, int blockYNum
     _BasicBlocks.emplace_back(voxsize, aabb, blockaabb, blockid);
     blockid++;
   }
+  // The block set was replaced; plans built against the old one are stale.
+  ++_geometryGeneration;
 }
 
 template <typename T>
@@ -1048,6 +1158,7 @@ BlockGeometryHelper3D<T>::BlockGeometryHelper3D(int Nx, int Ny, int Nz,
     std::vector<BasicBlock<T, 3>> &BasicBlocks = getAllOldBasicBlocks();
     BasicBlocks.clear();
     _Exchanged = !_Exchanged;
+  InvalidateBlockIndexPtrs();
     BasicBlocks.push_back(_BaseBlock);
   }
 }
@@ -1144,6 +1255,7 @@ BlockGeometryHelper3D<T>::BlockGeometryHelper3D(const StlReader<T>& reader, int 
     std::vector<BasicBlock<T, 3>> &BasicBlocks = getAllOldBasicBlocks();
     BasicBlocks.clear();
     _Exchanged = !_Exchanged;
+  InvalidateBlockIndexPtrs();
     BasicBlocks.push_back(_BaseBlock);
   }
 }
@@ -1158,6 +1270,7 @@ BlockGeometryHelper3D<T>::BlockGeometryHelper3D(const BlockReader<T,3>& blockrea
   BasicBlocks.clear();
   // now old blocks become new blocks
   _Exchanged = !_Exchanged;
+  InvalidateBlockIndexPtrs();
   // create blocks from Block Reader
   int iblock{};
   for (const BasicBlock<T, 3> &baseblock : blockreader.getBlocks()) {
@@ -1249,6 +1362,7 @@ void BlockGeometryHelper3D<T>::CreateBlocks(bool CreateFromInsideTag, bool outpu
   BasicBlocks.clear();
   // now old blocks become new blocks
   _Exchanged = !_Exchanged;
+  InvalidateBlockIndexPtrs();
   // get max refine level
   // int maxlevel = 0;
   // for (const BasicBlock<T, 3>& block : _BlockCells) {
@@ -1380,6 +1494,7 @@ void BlockGeometryHelper3D<T>::CreateBlocks(int blockXNum, int blockYNum, int bl
   BasicBlocks.clear();
   // now old blocks become new blocks
   _Exchanged = !_Exchanged;
+  InvalidateBlockIndexPtrs();
   // divide blocks manually
   DivideBlock3D(_BaseBlock, blockXNum, blockYNum, blockZNum, BasicBlocks);
 }
@@ -1522,6 +1637,7 @@ void BlockGeometryHelper3D<T>::Optimize(std::vector<BasicBlock<T, 3>> &Blocks,
   for (std::size_t i = 0; i < Blocks.size(); ++i) {
     Blocks[i].setBlockId(i);
   }
+  InvalidateBlockIndexPtrs();
 }
 
 // only for movable neighbor blocks with face overlap
@@ -1920,6 +2036,7 @@ T BlockGeometryHelper3D<T>::IterateAndOptimizeImp(int ProcNum, int BlockCellLen)
       ForcedMergeSmallBlocks(Blocks, NbrInfos, ProcNum);
     else
       MergeSmallBlocks(Blocks, NbrInfos);
+    InvalidateBlockIndexPtrs();
   // 6. divide blocks again, this time enforce exactly ProcNum parts
     Optimize(ProcNum, true, false);
   //    and remove unused cells using _FlagField
@@ -2188,6 +2305,9 @@ void BlockGeometryHelper3D<T>::RCBOptimization(int ProcNum, bool verbose) {
     BasicBlocks.push_back(_BaseBlock);
     BasicBlocks[0].setBlockId(0);
     RemoveUnusedCells(std::uint8_t{1}, true);
+    // Derived from the previous block set; LoadBalancing() rebuilds it.
+    _BlockIndexPtr0.clear();
+    _BlockIndexPtr1.clear();
     return;
   }
   // 1. check if the ProcNum is power of 2 
@@ -2220,6 +2340,9 @@ void BlockGeometryHelper3D<T>::RCBOptimization(int ProcNum, bool verbose) {
   std::vector<BasicBlock<T, 3>> &BasicBlocks = getAllBasicBlocks();
   BasicBlocks.clear();
   BasicBlocks = divideBlocks;
+  // Derived from the previous block set; LoadBalancing() rebuilds it.
+  _BlockIndexPtr0.clear();
+  _BlockIndexPtr1.clear();
 
   // 4. update block id
   for (std::size_t i = 0; i < BasicBlocks.size(); ++i) {
@@ -2279,6 +2402,9 @@ void BlockGeometryHelper3D<T>::TRCBOptimization(int ProcNum, bool verbose) {
   std::vector<BasicBlock<T, 3>> &BasicBlocks = getAllBasicBlocks();
   BasicBlocks.clear();
   BasicBlocks = divideBlocks;
+  // Derived from the previous block set; LoadBalancing() rebuilds it.
+  _BlockIndexPtr0.clear();
+  _BlockIndexPtr1.clear();
 
   // 5. remove unused cells
   RemoveUnusedCells(std::uint8_t{1}, false);
@@ -2286,7 +2412,6 @@ void BlockGeometryHelper3D<T>::TRCBOptimization(int ProcNum, bool verbose) {
   for (std::size_t i = 0; i < BasicBlocks.size(); ++i) {
     BasicBlocks[i].setBlockId(i);
   }
-
   // 6. output info
   T stddev = ComputeBlockNStdDev(BasicBlocks, _FlagField);
   IF_MPI_RANK(0) {
@@ -2299,6 +2424,7 @@ void BlockGeometryHelper3D<T>::TRCBOptimization(int ProcNum, bool verbose) {
 template <typename T>
 void BlockGeometryHelper3D<T>::LoadOptimization(int maxiter, T tolstddev, bool outputinfo) {
   std::vector<BasicBlock<T, 3>> &originBlocks = getAllBasicBlocks();
+  InvalidateBlockIndexPtrs();
   if (originBlocks.size() == 1) return;
   // copy Blocks to a buffer vector
   std::vector<BasicBlock<T, 3>> Blocks = originBlocks;
@@ -2543,6 +2669,7 @@ void BlockGeometryHelper3D<T>::Init(int blockcelllen) {
   // clear all vectors
   _BasicBlocks0.clear();
   _BasicBlocks1.clear();
+  InvalidateBlockIndexPtrs();
   static_cast<BasicBlock<T, 3>&>(*this) = BasicBlock<T, 3>(
     _Reader->getVoxelSize(), 
     _Reader->getMesh().getAABB().getExtended((_Overlap+_Ext) * _Reader->getVoxelSize()),

@@ -154,6 +154,13 @@ class BlockFieldManager {
   std::vector<flbcomm::CommPlan<buffer_type>> _intpPlans;
   std::vector<flbcomm::CommPlan<buffer_type>> _allAverPlans;
   std::vector<flbcomm::CommPlan<buffer_type>> _allIntpPlans;
+  // The stamp lives on each plan (flbcomm::CommPlan::Generation); a manager-wide
+  // value would be shared by every depth and exchange, so one build would
+  // vouch for plans it left untouched.
+  void checkPlanGeneration(const flbcomm::CommPlan<buffer_type>& plan) const {
+    flbcomm::checkPlanStamp(plan.Generation, _BlockGeo.getGeometryGeneration(),
+                            "BlockFieldManager");
+  }
   flbcomm::CommPlan<buffer_type>& planFor(bool all, std::size_t depth);
   flbcomm::CommPlan<buffer_type>& crossPlanFor(flbcomm::CrossMode mode, std::size_t depth);
   void initFieldPlan(bool all, std::size_t depth);

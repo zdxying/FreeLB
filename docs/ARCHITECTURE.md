@@ -83,6 +83,9 @@ clear `_dirPlans`/`_fullPlans`/`_allPlans`. **Any path that rebuilds blocks or f
 invalidate the plans** for every depth — a missed site reads stale block indices: no crash,
 just a wrong number.
 
+The basic-block pointer table is the same kind of derived state: `LoadBalancing` builds it at the
+call site, so every block replacement must be followed by it before `BlockGeometry3D` is constructed.
+
 **POP storage and policy**: `POP<T,q>` wraps `FREELB_POP_ARRAY<PopStorage<T>>`, where
 `PopStorage` is `__half` under FP16. The policies are `DirectPop` (recompute the address from
 the offset) and `RegPop` (resolve the q addresses once in the constructor). The policy is a

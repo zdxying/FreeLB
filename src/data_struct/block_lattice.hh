@@ -134,20 +134,26 @@ template <typename CELLDYNAMICS, typename ArrayType>
 void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamics(const ArrayType& flagarr) {
   Cell<T, LatSet, TypePack> cell(0, *this);
   const std::size_t voxNum = this->getVoxNum();
-  #ifdef _VOX_ENABLED
+#ifdef _VOX_ENABLED
   const VoxelMap& map = this->getBlock().getVoxelMap();
-  #endif
+  if (map.isInitialized()) {
+#ifdef SingleBlock_OMP
+#pragma omp parallel for num_threads(Thread_Num) schedule(static) firstprivate(cell)
+#endif
+    for (std::size_t id = 0; id < voxNum; ++id) {
+      const std::size_t cellId = map[id];
+      cell.setId(cellId);
+      CELLDYNAMICS::Execute(flagarr[cellId], cell);
+    }
+    return;
+  }
+#endif
 #ifdef SingleBlock_OMP
 #pragma omp parallel for num_threads(Thread_Num) schedule(static) firstprivate(cell)
 #endif
   for (std::size_t id = 0; id < voxNum; ++id) {
-    #ifdef _VOX_ENABLED
-    cell.setId(map[id]);
-    CELLDYNAMICS::Execute(flagarr[map[id]], cell);
-    #else
     cell.setId(id);
     CELLDYNAMICS::Execute(flagarr[id], cell);
-    #endif
   }
 }
 
@@ -156,18 +162,24 @@ template <typename CELLDYNAMICS>
 void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamics() {
   Cell<T, LatSet, TypePack> cell(0, *this);
   const std::size_t voxNum = this->getVoxNum();
-  #ifdef _VOX_ENABLED
+#ifdef _VOX_ENABLED
   const VoxelMap& map = this->getBlock().getVoxelMap();
-  #endif
+  if (map.isInitialized()) {
+#ifdef SingleBlock_OMP
+#pragma omp parallel for num_threads(Thread_Num) schedule(static) firstprivate(cell)
+#endif
+    for (std::size_t id = 0; id < voxNum; ++id) {
+      cell.setId(map[id]);
+      CELLDYNAMICS::apply(cell);
+    }
+    return;
+  }
+#endif
 #ifdef SingleBlock_OMP
 #pragma omp parallel for num_threads(Thread_Num) schedule(static) firstprivate(cell)
 #endif
   for (std::size_t id = 0; id < voxNum; ++id) {
-    #ifdef _VOX_ENABLED
-    cell.setId(map[id]);
-    #else
     cell.setId(id);
-    #endif
     CELLDYNAMICS::apply(cell);
   }
 }
@@ -1025,6 +1037,7 @@ BlockLatticeManager<T, LatSet, TypePack>::planFor(flbcomm::CommMode Mode,
       initFullPlan(Mode == flbcomm::CommMode::All, depth);
     }
   }
+  checkPlanGeneration(plan);
   return plan;
 }
 
@@ -1066,6 +1079,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::initDirPlan(std::size_t depth) {
   flbcomm::CommPlan<buffer_type>& plan = _dirPlans[depth];
   flbcomm::buildPlan<buffer_type>(
     BlockLats.size(), static_cast<std::size_t>(getMaxLevel()), depth,
+    this->BlockGeo.getGeometryGeneration(),
     [&](std::size_t bi) { return BlockLats[bi].getLevel(); },
     [&](std::size_t bi, bool send, std::vector<flbcomm::CommRef>& refs) {
       const std::vector<DistributedComm>& comms =
@@ -1091,6 +1105,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::initFullPlan(bool all, std::size_
   flbcomm::CommPlan<buffer_type>& plan = all ? _allPlans[depth] : _fullPlans[depth];
   flbcomm::buildPlan<buffer_type>(
     BlockLats.size(), static_cast<std::size_t>(getMaxLevel()), depth,
+    this->BlockGeo.getGeometryGeneration(),
     [&](std::size_t bi) { return BlockLats[bi].getLevel(); },
     [&](std::size_t bi, bool send, std::vector<flbcomm::CommRef>& refs) {
       const std::vector<DistributedComm>& comms =
@@ -1139,6 +1154,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::initCrossPlan(flbcomm::CrossMode 
   const int tag = flbcomm::crossTag(mode);
   flbcomm::buildPlan<buffer_type>(
     BlockLats.size(),
+    this->BlockGeo.getGeometryGeneration(),
     [&](std::size_t bi, bool send) {
       const int deLevel = static_cast<int>(maxLevel - BlockLats[bi].getLevel());
       if (aver) {
@@ -1177,6 +1193,7 @@ BlockLatticeManager<T, LatSet, TypePack>::crossPlanFor(flbcomm::CrossMode mode,
   if (plans.size() <= depth) plans.resize(depth + 1);
   flbcomm::CommPlan<buffer_type>& plan = plans[depth];
   if (!plan.Ready) initCrossPlan(mode, depth);
+  checkPlanGeneration(plan);
   return plan;
 }
 

@@ -349,8 +349,15 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   // offset-based pack/unpack and the AverTag/IntpTag slots.
   std::vector<flbcomm::CommPlan<buffer_type>> _averPlans;
   std::vector<flbcomm::CommPlan<buffer_type>> _intpPlans;
-  flbcomm::CommPlan<buffer_type>& planFor(flbcomm::CommMode Mode, std::size_t depth);
-  flbcomm::CommPlan<buffer_type>& crossPlanFor(flbcomm::CrossMode mode, std::size_t depth);
+  // Geometry generation a plan was built against lives on the plan itself
+  // (flbcomm::CommPlan::Generation).  A manager-wide value would be shared by
+  // every depth and exchange, so building one plan would vouch for the older
+  // ones -- exactly the stale plan that InitVoxelMap() used to let through.
+  void checkPlanGeneration(const flbcomm::CommPlan<buffer_type>& plan) const {
+    flbcomm::checkPlanStamp(plan.Generation,
+                            this->BlockGeo.getGeometryGeneration(),
+                            "BlockLatticeManager");
+  }
   void initDirPlan(std::size_t depth);
   void initFullPlan(bool all, std::size_t depth);
   void initCrossPlan(flbcomm::CrossMode mode, std::size_t depth);
@@ -386,6 +393,14 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   template <typename... InitValues>
   void Init(BlockGeometryHelper<T, LatSet::d>& GeoHelper,
             const std::tuple<InitValues...>& initvalues);
+
+#ifdef MPI_ENABLED
+  // Plan lookup, used by the exchange paths.  Public so a test or a diagnostic
+  // can inspect the geometry generation a plan was built against; the plan is
+  // built lazily on first use for that depth.
+  flbcomm::CommPlan<buffer_type>& planFor(flbcomm::CommMode Mode, std::size_t depth);
+  flbcomm::CommPlan<buffer_type>& crossPlanFor(flbcomm::CrossMode mode, std::size_t depth);
+#endif
 
   template <typename Func>
   void ForEachField(Func&& func) {
@@ -594,17 +609,20 @@ class BlockLatManagerCoupling {
         const std::size_t voxNum = blocklat0.getVoxNum();
         #ifdef _VOX_ENABLED
         const VoxelMap& map = blocklat0.getBlock().getVoxelMap();
+        if (map.isInitialized()) {
+          for (std::size_t id = 0; id < voxNum; ++id) {
+            const std::size_t cellId = map[id];
+            cell0.setId(cellId);
+            cell1.setId(cellId);
+            CELLDYNAMICS::Execute(flagArray[cellId], cell0, cell1);
+          }
+          continue;
+        }
         #endif
         for (std::size_t id = 0; id < voxNum; ++id) {
-          #ifdef _VOX_ENABLED
-          cell0.setId(map[id]);
-          cell1.setId(map[id]);
-          CELLDYNAMICS::Execute(flagArray[map[id]], cell0, cell1);
-          #else
           cell0.setId(id);
           cell1.setId(id);
           CELLDYNAMICS::Execute(flagArray[id], cell0, cell1);
-          #endif
         }
       }
     }
@@ -623,17 +641,20 @@ class BlockLatManagerCoupling {
       const std::size_t voxNum = blocklat0.getVoxNum();
       #ifdef _VOX_ENABLED
       const VoxelMap& map = blocklat0.getBlock().getVoxelMap();
+      if (map.isInitialized()) {
+        for (std::size_t id = 0; id < voxNum; ++id) {
+          const std::size_t cellId = map[id];
+          cell0.setId(cellId);
+          cell1.setId(cellId);
+          CELLDYNAMICS::Execute(flagArray[cellId], cell0, cell1);
+        }
+        continue;
+      }
       #endif
       for (std::size_t id = 0; id < voxNum; ++id) {
-        #ifdef _VOX_ENABLED
-        cell0.setId(map[id]);
-        cell1.setId(map[id]);
-        CELLDYNAMICS::Execute(flagArray[map[id]], cell0, cell1);
-        #else
         cell0.setId(id);
         cell1.setId(id);
         CELLDYNAMICS::Execute(flagArray[id], cell0, cell1);
-        #endif
       }
     }
   }
@@ -650,15 +671,19 @@ class BlockLatManagerCoupling {
       const std::size_t voxNum = blocklat0.getVoxNum();
       #ifdef _VOX_ENABLED
       const VoxelMap& map = blocklat0.getBlock().getVoxelMap();
+      if (map.isInitialized()) {
+        for (std::size_t id = 0; id < voxNum; ++id) {
+          const std::size_t cellId = map[id];
+          cell0.setId(cellId);
+          cell1.setId(cellId);
+          DYNAMICS::apply(cell0, cell1);
+        }
+        continue;
+      }
       #endif
       for (std::size_t id = 0; id < voxNum; ++id) {
-        #ifdef _VOX_ENABLED
-        cell0.setId(map[id]);
-        cell1.setId(map[id]);
-        #else
         cell0.setId(id);
         cell1.setId(id);
-        #endif
         DYNAMICS::apply(cell0, cell1);
       }
     }

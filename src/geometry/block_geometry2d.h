@@ -91,7 +91,9 @@ class Block2D : public BasicBlock<T, 2> {
   #endif
   std::size_t getVoxNum() const {
     #ifdef _VOX_ENABLED
-    return _VoxMap.getVoxNum() > std::size_t{} ? _VoxMap.getVoxNum() : this->getN();
+    // A built-but-empty map means a fully void block: iterate zero cells.
+    // Returning getN() there would index a zero-length map in the cell loop.
+    return _VoxMap.isInitialized() ? _VoxMap.getVoxNum() : this->getN();
     #else
     return this->getN();
     #endif
@@ -118,6 +120,12 @@ class BlockGeometry2D : public BasicBlock<T, 2> {
   int _overlap;
   // max level
   std::uint8_t _MaxLevel;
+  // bumped whenever the active mask or voxel map changes
+  std::uint64_t _geometryGeneration = 0;
+  // diagnostics of the last InitVoxelMap(): pruned shared send/recv pairs and
+  // pruned MPI cells, kept apart because they are different kinds of link
+  std::size_t _lastPrunedSharedPairs = 0;
+  std::size_t _lastPrunedMpiCells = 0;
 
  public:
   // construct uniform blockgeometry
@@ -136,6 +144,23 @@ class BlockGeometry2D : public BasicBlock<T, 2> {
 
   template <typename FieldType>
   void InitVoxelMap(FieldType& FieldM, std::uint8_t voidflag = std::uint8_t{1});
+
+  // Fill-ratio diagnostics: block-local active cells include the overlap halo.
+  template <typename FieldType>
+  std::size_t getTotalActiveCellNum(const FieldType& FieldM,
+                                    std::uint8_t voidflag = std::uint8_t{1}) const;
+  template <typename FieldType>
+  std::size_t getTotalOwnedCellNum(const FieldType& FieldM,
+                                   std::uint8_t voidflag = std::uint8_t{1}) const;
+  template <typename FieldType>
+  double getFillRatio(const FieldType& FieldM,
+                      std::uint8_t voidflag = std::uint8_t{1}) const;
+  template <typename FieldType>
+  double getOwnedFillRatio(const FieldType& FieldM,
+                           std::uint8_t voidflag = std::uint8_t{1}) const;
+  template <typename FieldType>
+  void PrintFillRatio(const FieldType& FieldM,
+                      std::uint8_t voidflag = std::uint8_t{1}) const;
   
   const BasicBlock<T, 2>& getSelfBlock() const { return *this; }
   const BasicBlock<T, 2>& getBaseBlock() const { return _BaseBlock; }
@@ -161,6 +186,11 @@ class BlockGeometry2D : public BasicBlock<T, 2> {
   }
 
   inline std::uint8_t getMaxLevel() const { return _MaxLevel; }
+  std::uint64_t getGeometryGeneration() const { return _geometryGeneration; }
+  void bumpGeometryGeneration() { ++_geometryGeneration; }
+  // Pruning diagnostics of the last InitVoxelMap(), summed over all ranks.
+  std::size_t getLastPrunedSharedPairs() const { return _lastPrunedSharedPairs; }
+  std::size_t getLastPrunedMpiCells() const { return _lastPrunedMpiCells; }
 
   int getBlockNum() const { return _Blocks.size(); }
   // get total number of cells, overlapped cells included
@@ -375,4 +405,10 @@ class BlockGeometryHelper2D : public BasicBlock<T, 2> {
   // find which rank the block belongs to
   int whichRank(int blockid);
 #endif
+
+ private:
+  void InvalidateBlockIndexPtrs() {
+    _BlockIndexPtr0.clear();
+    _BlockIndexPtr1.clear();
+  }
 };
