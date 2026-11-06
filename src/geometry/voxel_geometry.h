@@ -21,7 +21,8 @@
 // voxel_geometry.h
 // Immutable, domain-sized voxel record: role, entity, material, boundary patches,
 // and a narrow surface band.  It does not own a reader and has no IO dependency;
-// VoxelGeometryBuilder is the only writer.
+// VoxelGeometryBuilder is the only writer.  writeVoxelFlags converts the record
+// into the active mask of a block field manager.
 
 #pragma once
 
@@ -133,5 +134,13 @@ class VoxelGeometry {
   std::unordered_map<std::size_t, SurfaceSample<T>> _band;
   std::vector<std::size_t> _bandIds;
 };
+
+// Fills a 3D block field manager from the record: Domain cells get domainFlag,
+// Solid and Outside get voidFlag.  Positions outside the record's domain are
+// void.  FieldM is a template parameter so geometry does not include the field
+// layer.
+template <typename T, typename FieldM>
+void writeVoxelFlags(const VoxelGeometry<T>& geo, FieldM& fields,
+                     std::uint8_t domainFlag, std::uint8_t voidFlag);
 
 }  // namespace flbgeo
