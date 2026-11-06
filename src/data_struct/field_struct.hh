@@ -633,7 +633,6 @@ void BlockFieldManager<FieldType, FloatType, Dim>::forEach(
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::initFieldPlan(bool all,
                                                                 std::size_t depth) {
-  _planGeneration = _BlockGeo.getGeometryGeneration();
   auto commsOf = [&](std::size_t bi, bool send) -> const std::vector<DistributedComm>& {
     const auto& comm = _Fields[bi].getBlock().getCommunicator();
     if (all) return send ? comm.AllMPIComm.Sends : comm.AllMPIComm.Recvs;
@@ -647,6 +646,7 @@ void BlockFieldManager<FieldType, FloatType, Dim>::initFieldPlan(bool all,
   flbcomm::CommPlan<buffer_type>& plan = all ? _allPlans[depth] : _normalPlans[depth];
   flbcomm::buildPlan<buffer_type>(
     _Fields.size(), static_cast<std::size_t>(_BlockGeo.getMaxLevel()), depth,
+    _BlockGeo.getGeometryGeneration(),
     [&](std::size_t bi) { return _Fields[bi].getBlock().getLevel(); },
     [&](std::size_t bi, bool send, std::vector<flbcomm::CommRef>& refs) {
       const std::vector<DistributedComm>& comms = commsOf(bi, send);
@@ -676,7 +676,7 @@ BlockFieldManager<FieldType, FloatType, Dim>::planFor(bool all, std::size_t dept
   if (plans.size() <= depth) plans.resize(depth + 1);
   flbcomm::CommPlan<buffer_type>& plan = plans[depth];
   if (!plan.Ready) initFieldPlan(all, depth);
-  checkPlanGeneration();
+  checkPlanGeneration(plan);
   return plan;
 }
 
@@ -745,7 +745,6 @@ BlockFieldManager<FieldType, FloatType, Dim>::crossComms(flbcomm::CrossMode mode
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::initCrossPlan(flbcomm::CrossMode mode,
                                                                 std::size_t depth) {
-  _planGeneration = _BlockGeo.getGeometryGeneration();
   const bool aver = flbcomm::crossIsAver(mode);
   const bool all = flbcomm::crossIsAll(mode);
   std::vector<flbcomm::CommPlan<buffer_type>>& plans =
@@ -755,7 +754,7 @@ void BlockFieldManager<FieldType, FloatType, Dim>::initCrossPlan(flbcomm::CrossM
   const std::size_t maxLevel = static_cast<std::size_t>(_BlockGeo.getMaxLevel());
   const int tag = _tagBase + flbcomm::fieldTagSlot(mode);
   flbcomm::buildPlan<buffer_type>(
-    _Fields.size(),
+    _Fields.size(), _BlockGeo.getGeometryGeneration(),
     [&](std::size_t bi, bool send) {
       const int deLevel = static_cast<int>(maxLevel - _Fields[bi].getBlock().getLevel());
       if (aver) {
@@ -797,7 +796,7 @@ BlockFieldManager<FieldType, FloatType, Dim>::crossPlanFor(flbcomm::CrossMode mo
   if (plans.size() <= depth) plans.resize(depth + 1);
   flbcomm::CommPlan<buffer_type>& plan = plans[depth];
   if (!plan.Ready) initCrossPlan(mode, depth);
-  checkPlanGeneration();
+  checkPlanGeneration(plan);
   return plan;
 }
 

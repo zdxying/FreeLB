@@ -1037,7 +1037,7 @@ BlockLatticeManager<T, LatSet, TypePack>::planFor(flbcomm::CommMode Mode,
       initFullPlan(Mode == flbcomm::CommMode::All, depth);
     }
   }
-  checkPlanGeneration();
+  checkPlanGeneration(plan);
   return plan;
 }
 
@@ -1076,10 +1076,10 @@ void BlockLatticeManager<T, LatSet, TypePack>::MPIInterpolateCommunicate(std::in
 // so it no longer depends on a global link counter.
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::initDirPlan(std::size_t depth) {
-  _planGeneration = this->BlockGeo.getGeometryGeneration();
   flbcomm::CommPlan<buffer_type>& plan = _dirPlans[depth];
   flbcomm::buildPlan<buffer_type>(
     BlockLats.size(), static_cast<std::size_t>(getMaxLevel()), depth,
+    this->BlockGeo.getGeometryGeneration(),
     [&](std::size_t bi) { return BlockLats[bi].getLevel(); },
     [&](std::size_t bi, bool send, std::vector<flbcomm::CommRef>& refs) {
       const std::vector<DistributedComm>& comms =
@@ -1102,10 +1102,10 @@ void BlockLatticeManager<T, LatSet, TypePack>::initDirPlan(std::size_t depth) {
 // or AllTag), so it does not depend on block ids or a link counter.
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::initFullPlan(bool all, std::size_t depth) {
-  _planGeneration = this->BlockGeo.getGeometryGeneration();
   flbcomm::CommPlan<buffer_type>& plan = all ? _allPlans[depth] : _fullPlans[depth];
   flbcomm::buildPlan<buffer_type>(
     BlockLats.size(), static_cast<std::size_t>(getMaxLevel()), depth,
+    this->BlockGeo.getGeometryGeneration(),
     [&](std::size_t bi) { return BlockLats[bi].getLevel(); },
     [&](std::size_t bi, bool send, std::vector<flbcomm::CommRef>& refs) {
       const std::vector<DistributedComm>& comms =
@@ -1147,7 +1147,6 @@ BlockLatticeManager<T, LatSet, TypePack>::crossComms(flbcomm::CrossMode mode,
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::initCrossPlan(flbcomm::CrossMode mode,
                                                             std::size_t depth) {
-  _planGeneration = this->BlockGeo.getGeometryGeneration();
   const bool aver = flbcomm::crossIsAver(mode);
   std::vector<flbcomm::CommPlan<buffer_type>>& plans = aver ? _averPlans : _intpPlans;
   flbcomm::CommPlan<buffer_type>& plan = plans[depth];
@@ -1155,6 +1154,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::initCrossPlan(flbcomm::CrossMode 
   const int tag = flbcomm::crossTag(mode);
   flbcomm::buildPlan<buffer_type>(
     BlockLats.size(),
+    this->BlockGeo.getGeometryGeneration(),
     [&](std::size_t bi, bool send) {
       const int deLevel = static_cast<int>(maxLevel - BlockLats[bi].getLevel());
       if (aver) {
@@ -1193,7 +1193,7 @@ BlockLatticeManager<T, LatSet, TypePack>::crossPlanFor(flbcomm::CrossMode mode,
   if (plans.size() <= depth) plans.resize(depth + 1);
   flbcomm::CommPlan<buffer_type>& plan = plans[depth];
   if (!plan.Ready) initCrossPlan(mode, depth);
-  checkPlanGeneration();
+  checkPlanGeneration(plan);
   return plan;
 }
 

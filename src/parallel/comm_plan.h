@@ -29,6 +29,10 @@
 #include <iostream>
 #include <vector>
 
+#ifdef MPI_ENABLED
+#include <mpi.h>
+#endif
+
 #include "parallel/link_key.h"
 
 namespace flbcomm {
@@ -167,6 +171,10 @@ struct CommPlan {
   std::vector<CommGroup<buffer_type>> Send;
   std::vector<CommGroup<buffer_type>> Recv;
   bool Ready = false;
+  // Geometry generation this plan was built against.  The stamps are per plan,
+  // not per manager: one manager owns plans for several depths and exchange
+  // kinds, and a single rebuild must not vouch for the plans it did not touch.
+  std::uint64_t Generation{};
 };
 
 // Sort the refs by (peer rank, packing order) and cut them into one group per
@@ -201,10 +209,12 @@ void buildGroups(std::vector<CommRef>& refs,
 
 // Per-side variant for exchanges whose send and receive sets are filtered
 // differently (the cross-level Aver/Intp sub-cycling).  `active(block, send)`
-// decides whether that side of the block contributes refs.
+// decides whether that side of the block contributes refs.  `generation` is
+// the geometry generation the caller is building against and is stored on the
+// plan, so every plan carries the stamp of its own build.
 template <typename buffer_type, typename ActiveFn, typename LinkFn>
-void buildPlan(std::size_t blockCount, ActiveFn&& active, LinkFn&& linksForBlock,
-               CommPlan<buffer_type>& plan) {
+void buildPlan(std::size_t blockCount, std::uint64_t generation, ActiveFn&& active,
+               LinkFn&& linksForBlock, CommPlan<buffer_type>& plan) {
   std::vector<CommRef> sendRefs;
   std::vector<CommRef> recvRefs;
   for (std::size_t bi = 0; bi < blockCount; ++bi) {
@@ -213,6 +223,7 @@ void buildPlan(std::size_t blockCount, ActiveFn&& active, LinkFn&& linksForBlock
   }
   buildGroups(sendRefs, plan.Send);
   buildGroups(recvRefs, plan.Recv);
+  plan.Generation = generation;
   plan.Ready = true;
 }
 
@@ -220,15 +231,33 @@ void buildPlan(std::size_t blockCount, ActiveFn&& active, LinkFn&& linksForBlock
 // `depth` of the finest level.  depth == maxLevel is the unfiltered exchange.
 template <typename buffer_type, typename LevelFn, typename LinkFn>
 void buildPlan(std::size_t blockCount, std::size_t maxLevel, std::size_t depth,
-               LevelFn&& levelOf, LinkFn&& linksForBlock,
+               std::uint64_t generation, LevelFn&& levelOf, LinkFn&& linksForBlock,
                CommPlan<buffer_type>& plan) {
   buildPlan<buffer_type>(
-    blockCount,
+    blockCount, generation,
     [&](std::size_t bi, bool) {
       const std::size_t level = static_cast<std::size_t>(levelOf(bi));
       return level <= maxLevel && maxLevel - level <= depth;
     },
     linksForBlock, plan);
+}
+
+// A plan indexes cell lists built by the geometry, so a rebuild of that
+// geometry leaves it pointing at cells that no longer hold what it was built
+// against.  Every consumer compares the plan's own stamp with the current
+// generation before using it; the manager-wide "last built" value this
+// replaces let any later build revalidate the older plans.
+inline void checkPlanStamp(std::uint64_t planGeneration,
+                           std::uint64_t currentGeneration, const char* owner) {
+  if (planGeneration == currentGeneration) return;
+  std::cerr << "[flbcomm] " << owner << ": communication plan is stale; built for "
+               "geometry generation "
+            << planGeneration << ", the geometry is at " << currentGeneration
+            << ".  Rebuild the communicators after the geometry changed.\n";
+#ifdef MPI_ENABLED
+  MPI_Abort(MPI_COMM_WORLD, 1);
+#endif
+  std::exit(1);
 }
 
 // Guard for the tag namespace.  Every exchange uses a fixed slot or a

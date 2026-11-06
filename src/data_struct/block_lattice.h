@@ -349,19 +349,15 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   // offset-based pack/unpack and the AverTag/IntpTag slots.
   std::vector<flbcomm::CommPlan<buffer_type>> _averPlans;
   std::vector<flbcomm::CommPlan<buffer_type>> _intpPlans;
-  // Geometry generation the plans were built against.  InitVoxelMap bumps the
-  // geometry generation, so a plan built before that rebuild aborts on use.
-  std::uint64_t _planGeneration = 0;
-  void checkPlanGeneration() const {
-    if (this->BlockGeo.getGeometryGeneration() != _planGeneration) {
-      std::cerr << "[BlockLatticeManager]: communication plan is stale; "
-                   "rebuild the lattice after InitVoxelMap()"
-                << std::endl;
-      exit(1);
-    }
+  // Geometry generation a plan was built against lives on the plan itself
+  // (flbcomm::CommPlan::Generation).  A manager-wide value would be shared by
+  // every depth and exchange, so building one plan would vouch for the older
+  // ones -- exactly the stale plan that InitVoxelMap() used to let through.
+  void checkPlanGeneration(const flbcomm::CommPlan<buffer_type>& plan) const {
+    flbcomm::checkPlanStamp(plan.Generation,
+                            this->BlockGeo.getGeometryGeneration(),
+                            "BlockLatticeManager");
   }
-  flbcomm::CommPlan<buffer_type>& planFor(flbcomm::CommMode Mode, std::size_t depth);
-  flbcomm::CommPlan<buffer_type>& crossPlanFor(flbcomm::CrossMode mode, std::size_t depth);
   void initDirPlan(std::size_t depth);
   void initFullPlan(bool all, std::size_t depth);
   void initCrossPlan(flbcomm::CrossMode mode, std::size_t depth);
@@ -397,6 +393,14 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   template <typename... InitValues>
   void Init(BlockGeometryHelper<T, LatSet::d>& GeoHelper,
             const std::tuple<InitValues...>& initvalues);
+
+#ifdef MPI_ENABLED
+  // Plan lookup, used by the exchange paths.  Public so a test or a diagnostic
+  // can inspect the geometry generation a plan was built against; the plan is
+  // built lazily on first use for that depth.
+  flbcomm::CommPlan<buffer_type>& planFor(flbcomm::CommMode Mode, std::size_t depth);
+  flbcomm::CommPlan<buffer_type>& crossPlanFor(flbcomm::CrossMode mode, std::size_t depth);
+#endif
 
   template <typename Func>
   void ForEachField(Func&& func) {
