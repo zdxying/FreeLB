@@ -165,8 +165,9 @@ cross-decomposition restart; that is a separate cell-coordinate remap. Every MPI
 one explicit `mpirun` run in the runner's form; CUDA is not a gate before B6c.
 
 B4 landed with three recorded gaps: the moving-wall term is 9.5% L2 in the flat Couette fixture and
-9.7% on the curved inner half (the `q = 0.75` one-sided link); 1596 of 7160 duct links fall back to
-the half-way position; and the apply path is host only. Patch binding closed the fourth gap: a
+9.7% on the curved inner half (the `q = 0.75` one-sided link, a uniform slope deficit of 0.921);
+925 of 7160 duct links fall back to the half-way position (a further 671 with `q > 1` are clamped to
+the link end, down from 1596); and the apply path is host only. Patch binding closed the fourth gap: a
 patch kind now paints the task flag, and `[patch.*]` carries the patch through the `.geo` recipe. Curved-wall accuracy is 7.5% L2 against Taylor-Couette, and the two-rank seam
 reproduces the single-block link count and mass.
 
