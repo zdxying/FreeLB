@@ -1,7 +1,7 @@
 # Link boundary conditions (B4): stage 1
 
-Status: stage 1 (surface links + static IBB + mass/seam + fractional-wall accuracy) on
-`feat/link-bc` (2026-11-07); true curved-wall analytics, moving wall, entity-to-BC binding,
+Status: stage 1 (surface links + static IBB + mass/seam + fractional-wall and moving-wall
+baselines) on `feat/link-bc` (2026-11-07); true curved-wall analytics, full entity/BC binding,
 2-rank seam and CUDA scope still open | Updated: 2026-11-07 | Target: replace staircase
 reflection with a surface-link boundary
 
@@ -24,7 +24,9 @@ reflection with a surface-link boundary
   it, so the face is not treated as a wall.
 - The manager runs after `Stream()` and cell dynamics, on the host. The CUDA path keeps the
   existing staircase bounce-back; B4 does not add a device link table.
-- Moving walls and entity/BC binding are not in stage 1: `SurfaceLink::WallVelocity` is zero.
+- Moving walls use a per-entity wall-velocity map: the builder copies the entity velocity into
+  the link, and the apply path adds the moving-wall term to the same Bouzidi branches.  Patches
+  still do not drive tasks or boundary conditions beyond this entity velocity.
 
 ## 2. Results
 
@@ -51,19 +53,24 @@ The centreline u_x(z) compared with the normalised parabola has L2 = 0.0118 (thr
 the test also checks the two wall fractions and entities. This is an IBB wall-position baseline,
 not a curved-surface analytic.
 
-Gates: `make test-cpu` PASS 38 / FAIL 0 / SKIP 4 (includes `feature/link_bc` and
-`feature/link_bc_accuracy`); `tools/check_headers.sh` exits 0 (the one baseline
-`utils/cuda_device.h` entry remains).
+Moving-wall Couette (`tests/feature/link_bc_moving`): bottom entity 2 is static, top entity 3
+moves along x with Uw = 0.01.  The measured u_x(z) against the linear Couette profile has
+L2 = 0.0948 (threshold 0.10); the top q=0.75 one-sided branch is the weak part of the moving term.
+
+Gates: `make test-cpu` PASS 39 / FAIL 0 / SKIP 4 (includes `feature/link_bc`,
+`feature/link_bc_accuracy` and `feature/link_bc_moving`); `tools/check_headers.sh` exits 0 (the
+one baseline `utils/cuda_device.h` entry remains).
 
 ## 3. Open items
 
 - **True curved-wall accuracy.** The fractional-wall Poiseuille is 1.18% L2 and validates the
   q = 0.25/0.75 branches, but a pipe / Taylor-Couette analytic profile is still needed for the
   B4 exit's "curved-wall accuracy" clause.
-- **Moving wall.** The link stores `WallVelocity`, but no entity/patch map fills it and the apply
-  path does not add the wall term. A moving-wall test is not written.
-- **Entity/patch to BC binding.** Patches still do not drive tasks or boundary conditions; stage 1
-  only records the entity on each link.
+- **Moving-wall accuracy.** The per-entity map and wall term are implemented; the Couette L2 is
+  9.5%, with the q=0.75 one-sided branch the main error. Refine the diagonal-link/wall-term
+  interpolation before using it for production moving walls.
+- **Entity/patch to BC binding.** Entity -> wall velocity is wired; patches still do not drive
+  tasks or other boundary conditions.
 - **2-rank seam.** The seam fixture is one rank with eight blocks. A `mpirun -np 2` link test is
   still needed; `InitVoxelMap`/plan-stamp pruning is not exercised by this test.
 - **Fallback rate.** 1596/7160 duct links fall back to the half-way position because the nearest

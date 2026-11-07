@@ -203,13 +203,7 @@ int main() {
   std::cout << "[feature/link_bc_accuracy] links=" << ibb.getLinkCount()
             << " bottom_q=" << bottomQ << " top_q=" << topQ
             << " umax=" << umax << " profile_l2=" << err << std::endl;
-  for (int z = 0; z < Nz; ++z) {
-    const T zc = ZDomain0 + T(z) + T(0.5);
-    const T shape = T(4) * (zc - Wall0) * (Wall1 - zc) /
-                    ((Wall1 - Wall0) * (Wall1 - Wall0));
-    std::cout << "  z=" << z << " u=" << u[z] << " norm=" << u[z] / umax
-              << " shape=" << shape << std::endl;
-  }
+
 
   CHECK(err < T(0.06));
 

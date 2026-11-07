@@ -31,6 +31,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <unordered_map>
 #include <vector>
 
 #include "boundary/surface_link.h"
@@ -47,13 +48,16 @@ class InterpolatedBBManager {
   using LatSet = typename BLOCKLATTICEMANAGER::LatticeSet;
   using T = typename BLOCKLATTICEMANAGER::FloatType;
   using CELL = typename BLOCKLATTICEMANAGER::CellType;
+  using GenericRho = typename CELL::GenericRho;
 
-  InterpolatedBBManager(BLOCKLATTICEMANAGER& lat, BLOCKFIELDMANAGER& flagFM,
-                        const flbgeo::VoxelGeometry<T>& record,
-                        std::uint8_t voidflag = std::uint8_t{1},
-                        std::uint8_t periodicFlag = std::uint8_t{0})
+  InterpolatedBBManager(
+    BLOCKLATTICEMANAGER& lat, BLOCKFIELDMANAGER& flagFM,
+    const flbgeo::VoxelGeometry<T>& record,
+    std::uint8_t voidflag = std::uint8_t{1},
+    std::uint8_t periodicFlag = std::uint8_t{0},
+    const std::unordered_map<std::uint16_t, Vector<T, 3>>* wallVelocities = nullptr)
       : _lat(lat), _flagFM(flagFM), _record(record), _voidflag(voidflag),
-        _periodicFlag(periodicFlag) {
+        _periodicFlag(periodicFlag), _wallVelocities(wallVelocities) {
     Build();
   }
 
@@ -65,15 +69,29 @@ class InterpolatedBBManager {
         const unsigned int k = link.Direction;
         const unsigned int opp = latset::opp<LatSet>(k);
         const T q = link.Fraction;
+        T wall = T(0);
+        if (link.WallVelocity[0] != T(0) || link.WallVelocity[1] != T(0) ||
+            link.WallVelocity[2] != T(0)) {
+          const auto copp = latset::c<LatSet>(opp);
+          const T uc = link.WallVelocity[0] * T(copp[0]) +
+                       link.WallVelocity[1] * T(copp[1]) +
+                       link.WallVelocity[2] * T(copp[2]);
+          // The q=1/2 form is 2 w rho (c_opp.u_w) / cs^2, the same term as
+          // movingwall_bounceback.  The one-sided branch divides by q; the
+          // two-point branch keeps the factor 2.
+          const T scale = (q < T(0.5) && !link.Thin) ? T(2) : (T(1) / q);
+          wall = scale * LatSet::InvCs2 * latset::w<LatSet>(opp) *
+                 cell.template get<GenericRho>() * uc;
+        }
         const T fk = cell.getPrevious(k);
         if (q < T(0.5) && !link.Thin) {
           CELL back = cell.getNeighbor(opp);
           const T fk2 = back.getPrevious(k);
-          cell[opp] = T(2) * q * fk + (T(1) - T(2) * q) * fk2;
+          cell[opp] = T(2) * q * fk + (T(1) - T(2) * q) * fk2 + wall;
         } else {
           const T fopp = cell.getPrevious(opp);
           cell[opp] = fk / (T(2) * q) +
-                      (T(2) * q - T(1)) / (T(2) * q) * fopp;
+                      (T(2) * q - T(1)) / (T(2) * q) * fopp + wall;
         }
       }
     }
@@ -168,6 +186,12 @@ class InterpolatedBBManager {
               if (fallback) q = T(0.5);
               link.Fraction = q;
               link.Fallback = fallback;
+              if (sample != nullptr && _wallVelocities != nullptr) {
+                auto it = _wallVelocities->find(sample->Entity);
+                if (it != _wallVelocities->end()) {
+                  link.WallVelocity = it->second;
+                }
+              }
               if (!fallback && q < T(0.5)) {
                 const Vector<int, 3> back{x - c[0], y - c[1], z - c[2]};
                 const bool inside =
@@ -191,6 +215,7 @@ class InterpolatedBBManager {
   const flbgeo::VoxelGeometry<T>& _record;
   std::uint8_t _voidflag;
   std::uint8_t _periodicFlag;
+  const std::unordered_map<std::uint16_t, Vector<T, 3>>* _wallVelocities;
   std::vector<std::vector<SurfaceLink<T>>> _links;
 };
 
