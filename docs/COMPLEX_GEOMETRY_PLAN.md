@@ -48,7 +48,10 @@ The fixture is measured by `tests/feature/geo_stl`; owned fill is owned active /
 - **B1b**: FLBGEO v1 is the geometry file; the round-trip is covered by `io/geometry_file`
   (105455 checks). casegen renders a `.geo` recipe from `[geometry.source.*]` and
   `tools/geometry_build` rebuilds the `.flbgeo`; the `casegen_geo_box3d` golden runs 100 steps.
-- **Gates**: `make test-cpu` PASS 36 / FAIL 0 / SKIP 4; `make test-casegen` 185 unit tests and
+- **B3 fixtures**: `geo_bulk` (32^3 domain, 24^3 solid) has raw fluid 0.578 and a one-block
+  owned fill 0.482; `geo_thick` has two 4-cell plates with entities 2/3 and 47 checks. Both go
+  through `writeVoxelFlags` and `InitVoxelMap`.
+- **Gates**: `make test-cpu` PASS 38 / FAIL 0 / SKIP 4; `make test-casegen` 185 unit tests and
   14 golden cases (PASS 14 / FAIL 0 / SKIP 0); `tools/check_headers.sh` exits 0.
 
 Patches and entity/material values round-trip but do not drive tasks or boundary conditions yet.
@@ -157,16 +160,19 @@ at this size.
 | Budget | Current (h=0.5 / h=1.0) | B3 target | Hard limit |
 | --- | --- | --- | --- |
 | Owned fill, thin duct | 0.206 / 0.103 | 0.28–0.32 / 0.16–0.20 | ≥ 0.25 / ≥ 0.14 |
-| Owned fill, bulk fixture | TBD | 0.45–0.60 | ≥ 0.40 |
+| Owned fill, bulk fixture | 0.482 (one block); 0.365–0.406 (8–16 blocks) | 0.45–0.60 | ≥ 0.40 |
 | Allocated cells | 51510 / 12540 | 0.64–0.73× / 0.52–0.65× | ≤ 0.82× / ≤ 0.74× |
 | Peak RSS | ~8.8 MB | ≤ 0.90× | ≤ 1.00× |
 | Blocks, one-rank fixture | 22 / 11 | 16–24 / 8–16 per rank | ≤ 32; ≥ 4 for MPI |
 
 The allocated-cell ranges are the owned-fill targets expressed against the current allocation; the
-hard limit is the fill floor. The bulk target waits for the second fixture; optimizing only the thin
-duct would overfit. If B3 cannot reach the hard floor, B5 compares active-slot/brick storage
-instead of relaxing the gate.
+hard limit is the fill floor. Uniform baseline (one rank, 32^3, h=1, overlap 1): `geo_bulk` at
+8/16/27/64 blocks has owned fill 0.406/0.365/0.345/0.296; `geo_thick` has
+0.658/0.593/0.560/0.480. The current uniform split misses the bulk target, so B3 must change the
+decomposition, not just add blocks. Peak RSS is 6.0-6.6 MB (process-wide). If B3 cannot reach the
+hard floor, B5 compares active-slot/brick storage instead of relaxing the gate.
 
 - CUDA scope and whether GPU complex geometry is required with the CPU feature.
-- A second fixture: thin walls/multi-entity contact, plus a thick/bulk case for B5.
+- A thin-wall fixture is still missing; bulk/thick and multi-entity are tracked in
+  `tests/feature/geo_bulk` and `tests/feature/geo_thick`.
 - 2D parity: the existing 2D path stays unchanged until a later branch.
