@@ -42,6 +42,17 @@
 
 namespace flbbc {
 
+// Rigid rotation of a wall entity about an axis.  The link builder evaluates
+// u_w = Omega * (Axis x (x_wall - Center)) once per link, because the wall is
+// rigid: the velocity does not change with time.  A constant per-entity table
+// (WallVelocity) cannot express a rotating surface, whose speed grows with r.
+template <typename T>
+struct WallMotion {
+  Vector<T, 3> Center{};
+  Vector<T, 3> Axis{T(0), T(0), T(1)};
+  T Omega{};
+};
+
 template <typename BLOCKLATTICEMANAGER, typename BLOCKFIELDMANAGER>
 class InterpolatedBBManager {
  public:
@@ -55,9 +66,11 @@ class InterpolatedBBManager {
     const flbgeo::VoxelGeometry<T>& record,
     std::uint8_t voidflag = std::uint8_t{1},
     std::uint8_t periodicFlag = std::uint8_t{0},
-    const std::unordered_map<std::uint16_t, Vector<T, 3>>* wallVelocities = nullptr)
+    const std::unordered_map<std::uint16_t, Vector<T, 3>>* wallVelocities = nullptr,
+    const std::unordered_map<std::uint16_t, WallMotion<T>>* wallMotions = nullptr)
       : _lat(lat), _flagFM(flagFM), _record(record), _voidflag(voidflag),
-        _periodicFlag(periodicFlag), _wallVelocities(wallVelocities) {
+        _periodicFlag(periodicFlag), _wallVelocities(wallVelocities),
+        _wallMotions(wallMotions) {
     Build();
   }
 
@@ -133,8 +146,8 @@ class InterpolatedBBManager {
             if (_periodicFlag != 0 && util::isFlag(flag[id], _periodicFlag)) {
               continue;
             }
-            const std::size_t gid =
-              _record.findCellId(block.getVoxel(loc));
+            const Vector<T, 3> pos = block.getVoxel(loc);
+            const std::size_t gid = _record.findCellId(pos);
             const flbgeo::SurfaceSample<T>* sample = nullptr;
             if (gid != flbgeo::kInvalidCell &&
                 _record.hasSurfaceSample(gid)) {
@@ -186,10 +199,23 @@ class InterpolatedBBManager {
               if (fallback) q = T(0.5);
               link.Fraction = q;
               link.Fallback = fallback;
-              if (sample != nullptr && _wallVelocities != nullptr) {
-                auto it = _wallVelocities->find(sample->Entity);
-                if (it != _wallVelocities->end()) {
-                  link.WallVelocity = it->second;
+              if (sample != nullptr) {
+                bool setByMotion = false;
+                if (_wallMotions != nullptr) {
+                  auto it = _wallMotions->find(sample->Entity);
+                  if (it != _wallMotions->end()) {
+                    const Vector<T, 3> wallPoint = pos - wallDistance * nFluid;
+                    link.WallVelocity =
+                      it->second.Omega * CrossProduct3(it->second.Axis,
+                                                       wallPoint - it->second.Center);
+                    setByMotion = true;
+                  }
+                }
+                if (!setByMotion && _wallVelocities != nullptr) {
+                  auto it = _wallVelocities->find(sample->Entity);
+                  if (it != _wallVelocities->end()) {
+                    link.WallVelocity = it->second;
+                  }
                 }
               }
               if (!fallback && q < T(0.5)) {
@@ -216,6 +242,7 @@ class InterpolatedBBManager {
   std::uint8_t _voidflag;
   std::uint8_t _periodicFlag;
   const std::unordered_map<std::uint16_t, Vector<T, 3>>* _wallVelocities;
+  const std::unordered_map<std::uint16_t, WallMotion<T>>* _wallMotions;
   std::vector<std::vector<SurfaceLink<T>>> _links;
 };
 
