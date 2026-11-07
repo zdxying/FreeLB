@@ -1,6 +1,6 @@
 # Complex-geometry support: branch plan
 
-Status: B0 + B2a + B2b + B1a + B1b landed on `dev` (2026-11-06); B3 next | Updated: 2026-11-06 | Target: split complex-geometry support into independently mergeable feature branches
+Status: B0–B1b and B3's dense decomposition landed on `dev` (2026-11-07); B3's thin-duct target handed to B5 | Updated: 2026-11-07 | Target: split complex-geometry support into independently mergeable feature branches
 
 > Exit condition: a complex-geometry case runs from a repository geometry file with measured fill ratio,
 > entity-bound boundary conditions, link-accurate walls, and an agreed memory budget; every non-spike
@@ -48,11 +48,21 @@ The fixture is measured by `tests/feature/geo_stl`; owned fill is owned active /
 - **B1b**: FLBGEO v1 is the geometry file; the round-trip is covered by `io/geometry_file`
   (105455 checks). casegen renders a `.geo` recipe from `[geometry.source.*]` and
   `tools/geometry_build` rebuilds the `.flbgeo`; the `casegen_geo_box3d` golden runs 100 steps.
+- **B3**: `FillAwareDecomposition` cuts a block only when its whole split subtree lowers the
+  dense footprint (base box plus overlap halo); the table is geometry-derived and independent of
+  the rank count. `geo_bulk` goes from owned fill 0.406 (8 blocks) to 0.453 (16) and 0.511 (24);
+  `geo_thick` stays at 0.658 (8 blocks) because no cut lowers its footprint. The helical duct
+  reaches only 0.210 (h=0.5, 32 blocks) and 0.126 (h=1.0, 24 blocks), below the hard floors
+  0.25/0.14. RCB on the same flag field is worse (0.074-0.081), so the thin limit is the dense
+  AABB shape, not the cut order; B5 is next. `block/decompose_coverage` (58 checks, serial and two
+  ranks) requires one owner per active cell and a rank-identical layout.
+  `BlockLayoutEntry`/`GetBlockLayout` record the table.
 - **B3 fixtures**: `geo_bulk` (32^3 domain, 24^3 solid) has raw fluid 0.578 and a one-block
-  owned fill 0.482; `geo_thick` has two 4-cell plates with entities 2/3 and 47 checks. Both go
-  through `writeVoxelFlags` and `InitVoxelMap`.
-- **Gates**: `make test-cpu` PASS 38 / FAIL 0 / SKIP 4; `make test-casegen` 185 unit tests and
-  14 golden cases (PASS 14 / FAIL 0 / SKIP 0); `tools/check_headers.sh` exits 0.
+  owned fill 0.482; `geo_thick` has two 4-cell plates with entities 2/3; `geo_thin` has two
+  1-cell plates with entities 2/3. All three go through `writeVoxelFlags` and `InitVoxelMap`.
+- **Gates**: `make test-cpu` PASS 40 / FAIL 0 / SKIP 4; `make test-casegen` exits 0 with
+  14 golden cases (PASS 14 / FAIL 0 / SKIP 0) and the generator unit tests; `tools/check_headers.sh`
+  exits 0 (the one baseline `utils/cuda_device.h` entry is unchanged).
 
 Patches and entity/material values round-trip but do not drive tasks or boundary conditions yet.
 Existing `examples/` still build masks through the helper flag path; example migration is deferred.
@@ -102,7 +112,7 @@ the geometry digest and active mask; only a same-block-table restart is promised
 | `feat/voxel-io` (B1b) | FLBGEO read/write, casegen spec, `tools/geometry_build`, golden case; example migration deferred | B1a | file round-trip; one case driven from the file | `make test-casegen`; `make test-cpu`; landed |
 | `feat/active-index` (B2a) | owned/active counts, inverse map, owned metrics, derived-state invalidation | B0 | owned/active metrics and pointer-table invalidation covered by tests | `make test-cpu`; `feature/brick_seam`; landed |
 | `feat/active-comm` (B2b) | joint shared pair mask, per-plan generation stamp, `InitVoxelMap` invalidation, 2-rank compact smoke test | B2a | plan stamp aborts on mismatch; shared pairs require both endpoints active; compact MPI test passes | block MPI suite; `tests/block/compact_mpi`; `tests/block/plan_stamp`; landed |
-| `feat/geo-decompose` (B3) | fill-aware split/merge, owned-count load balance, coverage assertion, layout record | B0, B2a, B2b | dense footprint within budget; block cap respected; coverage holds | block tests, checksums, MPI scaling |
+| `feat/geo-decompose` (B3) | fill-aware split (subtree lookahead), coverage assertion, layout record, owned-count budget | B0, B2a, B2b | bulk/thick footprint within budget; block cap respected; coverage holds; thin hard floor **not met**, handed to B5 | block tests; `block/decompose_coverage`; landed |
 | `feat/link-bc` (B4) | surface links, interpolated bounce-back, thin/corner, moving wall | B1a; B2b for seam-crossing links | curved-wall accuracy; thin-wall mass conservation; seam fixture; CUDA scope stated | `make test`; new link-BC baseline |
 | `spike/storage-compare` (B5) | time-boxed comparison of the current block decomposition, dense, active-slot, and brick layouts; seam copy vs row-base redirect; thin and thick fixtures | B1a, B2b, B3 | memo with resident bytes, MLUPS, seam bytes/step, communication, and complexity; one policy chosen, including "dense remains the default, B6a deferred" | review only |
 | `feat/active-storage-cpu` (B6a) | policy chosen by B5: fields by slots/bricks, stream, collision, cell access; no free surface | B5, B3 | memory target met; no mixed dense/sparse; CPU checksums | `make test-cpu`; CUDA compile where available |
@@ -116,15 +126,18 @@ before B6c.
 
 B1a was merged from `feat/voxel-entity`. The StlReader repair, the mask adapter, B1b,
 `geometry_build`, and the casegen changes were committed directly on `dev`; the `feat/voxel-io` row
-names the planned scope, not an existing branch.
+names the planned scope, not an existing branch. B3 was committed directly on `dev` too; its row's
+thin exit is intentionally still red and is the first input to B5.
 
 ## 5. Sequencing
 
-1. **B0, B2a, B2b, B1a, B1b** have landed: fixture, owned index, per-plan stamping, shared pair mask,
-   voxel record/builder, and the FLBGEO path through casegen.
-2. **B3** is next. **B4** follows B1a and uses B2b for seam-crossing links. **B7a** can follow B1b/B3.
-3. **B5** after B3, with the memory budget and brick parameters fixed beforehand.
-4. **B6a, B6b, B6c** after the chosen policy; **B7b** follows B6a.
+1. **B0, B2a, B2b, B1a, B1b, B3** have landed: fixture, owned index, per-plan stamping, shared pair
+   mask, voxel record/builder, FLBGEO path, and the fill-aware dense decomposition. B3 met bulk and
+   thick; the thin-duct hard floor is not met.
+2. **B5** is next: compare dense AABB, active-slot, and brick storage against the measured B3 table;
+   the thin duct is the deciding fixture. **B4** follows B1a and uses B2b for seam-crossing links;
+   **B7a** can follow B1b/B3.
+3. **B6a, B6b, B6c** after the chosen policy; **B7b** follows B6a.
 
 ## 6. Rejected alternatives
 
@@ -157,22 +170,29 @@ Starting budget, measured on the helical duct above. Owned fill is owned active 
 allocated cells are the primary footprint metric because peak RSS is dominated by fixed overhead
 at this size.
 
-| Budget | Current (h=0.5 / h=1.0) | B3 target | Hard limit |
-| --- | --- | --- | --- |
-| Owned fill, thin duct | 0.206 / 0.103 | 0.28–0.32 / 0.16–0.20 | ≥ 0.25 / ≥ 0.14 |
-| Owned fill, bulk fixture | 0.482 (one block); 0.365–0.406 (8–16 blocks) | 0.45–0.60 | ≥ 0.40 |
-| Allocated cells | 51510 / 12540 | 0.64–0.73× / 0.52–0.65× | ≤ 0.82× / ≤ 0.74× |
-| Peak RSS | ~8.8 MB | ≤ 0.90× | ≤ 1.00× |
-| Blocks, one-rank fixture | 22 / 11 | 16–24 / 8–16 per rank | ≤ 32; ≥ 4 for MPI |
+| Budget | Current (h=0.5 / h=1.0 unless stated) | B3 target | Hard limit | B3 measured |
+| --- | --- | --- | --- | --- |
+| Owned fill, thin duct | 0.206 / 0.103 | 0.28–0.32 / 0.16–0.20 | ≥ 0.25 / ≥ 0.14 | 0.210 (32 blocks) / 0.126 (24) — **not met** |
+| Owned fill, bulk fixture | 0.482 (one block); 0.365–0.406 (8–16 blocks) | 0.45–0.60 | ≥ 0.40 | 0.453 (16) / 0.511 (24) — met |
+| Allocated cells | 51510 / 12540 | 0.64–0.73× / 0.52–0.65× | ≤ 0.82× / ≤ 0.74× | 50459 (0.98×) / 10261 (0.82×) — thin not met |
+| Peak RSS | 9.66 MB (`geo_stl`, process-wide) | ≤ 0.90× | ≤ 1.00× | not re-measured; B3 changes block shape, not storage, so B5 owns the comparison |
+| Blocks, one-rank fixture | 22 / 11 | 16–24 / 8–16 per rank | ≤ 32; ≥ 4 for MPI | 32 / 24 — cap respected, thin target not met; bulk 16 / 24 |
 
 The allocated-cell ranges are the owned-fill targets expressed against the current allocation; the
 hard limit is the fill floor. Uniform baseline (one rank, 32^3, h=1, overlap 1): `geo_bulk` at
 8/16/27/64 blocks has owned fill 0.406/0.365/0.345/0.296; `geo_thick` has
-0.658/0.593/0.560/0.480. The current uniform split misses the bulk target, so B3 must change the
-decomposition, not just add blocks. Peak RSS is 6.0-6.6 MB (process-wide). If B3 cannot reach the
-hard floor, B5 compares active-slot/brick storage instead of relaxing the gate.
+0.658/0.593/0.560/0.480. B3's split reaches 0.453 at 16 blocks and 0.511 at 24 against the
+8-block 0.406, so the bulk target is met; `geo_thick` stays at 0.658 because no cut lowers its
+footprint. The thin duct stays at 0.210/0.126, and RCB on the same flag field is worse
+(0.074-0.081); the dense AABB shape, not the cut order, is the limit. B3 therefore does not relax
+the thin gate: B5 compares active-slot/brick storage next. Peak RSS is the `geo_stl` process value
+(9.66 MB); it is not a B3 storage result.
 
 - CUDA scope and whether GPU complex geometry is required with the CPU feature.
-- A thin-wall fixture is still missing; bulk/thick and multi-entity are tracked in
-  `tests/feature/geo_bulk` and `tests/feature/geo_thick`.
+- Thin-wall fixture: `tests/feature/geo_thin` (two 1-cell plates) is now tracked; bulk/thick and
+  multi-entity remain in `tests/feature/geo_bulk` and `tests/feature/geo_thick`.
+- B3 implements a split pass with a four-level subtree lookahead. A merge pass was not needed for
+  bulk/thick and the thin limit is storage, so B5 decides whether merge is worth adding.
+- B3's `MaxBlocks` and `TargetOwnedFill` are helper parameters; the `.ini`/casegen keys are not
+  wired yet.
 - 2D parity: the existing 2D path stays unchanged until a later branch.
