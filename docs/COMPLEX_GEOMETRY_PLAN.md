@@ -82,6 +82,11 @@ The fixture is measured by `tests/feature/geo_stl`; owned fill is owned active /
   `feature/patch_bc` builds that file, binds a Wall patch on an obstacle band (248 cells), checks
   that exactly those cells get the flag, that task dispatch selects them, and that an unmapped
   kind paints nothing.
+- **Example migration**: `examples/cavity3d` reads `cavity3d.flbgeo` (box domain plus an internal
+  solid obstacle) instead of building the box in code; `[Mesh]` is validated against the file, the
+  obstacle's Wall patch drives 12364 bounce-back cells, the moving lid stays AABB-driven because a
+  domain-edge wall has no surface band, and checkpoint/restart uses the geometry identity.  A
+  100-step run on the 100^3 grid and a restart from step 100 were exercised.
 - **Gates**: `make test` PASS 52 / FAIL 0 / SKIP 0 (CPU, MPI and CUDA); `make test-casegen` exits 0
   with 14 golden cases (PASS 14 / FAIL 0 / SKIP 0) and the generator unit tests;
   `tools/check_headers.sh` exits 0 (the one baseline `utils/cuda_device.h` entry is unchanged).
@@ -134,7 +139,7 @@ Only a same-block-table restart is promised, but any rank assignment of that tab
 | --- | --- | --- | --- | --- |
 | `feat/geo-observe` (B0) | fill ratio, active/allocated counts, effective MLUPS, peak RSS, synthetic STL fixture, safe opt-in compaction | — | fixture polarity/fill measured; fixture and compact-path tests pass | `make test-cpu`; `tools/check_headers.sh`; landed |
 | `feat/voxel-entity` (B1a) | in-memory geometry, builder, entities, materials, boundary patches, surface band | B0 | two entities/materials coexist; patches select cells; 2D keeps the existing path | `make test-cpu`; `feature/voxel_entity`, `feature/voxel_mask`; landed |
-| `feat/voxel-io` (B1b) | FLBGEO read/write, casegen spec, `tools/geometry_build`, golden case; example migration deferred | B1a | file round-trip; one case driven from the file | `make test-casegen`; `make test-cpu`; landed |
+| `feat/voxel-io` (B1b) | FLBGEO read/write, casegen spec, `tools/geometry_build`, golden case; example migration landed in `examples/cavity3d` | B1a | file round-trip; one case driven from the file | `make test-casegen`; `make test-cpu`; landed |
 | `feat/active-index` (B2a) | owned/active counts, inverse map, owned metrics, derived-state invalidation | B0 | owned/active metrics and pointer-table invalidation covered by tests | `make test-cpu`; `feature/brick_seam`; landed |
 | `feat/active-comm` (B2b) | joint shared pair mask, per-plan generation stamp, `InitVoxelMap` invalidation, 2-rank compact smoke test | B2a | plan stamp aborts on mismatch; shared pairs require both endpoints active; compact MPI test passes | block MPI suite; `tests/block/compact_mpi`; `tests/block/plan_stamp`; landed |
 | `feat/geo-decompose` (B3) | fill-aware split (subtree lookahead), coverage assertion, layout record, owned-count budget | B0, B2a, B2b | bulk/thick footprint within budget; block cap respected; coverage holds; thin hard floor **not met**, handed to B5 | block tests; `block/decompose_coverage`; landed |
