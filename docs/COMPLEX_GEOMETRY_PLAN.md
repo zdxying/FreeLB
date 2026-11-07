@@ -76,17 +76,25 @@ The fixture is measured by `tests/feature/geo_stl`; owned fill is owned active /
   assignment of the same block table resumes (2->1, 1->2, 2->2). `feature/checkpoint_geometry`
   covers the header, the mismatch and a bit-identical restart; `block/checkpoint_geometry_mpi`
   covers two ranks. Format v1 files are rejected.
-- **Patch binding**: `flbbc::bindPatches` maps `PatchKind` to a task flag bit and ORs it into the
-  Domain cells the record maps to that patch; a kind without a mapping is counted, not skipped.
-  `[patch.*]` sections (entity/kind/box) let `tools/geometry_build` carry patches in `.flbgeo`.
-  `feature/patch_bc` builds that file, binds a Wall patch on an obstacle band (248 cells), checks
-  that exactly those cells get the flag, that task dispatch selects them, and that an unmapped
-  kind paints nothing.
+- **Patch binding**: `flbbc::bindPatches` maps `PatchKind` to a task flag and replaces the domain bit
+  (like the AABB-painted cases) on the boundary-layer cells the record maps to that patch; band
+  cells that do not touch a non-Domain cell are skipped, and a kind without a mapping is counted,
+  not silently dropped.  A per-entity override splits two patches of the same kind, and `skipFlag`
+  keeps e.g. a periodic face intact.  `[patch.*]` sections (entity/kind/box) let
+  `tools/geometry_build` carry patches in `.flbgeo`.  `feature/patch_bc` builds that file with two
+  Wall patches (246 and 116 band cells), checks that the override gives each its own flag and that
+  exactly the boundary cells are painted, and that an unmapped kind paints nothing.
 - **Example migration**: `examples/cavity3d` reads `cavity3d.flbgeo` (box domain plus an internal
   solid obstacle) instead of building the box in code; `[Mesh]` is validated against the file, the
   obstacle's Wall patch drives 12364 bounce-back cells, the moving lid stays AABB-driven because a
   domain-edge wall has no surface band, and checkpoint/restart uses the geometry identity.  A
   100-step run on the 100^3 grid and a restart from step 100 were exercised.
+- **Moving-wall example**: `examples/couette3d` is a channel periodic in x/y with two solid slabs;
+  both patches are Wall and the per-entity override gives the top slab the moving-wall task and the
+  bottom the static one.  The centreline profile after 2000 steps follows the Couette line (lattice
+  wall speed 0.002, values rise 0 -> 0.002 across the gap).  The x/y periodic face strip carries no
+  wall task because the periodic copy refreshes it, so the printed profile is the centreline, not a
+  plane average.
 - **Gates**: `make test` PASS 52 / FAIL 0 / SKIP 0 (CPU, MPI and CUDA); `make test-casegen` exits 0
   with 14 golden cases (PASS 14 / FAIL 0 / SKIP 0) and the generator unit tests;
   `tools/check_headers.sh` exits 0 (the one baseline `utils/cuda_device.h` entry is unchanged).

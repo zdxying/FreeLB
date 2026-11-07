@@ -54,15 +54,43 @@ struct PatchBindStats {
   // a patch whose kind has no flag in the map
   std::size_t unmappedPatches = 0;
   std::size_t unmappedCells = 0;
+  // band cells that do not touch a non-Domain cell: they belong to the narrow
+  // band but are not wall cells, so no BC flag is painted on them
+  std::size_t interiorCells = 0;
 };
 
+// A record cell is a boundary cell when at least one axis neighbour is not
+// Domain (solid, outside, or beyond the grid).  The narrow band is wider than
+// one cell, so a patch also contains cells that are not adjacent to the wall;
+// painting a wall task on those would put a wall inside the fluid.
+template <typename T>
+bool isBoundaryCell(const flbgeo::VoxelGeometry<T>& record, std::size_t id) {
+  const Vector<int, 3> loc = record.getLoc(id);
+  const int dims[3] = {record.getNx(), record.getNy(), record.getNz()};
+  for (int axis = 0; axis < 3; ++axis) {
+    for (int sign = -1; sign <= 1; sign += 2) {
+      Vector<int, 3> nloc = loc;
+      nloc[axis] += sign;
+      if (nloc[axis] < 0 || nloc[axis] >= dims[axis]) return true;
+      if (!record.isDomain(record.getIndex(nloc))) return true;
+    }
+  }
+  return false;
+}
+
 // OR the patch flags into every domain cell that the record maps to a patch
-// cell.  The field manager must still be in sync with the record (the same
-// geometry used by writeVoxelFlags); the mapping is by position, so halos are
-// painted too and only cells carrying domainFlag are touched.
+// cell.  `byEntity` (optional) overrides the kind mapping for one entity: two
+// Wall patches can then drive different tasks (e.g. a static and a moving
+// wall), which the kind alone cannot express.  The field manager must still be
+// in sync with the record (the same geometry used by writeVoxelFlags); the
+// mapping is by position, so halos are painted too and only cells carrying
+// domainFlag are touched.
 template <typename T, typename FieldM>
-PatchBindStats bindPatches(const flbgeo::VoxelGeometry<T>& record, FieldM& flags,
-                           const PatchFlagMap& map, std::uint8_t domainFlag) {
+PatchBindStats bindPatches(
+  const flbgeo::VoxelGeometry<T>& record, FieldM& flags,
+  const PatchFlagMap& map, std::uint8_t domainFlag,
+  const std::unordered_map<std::uint16_t, std::uint8_t>* byEntity = nullptr,
+  std::uint8_t skipFlag = 0) {
   PatchBindStats stats;
   std::unordered_map<std::size_t, std::uint8_t> bitByCell;  // record id -> bits
   for (std::size_t p = 0; p < record.getPatchCount(); ++p) {
@@ -87,13 +115,21 @@ PatchBindStats bindPatches(const flbgeo::VoxelGeometry<T>& record, FieldM& flags
         count = &stats.symmetry;
         break;
     }
+    if (byEntity != nullptr) {
+      const auto overrideIt = byEntity->find(patch.Entity);
+      if (overrideIt != byEntity->end()) bit = overrideIt->second;
+    }
     if (bit == 0) {
       ++stats.unmappedPatches;
       stats.unmappedCells += patch.Cells.size();
       continue;
     }
-    *count += patch.Cells.size();
     for (std::size_t id : patch.Cells) {
+      if (!isBoundaryCell(record, id)) {
+        ++stats.interiorCells;
+        continue;
+      }
+      ++(*count);
       std::uint8_t& bits = bitByCell[id];
       bits = static_cast<std::uint8_t>(bits | bit);
     }
@@ -107,7 +143,10 @@ PatchBindStats bindPatches(const flbgeo::VoxelGeometry<T>& record, FieldM& flags
     if (it == bitByCell.end()) return;
     const std::uint8_t flag = bf.getField(0)[id];
     if (!util::isFlag(flag, domainFlag)) return;
-    bf.SetField(id, static_cast<std::uint8_t>(flag | it->second));
+    if (skipFlag != 0 && util::isFlag(flag, skipFlag)) return;
+    // replace, not OR: a boundary flag is its own task key, as in the
+    // existing AABB-painted cases; skipFlag keeps e.g. a periodic face intact
+    bf.SetField(id, it->second);
   });
   return stats;
 }
