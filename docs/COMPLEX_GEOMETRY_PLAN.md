@@ -66,7 +66,17 @@ The fixture is measured by `tests/feature/geo_stl`; owned fill is owned active /
   brick is 0.51-0.77x but pays 1.4-3.3x seam traffic. Dense remains the default; B6a is deferred,
   with active-slot the first candidate if a case becomes memory-bound. The thin-duct floor stays
   red at 0.210; that is a block-shape limit, not a field-layout one.
-- **Gates**: `make test` PASS 49 / FAIL 0 / SKIP 0 (CPU, MPI and CUDA); `make test-casegen` exits 0
+- **B7a**: checkpoint format v2 stores the geometry identity next to the fields: grid, origin and
+  extent, voxel size, the per-cell entity array, every boundary patch and the record digest.
+  `writeWithGeometry` writes it; `readWithGeometry` and `checkCompatibleWithGeometry` validate it,
+  and a digest mismatch is a hard error. A snapshot that carries an identity cannot be resumed
+  through the record-less `read`/`checkCompatible`, so the old "trust the replay" path cannot
+  silently load a different geometry. The block mapping now compares the global block count and
+  each local block's presence instead of requiring one rank to own the whole table, so any rank
+  assignment of the same block table resumes (2->1, 1->2, 2->2). `feature/checkpoint_geometry`
+  covers the header, the mismatch and a bit-identical restart; `block/checkpoint_geometry_mpi`
+  covers two ranks. Format v1 files are rejected.
+- **Gates**: `make test` PASS 51 / FAIL 0 / SKIP 0 (CPU, MPI and CUDA); `make test-casegen` exits 0
   with 14 golden cases (PASS 14 / FAIL 0 / SKIP 0) and the generator unit tests;
   `tools/check_headers.sh` exits 0 (the one baseline `utils/cuda_device.h` entry is unchanged).
 
@@ -106,8 +116,10 @@ measured seam fraction, not only `(B+2)^3/B^3`, decides it.
 
 **Communication and IO.** Plans are derived data stamped per plan with the geometry generation; a
 mismatch aborts and the caller rebuilds. Sender and receiver apply the same pair mask; a size
-mismatch is a hard error. A block layout record makes decomposition reproducible. Checkpoint adds
-the geometry digest and active mask; only a same-block-table restart is promised.
+mismatch is a hard error. A block layout record makes decomposition reproducible. Checkpoint
+format v2 carries the geometry identity (grid, origin/extent, per-cell entity, patches and a record
+digest) next to the fields and validates it on restart; the active mask and policy tag are B7b.
+Only a same-block-table restart is promised, but any rank assignment of that table is allowed.
 
 ## 4. Branches
 
@@ -124,7 +136,7 @@ the geometry digest and active mask; only a same-block-table restart is promised
 | `feat/active-storage-cpu` (B6a) | policy chosen by B5: fields by slots/bricks, stream, collision, cell access; no free surface | B5, B3 | memory target met; no mixed dense/sparse; CPU checksums | `make test-cpu`; CUDA compile where available |
 | `feat/active-storage-physics` (B6b) | free surface, CA, statistics, writers, checkpoint consumers | B6a | free-surface and CA fixtures pass; memory report | `make test-cpu`; checkpoint tests |
 | `feat/active-cuda` (B6c) | device mirror and kernels for the chosen storage | B6b | full test suite and FP16 run green; CPU/GPU checksum | CUDA gate |
-| `feat/geo-io` (B7a/B7b) | B7a: checkpoint origin/entity/patch/digest, same block-table restart; B7b: active mask and policy tag | B7a: B1b, B3; B7b: B6a | different rank count restarts; digest mismatch rejected; mask round-trips | checkpoint tests; format-version approval |
+| `feat/geo-io` (B7a/B7b) | B7a: checkpoint geometry identity (grid/origin, per-cell entity, patches, digest), format v2, any rank assignment of the same block table; B7b: active mask and policy tag | B7a: B1b, B3; B7b: B6a | B7a: digest mismatch rejected, 2->1 / 1->2 / 2->2 restarts covered; B7b: mask round-trips | B7a: `feature/checkpoint_geometry`, `block/checkpoint_geometry_mpi`, checkpoint suite; implemented |
 
 B4 was merged from `feat/link-bc` and B3 from `feat/geo-decompose`. B4 needs B1a only: the link
 table reads the halo flags that `writeVoxelFlags` fills from the record, not the B2b seam plan. B5
@@ -150,7 +162,7 @@ that was the first input to B5.
    decomposition, and the surface-link boundary. B3 met bulk and thick; the thin-duct hard floor is
    not met.
 2. **B5 is complete**: `docs/STORAGE_COMPARE_PLAN.md` and `benchmarks/geo_storage`. Dense remains
-   the default and B6a is deferred. **B7a** is next and can follow B1b/B3.
+   the default and B6a is deferred. **B7a** is implemented on `feat/checkpoint-geometry`.
 3. **B6a, B6b, B6c** are deferred until a case is measured memory-bound or the thin fixture must
    meet its 0.25 floor; then active-slot is the first candidate. **B7b** follows B6a.
 4. B4's open refinements (moving-wall `q = 0.75`, patch-to-BC binding, duct fallback) are follow-ups
