@@ -186,8 +186,8 @@ that was the first input to B5.
    the default and B6a is deferred. **B7a has landed**; patch binding is on `feat/patch-bc`.
 3. **B6a, B6b, B6c** are deferred until a case is measured memory-bound or the thin fixture must
    meet its 0.25 floor; then active-slot is the first candidate. **B7b** follows B6a.
-4. B4's open refinements (moving-wall `q = 0.75`, patch-to-BC binding, duct fallback) are follow-ups
-   on `dev`, not new branches.
+4. B4's open refinements (moving-wall `q = 0.75`, the 925 no-cross fallbacks, host-only apply) are
+   follow-ups on `dev`, not new branches.
 
 ## 6. Rejected alternatives
 
