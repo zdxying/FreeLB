@@ -37,6 +37,7 @@
 #include "data_struct/Vector.h"
 #include "geometry/voxel_geometry.h"
 #include "lbm/lattice_set.h"
+#include "utils/util.h"
 
 namespace flbbc {
 
@@ -49,8 +50,10 @@ class InterpolatedBBManager {
 
   InterpolatedBBManager(BLOCKLATTICEMANAGER& lat, BLOCKFIELDMANAGER& flagFM,
                         const flbgeo::VoxelGeometry<T>& record,
-                        std::uint8_t voidflag = std::uint8_t{1})
-      : _lat(lat), _flagFM(flagFM), _record(record), _voidflag(voidflag) {
+                        std::uint8_t voidflag = std::uint8_t{1},
+                        std::uint8_t periodicFlag = std::uint8_t{0})
+      : _lat(lat), _flagFM(flagFM), _record(record), _voidflag(voidflag),
+        _periodicFlag(periodicFlag) {
     Build();
   }
 
@@ -107,26 +110,38 @@ class InterpolatedBBManager {
             const Vector<int, 3> loc{x, y, z};
             const std::size_t id = block.getIndex(loc);
             if (flag[id] == _voidflag) continue;
-            const std::size_t gid =
-              _record.findCellId(block.getVoxel(loc));
-            if (gid == flbgeo::kInvalidCell ||
-                !_record.hasSurfaceSample(gid)) {
+            // A periodic face is not a wall: the periodic manager refreshes
+            // those cells; the wall links at the face are supplied by the copy.
+            if (_periodicFlag != 0 && util::isFlag(flag[id], _periodicFlag)) {
               continue;
             }
-            const flbgeo::SurfaceSample<T>& sample =
-              _record.getSurfaceSample(gid);
+            const std::size_t gid =
+              _record.findCellId(block.getVoxel(loc));
+            const flbgeo::SurfaceSample<T>* sample = nullptr;
+            if (gid != flbgeo::kInvalidCell &&
+                _record.hasSurfaceSample(gid)) {
+              sample = &_record.getSurfaceSample(gid);
+            }
             // A closed STL may enclose the fluid (geo_stl) or a solid (a
             // sphere): signedDistance is negative inside the mesh and
             // evalSurfaceNormal points away from the fluid in the first case.
             // Normalise both to a positive wall distance and a normal that
             // points from the wall into the fluid.
-            const T wallDistance = std::abs(sample.Distance);
-            if (!(wallDistance > eps)) continue;
-            const bool fluidInside = sample.Distance < T(0);
-            const Vector<T, 3> nFluid =
-              fluidInside ? Vector<T, 3>{-sample.Normal[0], -sample.Normal[1],
-                                         -sample.Normal[2]}
-                          : sample.Normal;
+            T wallDistance = T(0);
+            Vector<T, 3> nFluid{};
+            if (sample != nullptr) {
+              wallDistance = std::abs(sample->Distance);
+              if (!(wallDistance > eps)) {
+                sample = nullptr;
+              } else {
+                const bool fluidInside = sample->Distance < T(0);
+                nFluid =
+                  fluidInside
+                    ? Vector<T, 3>{-sample->Normal[0], -sample->Normal[1],
+                                   -sample->Normal[2]}
+                    : sample->Normal;
+              }
+            }
             for (unsigned int k = 1; k < LatSet::q; ++k) {
               const auto c = latset::c<LatSet>(k);
               const Vector<int, 3> nloc{x + c[0], y + c[1], z + c[2]};
@@ -136,22 +151,24 @@ class InterpolatedBBManager {
               }
               const std::size_t nid = block.getIndex(nloc);
               if (flag[nid] != _voidflag) continue;
-              const T dot = nFluid[0] * T(c[0]) + nFluid[1] * T(c[1]) +
-                            nFluid[2] * T(c[2]);
               SurfaceLink<T> link;
               link.CellId = id;
               link.Direction = k;
-              link.Entity = sample.Entity;
-              T q = T(-1);
-              if (dot < -eps) {
-                q = wallDistance / (voxel * (-dot));
+              link.Entity = sample != nullptr ? sample->Entity : kNoEntity;
+              T q = T(0.5);
+              bool fallback = true;
+              if (sample != nullptr) {
+                const T dot = nFluid[0] * T(c[0]) + nFluid[1] * T(c[1]) +
+                              nFluid[2] * T(c[2]);
+                if (dot < -eps) {
+                  q = wallDistance / (voxel * (-dot));
+                  fallback = !(q > T(0) && q <= T(1));
+                }
               }
-              if (!(q > T(0) && q <= T(1))) {
-                q = T(0.5);
-                link.Fallback = true;
-              }
+              if (fallback) q = T(0.5);
               link.Fraction = q;
-              if (q < T(0.5)) {
+              link.Fallback = fallback;
+              if (!fallback && q < T(0.5)) {
                 const Vector<int, 3> back{x - c[0], y - c[1], z - c[2]};
                 const bool inside =
                   back[0] >= 0 && back[0] < nx && back[1] >= 0 &&
@@ -173,6 +190,7 @@ class InterpolatedBBManager {
   BLOCKFIELDMANAGER& _flagFM;
   const flbgeo::VoxelGeometry<T>& _record;
   std::uint8_t _voidflag;
+  std::uint8_t _periodicFlag;
   std::vector<std::vector<SurfaceLink<T>>> _links;
 };
 
