@@ -39,6 +39,8 @@
 #include "geometry/voxel_geometry.h"
 // boundary
 #include "boundary/boundary.h"
+// surface-link interpolated bounce-back (host-only manager)
+#include "boundary/link_bc.h"
 
 // io
 #include "io/vtkWriter.h"
