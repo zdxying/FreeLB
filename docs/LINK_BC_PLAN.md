@@ -65,53 +65,57 @@ rather than `getTotalOwnedCellNum`, whose non-root result is only fixed by the u
 
 Fractional-wall accuracy (`tests/feature/link_bc_accuracy`): a 16 x 16 x 8 channel periodic in
 x/y, with STL walls at q=0.25 (bottom) and q=0.75 (top) and a constant body force along x.
-The centreline u_x(z) compared with the normalised parabola has L2 = 0.0109 (threshold 0.06);
+The centreline u_x(z) compared with the normalised parabola has L2 = 0.0115 (threshold 0.06);
 the test also checks the two wall fractions and entities. This is an IBB wall-position baseline,
 not a curved-surface analytic.
 
 Moving-wall Couette (`tests/feature/link_bc_moving`): bottom entity 2 is static, top entity 3
 moves along x with Uw = 0.01.  The measured u_x(z) against the linear Couette profile has
-L2 = 0.0324 at 6000 steps (threshold 0.10), slope ratio 0.923.  This is a short-horizon baseline:
-extending the run to 96000/300000 steps drifts to 0.19/0.33 with the slope falling to 0.64/0.38,
-so the remaining error is a slow instability, not a converged wall term.
+L2 = 0.0600 at 6000 steps (threshold 0.10, slope ratio 0.933); the run converges rather than
+decaying: 48000 steps 0.0518, 150000 steps 0.0336 with slope 0.999, 300000 steps 0.0365.  The
+long-run mass is bounded (3240 -> 3099 at 150k, -4.4%; a slow copy leak remains, see §3).
 
 Curved-wall accuracy (`tests/feature/link_bc_curved`): Taylor-Couette between two concentric
 cylinders, inner r = 5 rotating as a rigid body (entity 2), outer r = 10 at rest (entity 3),
 periodic along z so the analytic profile has no end effects.  The two meshes are written as ASCII
 STL at run time; the caps sit outside the domain.  Against `v_theta(r) = A r + B/r` at the
-mid-plane: L2 = 0.0600 at 12000 steps (threshold 0.10), split as 0.0835 on the moving
-inner half and 0.0380 on the static outer half; 6000 and 12000 steps agree to 0.5%.  This is the
+mid-plane: L2 = 0.0605 at 12000 steps (threshold 0.10), split as 0.0839 on the moving
+inner half and 0.0386 on the static outer half; 6000 and 12000 steps agree to 0.5%.  This is the
 B4 curved-wall baseline and it also exercises position-dependent wall velocity on a curved surface.
 
 Periodic-face wall links: the link table keeps a periodic cell's wall links whose direction stays
 inside the domain (`periodicAxes`) and drops only the ones that leave it along a periodic axis.
 Previously both ends of a periodic pair were skipped, so the wall had no link on the whole face
 strip and the copy could not supply one that was never built.  The link counts rise (accuracy and
-moving 1960 -> 2432, curved 2144 -> 2976) and the numbers above improve over the pre-fix values
-(0.0118, 0.0948, 0.0746 / 0.0967 / 0.0561).
+moving 1960 -> 2432, curved 2144 -> 2976).  Together with the mass correction below, the plane,
+moving and curved L2 are 0.0115 / 0.0600 (converged 0.034) / 0.0605, against 0.0118 / 0.0948 /
+0.0746 before either change.
 
-Gates: `make test` PASS 45 / FAIL 0 / SKIP 0 on `dev` after the merge (includes `feature/link_bc`,
+IBB mass correction: the interpolated reflection changes the boundary cell's mass.  On a complete
+flat wall the symmetric links cancel; a strip truncated by a periodic face leaks, and the moving
+wall term adds to it.  Apply now removes the per-cell change with the zero-momentum mode
+(`f_k -= dM w_k`, `sum w = 1`, `sum w c = 0`), so momentum is untouched.  The moving run then
+converges instead of decaying (before the correction: 96000/300000 steps 0.19/0.33).
+
+Gates: `make test` PASS 52 / FAIL 0 / SKIP 0 on the branch (includes `feature/link_bc`,
 `feature/link_bc_accuracy`, `feature/link_bc_moving`, `feature/link_bc_curved`,
 `block/link_bc_seam` and the CUDA targets on the RTX 3060); `tools/check_headers.sh` exits 0 (the
 one baseline `utils/cuda_device.h` entry remains).
 
 ## 3. Open items
 
-- **Moving-wall accuracy.** The flat Couette L2 is 3.2% at the 6000-step baseline (was 9.5% before the
-  periodic-face wall links) and the curved inner half is 8.3%.  A long run does not settle: 96000 and
-  300000 steps drift to 19% and 33% with the slope falling to 0.64/0.38; the drift is mass, not a
-  wall-term coefficient (next item).
-- **Mass conservation at periodic wall strips.** The moving-wall term is mass-neutral only when the
-  link set is symmetric (`sum w (c.u_w) = 0`); a periodic-face cell's set is truncated, so the term
-  injects mass.  Measured on the moving test: mass 3240 -> 3734 at 48k and 4780 at 150k steps,
-  `rho_max` 1.75, and the profile decays.  Three remedies were measured and rejected: a per-cell
-  mass-neutral projection (mass stable, but it removes momentum too: L2 0.032 -> 0.162), a static
-  strip (leak down to +9% at 150k, L2 0.132 at 6k), and moving the periodic copy after the IBB
-  (6k 0.102, 48k 0.196).  The residual leak exists even with static walls (the body-force channel
-  gains 0.14% over 6k), so it is the IBB interpolation in a shear at a truncated link set, not only
-  the moving term.  A correct fix needs a mass- and momentum-conserving wall closure at truncated
-  sets (or a periodic-wall treatment that balances the mirror links); coefficient and order tweaks
-  do not work.
+- **Moving-wall accuracy.** The flat Couette L2 is 6.0% at the 6000-step baseline and 3.4% at 150k
+  steps (slope 0.999); the curved inner half is 8.4%.  The mass correction removed the long-run
+  decay, so the remaining short-horizon number is a startup transient rather than a wall term.
+- **Residual periodic-copy leak.** After the IBB correction the moving run loses 4.4% mass by 150k
+  steps, while the static body-force channel gains 2.9% by 150k.  The remaining drift is in the
+  periodic copy.  Two defects were identified: `getSendComm(BlockId)` returns the first send when a
+  block holds two pairs to the same block (the x and y faces), so three of the four comms pair with
+  the wrong cell list; and a corner cell belongs to two pairs, so its diagonal populations are
+  copied twice.  Matching the send by its direction set and removing the corner from the later pair
+  (128 -> 112 cells) is the intended structure, but it makes the x/y periodic tests diverge (NaN by
+  6000 steps), so the exchange semantics need a dedicated design: store the send index at Setup,
+  decide the corner policy, and cover the exchange with a unit test before changing the manager.
 - **Fallback rate.** 925/7160 duct links still fall back to the half-way position because the band
   normal does not cross the link.  A further 671 links with `q > 1` are now clamped to `q = 1`: the
   void neighbour proves the wall is before the link end, so the clamp is geometric rather than a

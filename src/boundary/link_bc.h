@@ -81,35 +81,60 @@ class InterpolatedBBManager {
   void Apply() {
     for (std::size_t ib = 0; ib < _links.size(); ++ib) {
       auto& blocklat = _lat.getBlockLat(static_cast<int>(ib));
-      for (const SurfaceLink<T>& link : _links[ib]) {
-        CELL cell(link.CellId, blocklat);
-        const unsigned int k = link.Direction;
-        const unsigned int opp = latset::opp<LatSet>(k);
-        const T q = link.Fraction;
-        T wall = T(0);
-        if (link.WallVelocity[0] != T(0) || link.WallVelocity[1] != T(0) ||
-            link.WallVelocity[2] != T(0)) {
-          const auto copp = latset::c<LatSet>(opp);
-          const T uc = link.WallVelocity[0] * T(copp[0]) +
-                       link.WallVelocity[1] * T(copp[1]) +
-                       link.WallVelocity[2] * T(copp[2]);
-          // The q=1/2 form is 2 w rho (c_opp.u_w) / cs^2, the same term as
-          // movingwall_bounceback.  The one-sided branch divides by q; the
-          // two-point branch keeps the factor 2.
-          const T scale = (q < T(0.5) && !link.Thin) ? T(2) : (T(1) / q);
-          wall = scale * LatSet::InvCs2 * latset::w<LatSet>(opp) *
-                 cell.template get<GenericRho>() * uc;
+      const auto& links = _links[ib];
+      // Links of one cell are contiguous (Build emits them cell by cell).
+      std::size_t i = 0;
+      while (i < links.size()) {
+        const std::size_t cellId = links[i].CellId;
+        std::size_t end = i;
+        while (end < links.size() && links[end].CellId == cellId) ++end;
+        CELL cell(cellId, blocklat);
+        T massError = T(0);
+        for (std::size_t j = i; j < end; ++j) {
+          const SurfaceLink<T>& link = links[j];
+          const unsigned int k = link.Direction;
+          const unsigned int opp = latset::opp<LatSet>(k);
+          const T q = link.Fraction;
+          T wall = T(0);
+          if (link.WallVelocity[0] != T(0) || link.WallVelocity[1] != T(0) ||
+              link.WallVelocity[2] != T(0)) {
+            const auto copp = latset::c<LatSet>(opp);
+            const T uc = link.WallVelocity[0] * T(copp[0]) +
+                         link.WallVelocity[1] * T(copp[1]) +
+                         link.WallVelocity[2] * T(copp[2]);
+            // The q=1/2 form is 2 w rho (c_opp.u_w) / cs^2, the same term as
+            // movingwall_bounceback.  The one-sided branch divides by q; the
+            // two-point branch keeps the factor 2.
+            const T scale = (q < T(0.5) && !link.Thin) ? T(2) : (T(1) / q);
+            wall = scale * LatSet::InvCs2 * latset::w<LatSet>(opp) *
+                   cell.template get<GenericRho>() * uc;
+          }
+          const T old = cell[opp];
+          const T fk = cell.getPrevious(k);
+          if (q < T(0.5) && !link.Thin) {
+            CELL back = cell.getNeighbor(opp);
+            const T fk2 = back.getPrevious(k);
+            cell[opp] = T(2) * q * fk + (T(1) - T(2) * q) * fk2 + wall;
+          } else {
+            const T fopp = cell.getPrevious(opp);
+            cell[opp] = fk / (T(2) * q) +
+                        (T(2) * q - T(1)) / (T(2) * q) * fopp + wall;
+          }
+          massError += cell[opp] - old;
         }
-        const T fk = cell.getPrevious(k);
-        if (q < T(0.5) && !link.Thin) {
-          CELL back = cell.getNeighbor(opp);
-          const T fk2 = back.getPrevious(k);
-          cell[opp] = T(2) * q * fk + (T(1) - T(2) * q) * fk2 + wall;
-        } else {
-          const T fopp = cell.getPrevious(opp);
-          cell[opp] = fk / (T(2) * q) +
-                      (T(2) * q - T(1)) / (T(2) * q) * fopp + wall;
+        // The interpolated reflection replaces a population and, for a moving
+        // wall, adds a term.  On a complete flat wall the per-cell change
+        // cancels between the symmetric links; a strip truncated by a periodic
+        // face leaves a net mass change that accumulates over the run.  w_k is
+        // the zero-momentum mode (sum w = 1, sum w c = 0), so removing the
+        // change from every direction conserves mass without touching
+        // momentum.
+        if (massError != T(0)) {
+          for (unsigned int k = 0; k < LatSet::q; ++k) {
+            cell[k] -= massError * latset::w<LatSet>(k);
+          }
         }
+        i = end;
       }
     }
   }

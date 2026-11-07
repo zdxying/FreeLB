@@ -170,14 +170,14 @@ is a spike: its memo and benchmark are on `dev`, no storage code is merged. B7 d
 cross-decomposition restart; that is a separate cell-coordinate remap. Every MPI gate also needs
 one explicit `mpirun` run in the runner's form; CUDA is not a gate before B6c.
 
-B4 landed with three recorded gaps: the moving-wall term is 3.2% L2 in the flat Couette fixture at
-its 6000-step baseline (a long run drifts, so this is not a converged steady value) and 8.3% on the
-curved inner half; 925 of 7160 duct links fall back to the half-way position (a further 671 with
-`q > 1` are clamped to the link end, down from 1596); and the apply path is host only. Patch binding
+B4 landed with three recorded gaps: the moving-wall term is 6.0% L2 in the flat Couette fixture at
+its 6000-step baseline, converging to 3.4% at 150k steps after the per-cell IBB mass correction
+(before it the run decayed), and 8.4% on the curved inner half; 925 of 7160 duct links fall back to
+the half-way position (a further 671 with `q > 1` are clamped to the link end, down from 1596); and
+the apply path is host only. Patch binding
 closed the fourth gap: a patch kind now paints the task flag, and `[patch.*]` carries the patch
-through the `.geo` recipe. Curved-wall accuracy is 6.0% L2 against Taylor-Couette after the
-periodic-face wall links (was 7.5%), and the two-rank seam reproduces the single-block link count
-and mass.
+through the `.geo` recipe. Curved-wall accuracy is 6.05% L2 (was 7.5%) and the two-rank seam
+reproduces the single-block link count and mass.
 
 B1a was merged from `feat/voxel-entity`. The StlReader repair, the mask adapter, B1b,
 `geometry_build`, and the casegen changes were committed directly on `dev`; the `feat/voxel-io` row
