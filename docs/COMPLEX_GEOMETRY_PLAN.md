@@ -1,6 +1,6 @@
 # Complex-geometry support: branch plan
 
-Status: B0–B1b, B3 and B4 landed; B5 storage spike complete with dense as the default and B6a deferred (2026-11-07) | Updated: 2026-11-07 | Target: split complex-geometry support into independently mergeable feature branches
+Status: B0–B1b, B3, B4, the B5 storage memo, the B7a checkpoint identity and the patch binding are landed (2026-11-07); B6a–c and B7b remain deferred | Updated: 2026-11-07 | Target: split complex-geometry support into independently mergeable feature branches
 
 > Exit condition: a complex-geometry case runs from a repository geometry file with measured fill ratio,
 > entity-bound boundary conditions, link-accurate walls, and an agreed memory budget; every non-spike
@@ -76,7 +76,13 @@ The fixture is measured by `tests/feature/geo_stl`; owned fill is owned active /
   assignment of the same block table resumes (2->1, 1->2, 2->2). `feature/checkpoint_geometry`
   covers the header, the mismatch and a bit-identical restart; `block/checkpoint_geometry_mpi`
   covers two ranks. Format v1 files are rejected.
-- **Gates**: `make test` PASS 51 / FAIL 0 / SKIP 0 (CPU, MPI and CUDA); `make test-casegen` exits 0
+- **Patch binding**: `flbbc::bindPatches` maps `PatchKind` to a task flag bit and ORs it into the
+  Domain cells the record maps to that patch; a kind without a mapping is counted, not skipped.
+  `[patch.*]` sections (entity/kind/box) let `tools/geometry_build` carry patches in `.flbgeo`.
+  `feature/patch_bc` builds that file, binds a Wall patch on an obstacle band (248 cells), checks
+  that exactly those cells get the flag, that task dispatch selects them, and that an unmapped
+  kind paints nothing.
+- **Gates**: `make test` PASS 52 / FAIL 0 / SKIP 0 (CPU, MPI and CUDA); `make test-casegen` exits 0
   with 14 golden cases (PASS 14 / FAIL 0 / SKIP 0) and the generator unit tests;
   `tools/check_headers.sh` exits 0 (the one baseline `utils/cuda_device.h` entry is unchanged).
 
@@ -89,8 +95,9 @@ Existing `examples/` still build masks through the helper flag path; example mig
 material, and boundary patches. Patches overlay cells and never change occupancy. A narrow band
 stores signed distance and normal near the surface. The builder lives in the IO layer because it
 consumes `StlReader`; the record itself has no IO dependency. It accepts several STLs and
-primitives and validates closure. Minimum wall thickness is not checked yet; patches are not bound
-to tasks or boundary conditions yet, while B4 binds entities to the link wall velocity.
+primitives and validates closure. Minimum wall thickness is not checked yet. Patches drive the
+task/BC flags through `flbbc::bindPatches` (kind -> flag bit, unmapped kinds are counted), entities
+drive the link wall velocity, and `[patch.*]` sections make the `.geo` recipe carry both.
 
 **File format.** FLBGEO v1 is the decided primary format: one versioned, self-contained binary
 carrying grid/domain, role/entity/material, patches, the narrow band, the build recipe, and a
@@ -136,7 +143,7 @@ Only a same-block-table restart is promised, but any rank assignment of that tab
 | `feat/active-storage-cpu` (B6a) | policy chosen by B5: fields by slots/bricks, stream, collision, cell access; no free surface | B5, B3 | memory target met; no mixed dense/sparse; CPU checksums | `make test-cpu`; CUDA compile where available |
 | `feat/active-storage-physics` (B6b) | free surface, CA, statistics, writers, checkpoint consumers | B6a | free-surface and CA fixtures pass; memory report | `make test-cpu`; checkpoint tests |
 | `feat/active-cuda` (B6c) | device mirror and kernels for the chosen storage | B6b | full test suite and FP16 run green; CPU/GPU checksum | CUDA gate |
-| `feat/geo-io` (B7a/B7b) | B7a: checkpoint geometry identity (grid/origin, per-cell entity, patches, digest), format v2, any rank assignment of the same block table; B7b: active mask and policy tag | B7a: B1b, B3; B7b: B6a | B7a: digest mismatch rejected, 2->1 / 1->2 / 2->2 restarts covered; B7b: mask round-trips | B7a: `feature/checkpoint_geometry`, `block/checkpoint_geometry_mpi`, checkpoint suite; implemented |
+| `feat/geo-io` (B7a/B7b) | B7a: checkpoint geometry identity (grid/origin, per-cell entity, patches, digest), format v2, any rank assignment of the same block table; B7b: active mask and policy tag | B7a: B1b, B3; B7b: B6a | B7a: digest mismatch rejected, 2->1 / 1->2 / 2->2 restarts covered; B7b: mask round-trips | B7a: `feature/checkpoint_geometry`, `block/checkpoint_geometry_mpi`, checkpoint suite; landed |
 
 B4 was merged from `feat/link-bc` and B3 from `feat/geo-decompose`. B4 needs B1a only: the link
 table reads the halo flags that `writeVoxelFlags` fills from the record, not the B2b seam plan. B5
@@ -144,10 +151,10 @@ is a spike: its memo and benchmark are on `dev`, no storage code is merged. B7 d
 cross-decomposition restart; that is a separate cell-coordinate remap. Every MPI gate also needs
 one explicit `mpirun` run in the runner's form; CUDA is not a gate before B6c.
 
-B4 landed with four recorded gaps: the moving-wall term is 9.5% L2 in the flat Couette fixture and
-9.7% on the curved inner half (the `q = 0.75` one-sided link); patches still do not drive tasks or
-boundary conditions; 1596 of 7160 duct links fall back to the half-way position; and the apply path
-is host only. Curved-wall accuracy is 7.5% L2 against Taylor-Couette, and the two-rank seam
+B4 landed with three recorded gaps: the moving-wall term is 9.5% L2 in the flat Couette fixture and
+9.7% on the curved inner half (the `q = 0.75` one-sided link); 1596 of 7160 duct links fall back to
+the half-way position; and the apply path is host only. Patch binding closed the fourth gap: a
+patch kind now paints the task flag, and `[patch.*]` carries the patch through the `.geo` recipe. Curved-wall accuracy is 7.5% L2 against Taylor-Couette, and the two-rank seam
 reproduces the single-block link count and mass.
 
 B1a was merged from `feat/voxel-entity`. The StlReader repair, the mask adapter, B1b,
@@ -162,7 +169,7 @@ that was the first input to B5.
    decomposition, and the surface-link boundary. B3 met bulk and thick; the thin-duct hard floor is
    not met.
 2. **B5 is complete**: `docs/STORAGE_COMPARE_PLAN.md` and `benchmarks/geo_storage`. Dense remains
-   the default and B6a is deferred. **B7a** is implemented on `feat/checkpoint-geometry`.
+   the default and B6a is deferred. **B7a has landed**; patch binding is on `feat/patch-bc`.
 3. **B6a, B6b, B6c** are deferred until a case is measured memory-bound or the thin fixture must
    meet its 0.25 floor; then active-slot is the first candidate. **B7b** follows B6a.
 4. B4's open refinements (moving-wall `q = 0.75`, patch-to-BC binding, duct fallback) are follow-ups
