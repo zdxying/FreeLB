@@ -21,8 +21,10 @@ Target: replace staircase reflection with a surface-link boundary
   `q` is clamped to `1/2` when the node behind is outside the block or void, or when the band
   normal does not define a crossing. `Fallback` and `Thin` stay on the link for diagnostics.
   A boundary cell with no band sample (a domain-edge wall) gets a half-way link instead of being
-  skipped. A cell on a periodic face is skipped by the link table; the periodic manager refreshes
-  it, so the face is not treated as a wall.
+  skipped. A cell on a periodic face keeps the links whose direction stays inside the domain and
+  drops the ones that leave it along a periodic axis (`periodicAxes`); the periodic copy owns the
+  latter. Skipping the whole cell used to drop the wall links on the face strip, because both ends
+  of a periodic pair were skipped and the copy cannot supply a link that was never built.
 - The manager is host-only and runs after streaming: it reads the pre-stream populations
   (`getPrevious`) and writes the opposite population of the wall-adjacent cell, so the next
   collision or communication sees the wall value. The CUDA path keeps the existing staircase
@@ -63,22 +65,30 @@ rather than `getTotalOwnedCellNum`, whose non-root result is only fixed by the u
 
 Fractional-wall accuracy (`tests/feature/link_bc_accuracy`): a 16 x 16 x 8 channel periodic in
 x/y, with STL walls at q=0.25 (bottom) and q=0.75 (top) and a constant body force along x.
-The centreline u_x(z) compared with the normalised parabola has L2 = 0.0118 (threshold 0.06);
+The centreline u_x(z) compared with the normalised parabola has L2 = 0.0109 (threshold 0.06);
 the test also checks the two wall fractions and entities. This is an IBB wall-position baseline,
 not a curved-surface analytic.
 
 Moving-wall Couette (`tests/feature/link_bc_moving`): bottom entity 2 is static, top entity 3
 moves along x with Uw = 0.01.  The measured u_x(z) against the linear Couette profile has
-L2 = 0.0948 (threshold 0.10); the top q=0.75 one-sided branch is the weak part of the moving term.
+L2 = 0.0324 at 6000 steps (threshold 0.10), slope ratio 0.923.  This is a short-horizon baseline:
+extending the run to 96000/300000 steps drifts to 0.19/0.33 with the slope falling to 0.64/0.38,
+so the remaining error is a slow instability, not a converged wall term.
 
 Curved-wall accuracy (`tests/feature/link_bc_curved`): Taylor-Couette between two concentric
 cylinders, inner r = 5 rotating as a rigid body (entity 2), outer r = 10 at rest (entity 3),
 periodic along z so the analytic profile has no end effects.  The two meshes are written as ASCII
 STL at run time; the caps sit outside the domain.  Against `v_theta(r) = A r + B/r` at the
-mid-plane: L2 = 0.0745 relative to the wall speed (threshold 0.10), split as 0.0967 on the moving
-inner half and 0.0560 on the static outer half.  6000 and 12000 steps agree to 1e-4, so the
-profile is converged.  This is the B4 curved-wall baseline and it also exercises
-position-dependent wall velocity on a curved surface.
+mid-plane: L2 = 0.0600 at 12000 steps (threshold 0.10), split as 0.0835 on the moving
+inner half and 0.0380 on the static outer half; 6000 and 12000 steps agree to 0.5%.  This is the
+B4 curved-wall baseline and it also exercises position-dependent wall velocity on a curved surface.
+
+Periodic-face wall links: the link table keeps a periodic cell's wall links whose direction stays
+inside the domain (`periodicAxes`) and drops only the ones that leave it along a periodic axis.
+Previously both ends of a periodic pair were skipped, so the wall had no link on the whole face
+strip and the copy could not supply one that was never built.  The link counts rise (accuracy and
+moving 1960 -> 2432, curved 2144 -> 2976) and the numbers above improve over the pre-fix values
+(0.0118, 0.0948, 0.0746 / 0.0967 / 0.0561).
 
 Gates: `make test` PASS 45 / FAIL 0 / SKIP 0 on `dev` after the merge (includes `feature/link_bc`,
 `feature/link_bc_accuracy`, `feature/link_bc_moving`, `feature/link_bc_curved`,
@@ -87,11 +97,21 @@ one baseline `utils/cuda_device.h` entry remains).
 
 ## 3. Open items
 
-- **Moving-wall accuracy.** The flat Couette L2 is 9.5% and the curved inner half is 9.7%.  A
-  least-squares fit over the moving test's profile gives a uniform slope deficit of 0.921 (the
-  profile stays linear; the error is not a near-wall kink), and the three coefficient variants tried
-  earlier were worse, so no scheme change is made.  Revisit with a finer wall-normal resolution or a
-  second-order wall-velocity closure.
+- **Moving-wall accuracy.** The flat Couette L2 is 3.2% at the 6000-step baseline (was 9.5% before the
+  periodic-face wall links) and the curved inner half is 8.3%.  A long run does not settle: 96000 and
+  300000 steps drift to 19% and 33% with the slope falling to 0.64/0.38; the drift is mass, not a
+  wall-term coefficient (next item).
+- **Mass conservation at periodic wall strips.** The moving-wall term is mass-neutral only when the
+  link set is symmetric (`sum w (c.u_w) = 0`); a periodic-face cell's set is truncated, so the term
+  injects mass.  Measured on the moving test: mass 3240 -> 3734 at 48k and 4780 at 150k steps,
+  `rho_max` 1.75, and the profile decays.  Three remedies were measured and rejected: a per-cell
+  mass-neutral projection (mass stable, but it removes momentum too: L2 0.032 -> 0.162), a static
+  strip (leak down to +9% at 150k, L2 0.132 at 6k), and moving the periodic copy after the IBB
+  (6k 0.102, 48k 0.196).  The residual leak exists even with static walls (the body-force channel
+  gains 0.14% over 6k), so it is the IBB interpolation in a shear at a truncated link set, not only
+  the moving term.  A correct fix needs a mass- and momentum-conserving wall closure at truncated
+  sets (or a periodic-wall treatment that balances the mirror links); coefficient and order tweaks
+  do not work.
 - **Fallback rate.** 925/7160 duct links still fall back to the half-way position because the band
   normal does not cross the link.  A further 671 links with `q > 1` are now clamped to `q = 1`: the
   void neighbour proves the wall is before the link end, so the clamp is geometric rather than a

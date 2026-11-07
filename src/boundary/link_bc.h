@@ -61,16 +61,20 @@ class InterpolatedBBManager {
   using CELL = typename BLOCKLATTICEMANAGER::CellType;
   using GenericRho = typename CELL::GenericRho;
 
+  // periodicAxes: bit 0 = x, 1 = y, 2 = z.  A periodic cell keeps the links
+  // that do not leave the domain along one of these axes; links across the
+  // periodic face are left to the copy.  0 keeps the old whole-cell skip.
   InterpolatedBBManager(
     BLOCKLATTICEMANAGER& lat, BLOCKFIELDMANAGER& flagFM,
     const flbgeo::VoxelGeometry<T>& record,
     std::uint8_t voidflag = std::uint8_t{1},
     std::uint8_t periodicFlag = std::uint8_t{0},
     const std::unordered_map<std::uint16_t, Vector<T, 3>>* wallVelocities = nullptr,
-    const std::unordered_map<std::uint16_t, WallMotion<T>>* wallMotions = nullptr)
+    const std::unordered_map<std::uint16_t, WallMotion<T>>* wallMotions = nullptr,
+    std::uint8_t periodicAxes = std::uint8_t{0})
       : _lat(lat), _flagFM(flagFM), _record(record), _voidflag(voidflag),
         _periodicFlag(periodicFlag), _wallVelocities(wallVelocities),
-        _wallMotions(wallMotions) {
+        _wallMotions(wallMotions), _periodicAxes(periodicAxes) {
     Build();
   }
 
@@ -149,11 +153,14 @@ class InterpolatedBBManager {
             const Vector<int, 3> loc{x, y, z};
             const std::size_t id = block.getIndex(loc);
             if (flag[id] == _voidflag) continue;
-            // A periodic face is not a wall: the periodic manager refreshes
-            // those cells; the wall links at the face are supplied by the copy.
-            if (_periodicFlag != 0 && util::isFlag(flag[id], _periodicFlag)) {
-              continue;
-            }
+            // A periodic face is refreshed by the periodic manager, so a link
+            // that would leave the domain across that face is skipped.  The
+            // other directions stay: a wall that touches a periodic face still
+            // needs its wall link on that face column, and the copy alone
+            // cannot supply a link that was never built.
+            const bool periodic =
+              _periodicFlag != 0 && util::isFlag(flag[id], _periodicFlag);
+            if (periodic && _periodicAxes == 0) continue;  // legacy whole-cell skip
             const Vector<T, 3> pos = block.getVoxel(loc);
             const std::size_t gid = _record.findCellId(pos);
             const flbgeo::SurfaceSample<T>* sample = nullptr;
@@ -190,6 +197,21 @@ class InterpolatedBBManager {
               }
               const std::size_t nid = block.getIndex(nloc);
               if (flag[nid] != _voidflag) continue;
+              if (periodic) {
+                const Vector<T, 3> npos = block.getVoxel(nloc);
+                const auto& dmin = _record.getDomain().getMin();
+                const auto& dmax = _record.getDomain().getMax();
+                bool leavesPeriodic = false;
+                for (int axis = 0; axis < 3; ++axis) {
+                  if ((_periodicAxes & std::uint8_t(1u << axis)) == 0) continue;
+                  if (npos[axis] < dmin[axis] || npos[axis] >= dmax[axis]) {
+                    leavesPeriodic = true;
+                    break;
+                  }
+                }
+                // This direction crosses a periodic face; the copy owns it.
+                if (leavesPeriodic) continue;
+              }
               SurfaceLink<T> link;
               link.CellId = id;
               link.Direction = k;
@@ -267,6 +289,7 @@ class InterpolatedBBManager {
   std::uint8_t _periodicFlag;
   const std::unordered_map<std::uint16_t, Vector<T, 3>>* _wallVelocities;
   const std::unordered_map<std::uint16_t, WallMotion<T>>* _wallMotions;
+  std::uint8_t _periodicAxes = 0;
   std::size_t _fallbackNoSample = 0;
   std::size_t _fallbackNoCross = 0;
   std::size_t _fallbackOutOfRange = 0;

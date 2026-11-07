@@ -104,8 +104,9 @@ int main() {
   flbgeo::writeVoxelFlags(record, flagFM, BulkFlag, VoidFlag);
 
   // Periodic x/y faces.  The face layer is painted with both the fluid and the
-  // periodic bit; the link table skips those cells and the periodic manager
-  // refreshes them.
+  // periodic bit; the link table keeps a face cell's wall links that stay
+  // inside the domain and leaves the ones that cross the periodic axis to the
+  // periodic copy.
   const AABB<T, 3> left(Vector<T, 3>{T(0), T(0), ZDomain0},
                         Vector<T, 3>{T(1), T(Ny), ZDomain1});
   const AABB<T, 3> right(Vector<T, 3>{T(Nx - 1), T(0), ZDomain0},
@@ -139,7 +140,8 @@ int main() {
   NS_Peri.Setup(bottom, NbrDirection::YN, top, NbrDirection::YP);
 
   flbbc::InterpolatedBBManager<decltype(NSLattice), decltype(flagFM)> ibb(
-    NSLattice, flagFM, record, VoidFlag, PeriodicFlag);
+    NSLattice, flagFM, record, VoidFlag, PeriodicFlag, nullptr, nullptr,
+    std::uint8_t{3});
   CHECK(ibb.getLinkCount() > 0);
 
   const auto& block = geo.getBlock(0);

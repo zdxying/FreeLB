@@ -22,6 +22,8 @@
 // B4 moving-wall baseline: Couette flow in the same periodic channel as
 // link_bc_accuracy.  The bottom wall (entity 2) is static, the top wall
 // (entity 3) moves along x with Uw; the analytic profile is linear in z.
+// The 6000-step comparison is a short-horizon baseline: the moving-wall
+// scheme still drifts at very long times, so this is not a converged value.
 
 #include <algorithm>
 #include <array>
@@ -129,7 +131,8 @@ int main() {
   std::unordered_map<std::uint16_t, Vector<T, 3>> wallVelocities;
   wallVelocities.emplace(std::uint16_t{3}, Vector<T, 3>{Uw, T(0), T(0)});
   flbbc::InterpolatedBBManager<decltype(NSLattice), decltype(flagFM)> ibb(
-    NSLattice, flagFM, record, VoidFlag, PeriodicFlag, &wallVelocities);
+    NSLattice, flagFM, record, VoidFlag, PeriodicFlag, &wallVelocities, nullptr,
+    std::uint8_t{3});
   CHECK(ibb.getLinkCount() > 0);
 
   const auto& block = geo.getBlock(0);
