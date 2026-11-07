@@ -60,8 +60,8 @@ Existing `examples/` still build masks through the helper flag path; example mig
 material, and boundary patches. Patches overlay cells and never change occupancy. A narrow band
 stores signed distance and normal near the surface. The builder lives in the IO layer because it
 consumes `StlReader`; the record itself has no IO dependency. It accepts several STLs and
-primitives and validates closure. Minimum wall thickness is not checked yet; patches and entities
-are not bound to tasks or boundary conditions until B4.
+primitives and validates closure. Minimum wall thickness is not checked yet; patches are not bound
+to tasks or boundary conditions yet, while B4 binds entities to the link wall velocity.
 
 **File format.** FLBGEO v1 is the decided primary format: one versioned, self-contained binary
 carrying grid/domain, role/entity/material, patches, the narrow band, the build recipe, and a
@@ -100,16 +100,23 @@ the geometry digest and active mask; only a same-block-table restart is promised
 | `feat/active-index` (B2a) | owned/active counts, inverse map, owned metrics, derived-state invalidation | B0 | owned/active metrics and pointer-table invalidation covered by tests | `make test-cpu`; `feature/brick_seam`; landed |
 | `feat/active-comm` (B2b) | joint shared pair mask, per-plan generation stamp, `InitVoxelMap` invalidation, 2-rank compact smoke test | B2a | plan stamp aborts on mismatch; shared pairs require both endpoints active; compact MPI test passes | block MPI suite; `tests/block/compact_mpi`; `tests/block/plan_stamp`; landed |
 | `feat/geo-decompose` (B3) | fill-aware split/merge, owned-count load balance, coverage assertion, layout record | B0, B2a, B2b | dense footprint within budget; block cap respected; coverage holds | block tests, checksums, MPI scaling |
-| `feat/link-bc` (B4) | surface links, interpolated bounce-back, thin/corner, moving wall | B1a; B2b for seam-crossing links | curved-wall accuracy; thin-wall mass conservation; seam fixture; CUDA scope stated | `make test`; new link-BC baseline |
+| `feat/link-bc` (B4) | surface links, interpolated bounce-back, thin/corner, moving wall (constant and rigid rotation) | B1a | curved-wall accuracy; thin-wall mass conservation; seam fixture on one and two ranks; CUDA scope stated | `make test`; `feature/link_bc*`, `block/link_bc_seam`; landed |
 | `spike/storage-compare` (B5) | time-boxed comparison of the current block decomposition, dense, active-slot, and brick layouts; seam copy vs row-base redirect; thin and thick fixtures | B1a, B2b, B3 | memo with resident bytes, MLUPS, seam bytes/step, communication, and complexity; one policy chosen, including "dense remains the default, B6a deferred" | review only |
 | `feat/active-storage-cpu` (B6a) | policy chosen by B5: fields by slots/bricks, stream, collision, cell access; no free surface | B5, B3 | memory target met; no mixed dense/sparse; CPU checksums | `make test-cpu`; CUDA compile where available |
 | `feat/active-storage-physics` (B6b) | free surface, CA, statistics, writers, checkpoint consumers | B6a | free-surface and CA fixtures pass; memory report | `make test-cpu`; checkpoint tests |
 | `feat/active-cuda` (B6c) | device mirror and kernels for the chosen storage | B6b | full test suite and FP16 run green; CPU/GPU checksum | CUDA gate |
 | `feat/geo-io` (B7a/B7b) | B7a: checkpoint origin/entity/patch/digest, same block-table restart; B7b: active mask and policy tag | B7a: B1b, B3; B7b: B6a | different rank count restarts; digest mismatch rejected; mask round-trips | checkpoint tests; format-version approval |
 
-B5 is not merged. B7 does not promise cross-decomposition restart; that is a separate cell-coordinate
-remap. Every MPI gate also needs one explicit `mpirun` run in the runner's form; CUDA is not a gate
-before B6c.
+B4 was merged from `feat/link-bc`. It needs B1a only: the link table reads the halo flags that
+`writeVoxelFlags` fills from the record, not the B2b seam plan. B3 and B5 are not merged. B7 does
+not promise cross-decomposition restart; that is a separate cell-coordinate remap. Every MPI gate
+also needs one explicit `mpirun` run in the runner's form; CUDA is not a gate before B6c.
+
+B4 landed with four recorded gaps: the moving-wall term is 9.5% L2 in the flat Couette fixture and
+9.7% on the curved inner half (the `q = 0.75` one-sided link); patches still do not drive tasks or
+boundary conditions; 1596 of 7160 duct links fall back to the half-way position; and the apply path
+is host only. Curved-wall accuracy is 7.5% L2 against Taylor-Couette, and the two-rank seam
+reproduces the single-block link count and mass.
 
 B1a was merged from `feat/voxel-entity`. The StlReader repair, the mask adapter, B1b,
 `geometry_build`, and the casegen changes were committed directly on `dev`; the `feat/voxel-io` row
@@ -117,9 +124,9 @@ names the planned scope, not an existing branch.
 
 ## 5. Sequencing
 
-1. **B0, B2a, B2b, B1a, B1b** have landed: fixture, owned index, per-plan stamping, shared pair mask,
-   voxel record/builder, and the FLBGEO path through casegen.
-2. **B3** is next. **B4** follows B1a and uses B2b for seam-crossing links. **B7a** can follow B1b/B3.
+1. **B0, B2a, B2b, B1a, B1b, B4** have landed: fixture, owned index, per-plan stamping, shared pair
+   mask, voxel record/builder, the FLBGEO path through casegen, and the surface-link boundary.
+2. **B3** is next. **B7a** can follow B1b/B3.
 3. **B5** after B3, with the memory budget and brick parameters fixed beforehand.
 4. **B6a, B6b, B6c** after the chosen policy; **B7b** follows B6a.
 
