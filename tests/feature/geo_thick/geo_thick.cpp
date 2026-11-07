@@ -26,6 +26,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
+#include <vector>
 
 #include "freelb.h"
 #include "freelb.hh"
@@ -43,6 +44,38 @@ constexpr std::uint8_t BulkFlag = std::uint8_t(2);
 
 std::size_t cell(const flbgeo::VoxelGeometry<T>& geo, int x, int y, int z) {
   return geo.getIndex(Vector<int, 3>{x, y, z});
+}
+
+struct DecompResult {
+  std::size_t blocks{};
+  std::size_t allocated{};
+  std::size_t owned{};
+  double fill{};
+};
+
+// Start from a uniform table and let the fill-aware split tighten it.  Rebuilt
+// from the record on every call so the table does not depend on call order.
+DecompResult measureDecomp(const flbgeo::VoxelGeometry<T>& geometry, int bx,
+                           int by, int bz, int maxBlocks) {
+  BlockGeometryHelper3D<T> helper(
+    geometry.getNx(), geometry.getNy(), geometry.getNz(), geometry.getDomain(),
+    geometry.getVoxelSize(), 8, 1, 0, false);
+  helper.getFlagField().Init(geometry, BulkFlag, VoidFlag);
+  helper.CreateBlocks(bx, by, bz);
+  helper.FillAwareDecomposition(maxBlocks, T(0), false);
+  helper.LoadBalancing(1);
+
+  BlockGeometry3D<T> blockgeo(helper);
+  BlockFieldManager<FLAG, T, 3> flagFM(blockgeo, VoidFlag);
+  flbgeo::writeVoxelFlags(geometry, flagFM, BulkFlag, VoidFlag);
+  blockgeo.InitVoxelMap(flagFM, VoidFlag);
+
+  DecompResult result;
+  result.blocks = blockgeo.getBlockNum();
+  result.allocated = blockgeo.getTotalCellNum();
+  result.owned = blockgeo.getTotalOwnedCellNum(flagFM, VoidFlag);
+  result.fill = result.allocated ? static_cast<double>(result.owned) / result.allocated : 0.;
+  return result;
 }
 
 }  // namespace
@@ -108,6 +141,20 @@ int main() {
   CHECK_EQ(active, fluid);
   CHECK(owned > 0);
   CHECK(ownedFill > 0.70);
+
+  // Thick walls leave more fluid between blocks than the bulk shell, so the
+  // split pass should keep the fill at or above the 8-block uniform baseline
+  // (0.658 in the plan's baseline table) while the cap grows.
+  for (int maxBlocks : {8, 16, 24}) {
+    const DecompResult r = measureDecomp(geometry, 2, 2, 2, maxBlocks);
+    std::cout << "[feature/geo_thick] max_blocks=" << maxBlocks
+              << " blocks=" << r.blocks << " allocated=" << r.allocated
+              << " owned=" << r.owned << " owned_fill=" << r.fill
+              << std::endl;
+    CHECK_EQ(r.owned, fluid);
+    CHECK(r.blocks <= static_cast<std::size_t>(maxBlocks));
+    CHECK(r.fill >= 0.65);
+  }
 
   return flbtest::summary("feature/geo_thick");
 }
