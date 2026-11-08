@@ -101,7 +101,7 @@ The fixture is measured by `tests/feature/geo_stl`; owned fill is owned active /
   wall speed 0.002, values rise 0 -> 0.002 across the gap).  The x/y periodic face strip carries no
   wall task because the periodic copy refreshes it, so the printed profile is the centreline, not a
   plane average.
-- **Gates**: `make test` PASS 52 / FAIL 0 / SKIP 0 (CPU, MPI and CUDA); `make test-casegen` exits 0
+- **Gates**: `make test` PASS 53 / FAIL 0 / SKIP 0 (CPU, MPI and CUDA); `make test-casegen` exits 0
   with 14 golden cases (PASS 14 / FAIL 0 / SKIP 0) and the generator unit tests;
   `tools/check_headers.sh` exits 0 (the one baseline `utils/cuda_device.h` entry is unchanged).
 
@@ -170,11 +170,13 @@ is a spike: its memo and benchmark are on `dev`, no storage code is merged. B7 d
 cross-decomposition restart; that is a separate cell-coordinate remap. Every MPI gate also needs
 one explicit `mpirun` run in the runner's form; CUDA is not a gate before B6c.
 
-B4 landed with three recorded gaps: the moving-wall term is 9.5% L2 in the flat Couette fixture and
-9.7% on the curved inner half (the `q = 0.75` one-sided link, a uniform slope deficit of 0.921);
-925 of 7160 duct links fall back to the half-way position (a further 671 with `q > 1` are clamped to
-the link end, down from 1596); and the apply path is host only. Patch binding closed the fourth gap: a
-patch kind now paints the task flag, and `[patch.*]` carries the patch through the `.geo` recipe. Curved-wall accuracy is 7.5% L2 against Taylor-Couette, and the two-rank seam
+B4 landed with three recorded gaps: the moving-wall term is 6.0% L2 in the flat Couette fixture at
+its 6000-step baseline, converging to 3.4% at 150k steps after the per-cell IBB mass correction
+(before it the run decayed), and 8.4% on the curved inner half; 925 of 7160 duct links fall back to
+the half-way position (a further 671 with `q > 1` are clamped to the link end, down from 1596); and
+the apply path is host only. Patch binding
+closed the fourth gap: a patch kind now paints the task flag, and `[patch.*]` carries the patch
+through the `.geo` recipe. Curved-wall accuracy is 6.05% L2 (was 7.5%) and the two-rank seam
 reproduces the single-block link count and mass.
 
 B1a was merged from `feat/voxel-entity`. The StlReader repair, the mask adapter, B1b,
