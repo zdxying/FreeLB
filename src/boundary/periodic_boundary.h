@@ -184,18 +184,46 @@ class FixedPeriodicBoundaryManager {
   static void MoveToHalo(const Block<T, D>& cellsFrom, NbrDirection dir,
                          std::vector<std::size_t>& cells) {
     const Vector<int, D>& proj = cellsFrom.getProjection();
+    const int overlap = cellsFrom.getOverlap();
+    const Vector<int, D>& mesh = cellsFrom.getBaseBlock().getMesh();
     std::ptrdiff_t offset = 0;
+    int step[D] = {};
     for (unsigned int a = 0; a < D; ++a) {
       const std::uint8_t neg = std::uint8_t(1) << (2 * a);
       const std::uint8_t pos = std::uint8_t(2) << (2 * a);
       if (util::isFlag(static_cast<std::uint8_t>(dir), neg)) {
-        offset -= proj[a];
+        step[a] = -1;
       } else if (util::isFlag(static_cast<std::uint8_t>(dir), pos)) {
-        offset += proj[a];
+        step[a] = 1;
       }
+      offset += static_cast<std::ptrdiff_t>(step[a]) * proj[a];
     }
     if (offset == 0) return;
-    for (std::size_t& id : cells) id += offset;
+    // The halo written below is the block's own padding.  A box that is not the
+    // block's boundary layer would make the copy overwrite a real neighbour
+    // cell, and a block without an overlap has no padding at all; both are
+    // caller errors, so fail here instead of corrupting the domain.
+    if (overlap < 1) {
+      std::cerr << "[FixedPeriodicBoundaryManager]: a periodic face needs a "
+                   "block overlap"
+                << std::endl;
+      std::exit(-1);
+    }
+    for (std::size_t& id : cells) {
+      const Vector<int, D> loc = cellsFrom.getLoc(id);
+      for (unsigned int a = 0; a < D; ++a) {
+        if (step[a] == 0) continue;
+        const int boundary = step[a] < 0 ? overlap : overlap + mesh[a] - 1;
+        if (loc[a] != boundary) {
+          std::cerr << "[FixedPeriodicBoundaryManager]: periodic face box is not "
+                       "the block boundary (axis "
+                    << a << ", local " << loc[a] << ", expected " << boundary
+                    << ")" << std::endl;
+          std::exit(-1);
+        }
+      }
+      id += offset;
+    }
   }
 
   std::size_t AddRecv(BasicCommSet<T, D>& base, LatticeCommSet<LatSet, TypePack>& latc,
@@ -336,6 +364,15 @@ class FixedPeriodicBoundaryManager {
         }
         const LatticeComm<LatSet, TypePack>& sendcomm =
           sendlatcomm.Sends[static_cast<std::size_t>(recvcomm.SendCommIndex)];
+        // The copy pairs the lists by position, so a mismatch is a broken
+        // pairing; without this check it reads past the shorter list.
+        if (recvcomm.Comm.Cells.size() != sendcomm.Comm.Cells.size()) {
+          std::cerr << "[FixedPeriodicBoundaryManager]: recv/send cell lists "
+                       "differ ("
+                    << recvcomm.Comm.Cells.size() << " vs "
+                    << sendcomm.Comm.Cells.size() << ")" << std::endl;
+          std::exit(-1);
+        }
         for (std::size_t id = 0; id < recvcomm.Comm.Cells.size(); ++id) {
           CELL recvcell(recvcomm.Comm.Cells[id], recvblocklat);
           CELL sendcell(sendcomm.Comm.Cells[id], sendblocklat);

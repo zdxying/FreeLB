@@ -133,7 +133,9 @@ Gates: `make test` PASS 53 / FAIL 0 / SKIP 0 on the branch (includes `feature/li
   corner pairs next to the two face pairs (`Setup` with a combined mask such as `XN|YN`), or the
   corner halos keep whatever they held.  The link_bc tests and `feature/periodic_copy` do so;
   `examples/couette3d` is periodic in x/y and still uses the face pairs only, so its corners stay
-  stale until it is ported.
+  stale until it is ported.  The manager now rejects the two wiring mistakes at setup: a face box
+  that is not the block's boundary layer (the copy would overwrite a real neighbour cell) and a
+  recv/send pair whose cell lists differ (the copy pairs them by position).
 - **Fallback rate.** 925/7160 duct links still fall back to the half-way position because the band
   normal does not cross the link.  A further 671 links with `q > 1` are now clamped to `q = 1`: the
   void neighbour proves the wall is before the link end, so the clamp is geometric rather than a
