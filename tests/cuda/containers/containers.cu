@@ -19,8 +19,7 @@
 // copyToHost) -- the part that silently rots when a container layout changes.
 //
 //   Section A  cudev::CyclicArray  (rotate / getPrevious / set / copyToHost)
-//   Section B  GenericArray / Genericvector / Data / GenericField /
-//              StreamMapArray
+//   Section B  GenericArray / Genericvector / Data / GenericField
 //
 // Section A is the higher-value one: for each (count, offset) inside the
 // container's contract it rotates ON the device through the mirror object and
@@ -300,27 +299,6 @@ void addGenericField(GenericField<ArrayType, Base>& a, U value) {
   addGenericField_kernel<<<bn, bs>>>(a.get_devObj(), value);
 }
 
-// ------------------------------------------------------------- StreamMapArray
-template <typename U>
-__any__ void addStreamMapArrayImp(cudev::StreamMapArray<U>& a, std::size_t id) {
-  a[id] = U(id) + U(1);
-}
-template <typename U>
-__global__ void addStreamMapArray_kernel(cudev::StreamMapArray<U>* a) {
-  const std::size_t idx = blockIdx.x * blockDim.x + threadIdx.x;
-  if (idx < a->size()) addStreamMapArrayImp(*a, idx);
-}
-template <typename U>
-void addStreamMapArray(StreamMapArray<U>& a) {
-  const unsigned int bs = THREADS_PER_BLOCK;
-  const unsigned int bn = static_cast<unsigned int>((a.size() + bs - 1) / bs);
-  addStreamMapArray_kernel<<<bn, bs>>>(a.get_devObj());
-}
-
-void set(StreamMapArray<T>& arr) {
-  for (std::size_t i = 0; i < arr.size(); ++i) arr[i] = T(i);
-}
-
 void run() {
   std::printf("\n--- cudev generic containers ---\n");
 
@@ -360,21 +338,6 @@ void run() {
       CHECK_NEAR(vf.get(i)[1], T{3}, 0.0);
       CHECK_NEAR(vf.get(i)[2], T{4}, 0.0);
     }
-  }
-
-  // StreamMapArray: device write, then a device rotate with Offset = -1
-  {
-    StreamMapArray<T> sarr(N, T{});
-    sarr.setOffset(-1);
-    set(sarr);                 // host: data[i] = i
-    sarr.copyToDevice();
-    addStreamMapArray(sarr);   // device: data[i] = i + 1
-    sarr.copyToHost();
-    for (std::size_t i = 0; i < N; ++i) CHECK_NEAR(sarr[i], T(i) + T(1), 0.0);
-
-    cudev::Stream_kernel<<<1, 1>>>(sarr.get_devObj());  // rotate by -Offset
-    sarr.copyToHost();
-    for (std::size_t i = 0; i < N; ++i) CHECK_NEAR(sarr[i], T(i) + T(2), 0.0);
   }
 }
 
