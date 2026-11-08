@@ -173,24 +173,20 @@ BlockFieldManager<FieldType, FloatType, Dim>::BlockFieldManager(
 template <typename FieldType, typename FloatType, unsigned int Dim>
 BlockFieldManager<FieldType, FloatType, Dim>::BlockFieldManager(
   const BlockFieldManager& blockFManager)
-    : _Fields(blockFManager._Fields), _BlockGeo(blockFManager._BlockGeo),
-      _tagBase(blockFManager._tagBase) {
-#ifdef __CUDACC__
-  std::size_t FieldNum = _Fields.size();
-  dev_Fields = cuda_malloc<cudev_BlockFieldType*>(FieldNum);
-  device_to_device(dev_Fields, blockFManager.dev_Fields, FieldNum);
-  constructInDevice();
-#endif
+    : _Fields(blockFManager._Fields),
+      _BlockGeo(blockFManager._BlockGeo), _tagBase(blockFManager._tagBase) {
+  InitDeviceData();
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
 BlockFieldManager<FieldType, FloatType, Dim>::BlockFieldManager(
   BlockFieldManager&& blockFManager) noexcept
-    : _Fields(std::move(blockFManager._Fields)), _BlockGeo(blockFManager._BlockGeo),
-      _tagBase(blockFManager._tagBase) {
+    : _Fields(std::move(blockFManager._Fields)),
+      _BlockGeo(blockFManager._BlockGeo), _tagBase(blockFManager._tagBase) {
 #ifdef __CUDACC__
-  dev_Fields = blockFManager.dev_Fields;
-  constructInDevice();
+  // The source keeps its own table/mirror; its destructor frees them.  The
+  // moved-to manager builds a fresh table from the block fields it now owns.
+  InitDeviceData();
 #endif
 }
 

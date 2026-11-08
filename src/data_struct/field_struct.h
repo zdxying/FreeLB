@@ -204,8 +204,8 @@ class BlockFieldManager {
   using cudev_BlockFieldManagerType =
     cudev::BlockFieldManager<cudev_FieldType, FloatType, Dim>;
 
-  cudev_BlockFieldType** dev_Fields;
-  cudev_BlockFieldManagerType* dev_BlockFieldManager;
+  cudev_BlockFieldType** dev_Fields = nullptr;
+  cudev_BlockFieldManagerType* dev_BlockFieldManager = nullptr;
 #endif
 
  public:
@@ -223,7 +223,14 @@ class BlockFieldManager {
   // move constructor
   BlockFieldManager(BlockFieldManager&& blockFManager) noexcept;
 
-  ~BlockFieldManager() = default;
+  ~BlockFieldManager() {
+#ifdef __CUDACC__
+    // BlockField objects own their own dev_BlockField handles; this manager
+    // owns the pointer table and the mirror object built from it.
+    if (dev_BlockFieldManager) cuda_free(dev_BlockFieldManager);
+    if (dev_Fields) cuda_free(dev_Fields);
+#endif
+  }
 
   BlockGeometry<FloatType, Dim>& getGeo() { return _BlockGeo; }
   const BlockGeometry<FloatType, Dim>& getGeo() const { return _BlockGeo; }
@@ -255,6 +262,14 @@ class BlockFieldManager {
   cudev_BlockFieldType** get_devptr() { return dev_Fields; }
   cudev_BlockFieldManagerType* get_devObj() { return dev_BlockFieldManager; }
   void constructInDevice();
+  // rebuild the block-field pointer table and the mirror object from _Fields
+  void refreshDeviceObject() {
+    if (dev_Fields) cuda_free(dev_Fields);
+    if (dev_BlockFieldManager) cuda_free(dev_BlockFieldManager);
+    dev_Fields = nullptr;
+    dev_BlockFieldManager = nullptr;
+    InitDeviceData();
+  }
 #endif
 
 
@@ -397,7 +412,7 @@ class BlockFieldManager {
     resetCommPlans();
 #endif
 #ifdef __CUDACC__
-    device_to_device(dev_Fields, blockFManager.dev_Fields, _Fields.size());
+    refreshDeviceObject();
 #endif
     return *this;
   }
@@ -411,7 +426,7 @@ class BlockFieldManager {
     resetCommPlans();
 #endif
 #ifdef __CUDACC__
-    dev_Fields = blockFManager.dev_Fields;
+    refreshDeviceObject();
 #endif
     return *this;
   }

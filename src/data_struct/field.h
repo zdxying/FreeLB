@@ -153,6 +153,7 @@ class Data {
     copyToDevice();
 #endif
   }
+  void Reset(T value = T{}) { Init(value); }
   template <unsigned int i = 0>
   void SetField(T value) {
     _data = value;
@@ -357,15 +358,14 @@ class GenericArray {
 #endif
   }
   GenericArray(std::size_t size) : count(size), data(new T[size]{}) {
-    std::fill(data, data + size, T{});
     InitDeviceData();
   }
-  GenericArray(std::size_t size, T InitValue) : count(size), data(new T[size]{}) {
+  GenericArray(std::size_t size, T InitValue) : count(size), data(new T[size]) {
     std::fill(data, data + size, InitValue);
     InitDeviceData();
   }
   // Copy constructor
-  GenericArray(const GenericArray& arr) : count(arr.count), data(new T[arr.count]{}) {
+  GenericArray(const GenericArray& arr) : count(arr.count), data(new T[arr.count]) {
     std::copy(arr.data, arr.data + count, data);
 #ifdef __CUDACC__
     dev_data = cuda_malloc<T>(count);
@@ -391,20 +391,29 @@ class GenericArray {
   // Copy assignment operator
   GenericArray& operator=(const GenericArray& arr) {
     if (&arr == this) return *this;
-    if (count != arr.count) {
+    const bool reallocated = (count != arr.count);
+    if (reallocated) {
       delete[] data;
-      data = new T[arr.count]{};
+      data = new T[arr.count];
+      count = arr.count;
+#ifdef __CUDACC__
+      if (dev_data) cuda_free(dev_data);
+      if (dev_count) cuda_free(dev_count);
+      if (dev_GenericArray) cuda_free(dev_GenericArray);
+      dev_data = (count > 0) ? cuda_malloc<T>(count) : nullptr;
+      dev_count = cuda_malloc<std::size_t>(1);
+      dev_GenericArray = nullptr;
+#endif
     }
     std::copy(arr.data, arr.data + arr.count, data);
 #ifdef __CUDACC__
-    if (count != arr.count) {
-      cuda_free(dev_data);
-      dev_data = cuda_malloc<T>(arr.count);
+    if (count > 0) {
+      device_to_device(dev_data, arr.dev_data, count);
+      std::size_t n = count;
+      host_to_device(dev_count, &n, 1);
     }
-    device_to_device(dev_data, arr.dev_data, arr.count);
-    device_to_device(dev_count, arr.dev_count, 1);
+    if (reallocated || dev_GenericArray == nullptr) constructInDevice();
 #endif
-    count = arr.count;
     return *this;
   }
   // Move assignment operator
@@ -418,10 +427,15 @@ class GenericArray {
     arr.count = 0;
     arr.data = nullptr;
 #ifdef __CUDACC__
+    if (dev_data) cuda_free(dev_data);
+    if (dev_count) cuda_free(dev_count);
+    if (dev_GenericArray) cuda_free(dev_GenericArray);
     dev_data = arr.dev_data;
     dev_count = arr.dev_count;
+    dev_GenericArray = arr.dev_GenericArray;
     arr.dev_data = nullptr;
     arr.dev_count = nullptr;
+    arr.dev_GenericArray = nullptr;
 #endif
     return *this;
   }
@@ -477,6 +491,9 @@ class GenericArray {
     copyToDevice();
 #endif
   }
+
+  // Re-initialise in place; this is Init() for arrays without rotation state.
+  void Reset(T InitValue) { Init(InitValue); }
 
   void Resize(std::size_t size) {
     if (size == count) return;
@@ -548,7 +565,6 @@ class CyclicArray {
   }
   CyclicArray(std::size_t size)
       : count(size), data(new T[size]{}), shift(0), remainder(size), Offset(0) {
-    std::fill(data, data + size, T{});
     refresh();
 #ifdef __CUDACC__
     nullDeviceData();
@@ -556,7 +572,7 @@ class CyclicArray {
 #endif
   }
   CyclicArray(std::size_t size, T InitValue)
-      : count(size), data(new T[size]{}), shift(0), remainder(size), Offset(0) {
+      : count(size), data(new T[size]), shift(0), remainder(size), Offset(0) {
     std::fill(data, data + size, InitValue);
     refresh();
 #ifdef __CUDACC__
@@ -566,7 +582,7 @@ class CyclicArray {
   }
   // Copy constructor
   CyclicArray(const CyclicArray& arr)
-      : count(arr.count), data(new T[arr.count]{}), shift(arr.shift),
+      : count(arr.count), data(new T[arr.count]), shift(arr.shift),
         remainder(arr.remainder), Offset(arr.Offset) {
     std::copy(arr.data, arr.data + count, data);
     refresh();
@@ -608,7 +624,7 @@ class CyclicArray {
 #endif
     delete[] data;
     count = arr.count;
-    data = new T[arr.count]{};
+    data = new T[arr.count];
     std::copy(arr.data, arr.data + count, data);
     shift = arr.shift;
     remainder = arr.remainder;
@@ -652,6 +668,18 @@ class CyclicArray {
     std::fill(data, data + count, InitValue); 
     Offset = offset;
   }
+  // Re-initialise in place and drop the rotation state, so the result matches
+  // a freshly constructed array (Init() alone intentionally keeps shift).
+  void Reset(T InitValue) {
+    std::fill(data, data + count, InitValue);
+    shift = 0;
+    Offset = 0;
+    refresh();
+#ifdef __CUDACC__
+    copyToDevice();
+    refreshDeviceObject();
+#endif
+  }
   void setOffset(int offset) {
     Offset = offset;
 #ifdef __CUDACC__
@@ -679,6 +707,11 @@ class CyclicArray {
     remainder = size;
     Offset = 0;
     refresh();
+#ifdef __CUDACC__
+    freeDeviceData();
+    nullDeviceData();
+    InitDeviceData();
+#endif
   }
 
   ~CyclicArray() {
@@ -713,16 +746,27 @@ class CyclicArray {
   }
 
   // get data before the last shift(rotate), used in bcs
-  T& getPrevious(std::size_t i) const {
+  T& getPrevious(std::size_t i) {
     std::ptrdiff_t prevIndex = i + Offset;
     if (prevIndex < 0) {
       prevIndex += count;
     } else if (prevIndex >= static_cast<std::ptrdiff_t>(count)) {
       prevIndex -= count;
     }
-    return (static_cast<std::size_t>(prevIndex) > remainder
-              ? start[1]
-              : start[0])[static_cast<std::size_t>(prevIndex)];
+    return (static_cast<std::size_t>(prevIndex) > remainder ? start[1]
+                                                           : start[0])
+      [static_cast<std::size_t>(prevIndex)];
+  }
+  const T& getPrevious(std::size_t i) const {
+    std::ptrdiff_t prevIndex = i + Offset;
+    if (prevIndex < 0) {
+      prevIndex += count;
+    } else if (prevIndex >= static_cast<std::ptrdiff_t>(count)) {
+      prevIndex -= count;
+    }
+    return (static_cast<std::size_t>(prevIndex) > remainder ? start[1]
+                                                           : start[0])
+      [static_cast<std::size_t>(prevIndex)];
   }
 
   void refresh() {
@@ -874,17 +918,12 @@ class GenericFieldBase {
   // field data
   std::array<ArrayType, D> _data;
 #ifdef __CUDACC__
-  cudev_GenericArrayFieldType* dev_GenericArrayField;
-  cudev_ArrayType** dev_data;
+  cudev_GenericArrayFieldType* dev_GenericArrayField = nullptr;
+  cudev_ArrayType** dev_data = nullptr;
 #endif
 
  public:
-  GenericFieldBase() : _data{} {
-#ifdef __CUDACC__
-    dev_data = nullptr;
-    dev_GenericArrayField = nullptr;
-#endif
-  }
+  GenericFieldBase() : _data{} {}
   GenericFieldBase(std::size_t size)
       : _data(make_array<ArrayType, D>([&]() { return ArrayType(size); })) {
     InitDeviceData();
@@ -894,48 +933,33 @@ class GenericFieldBase {
     InitDeviceData();
   }
   // Copy constructor
-  GenericFieldBase(const GenericFieldBase& genF) : _data{} {
-    for (unsigned int i = 0; i < D; ++i) _data[i] = genF._data[i];
-#ifdef __CUDACC__
-    dev_data = cuda_malloc<cudev_ArrayType*>(D);
-    device_to_device(dev_data, genF.dev_data, D);
-    constructInDevice();
-#endif
+  GenericFieldBase(const GenericFieldBase& genF) : _data(genF._data) {
+    InitDeviceData();
   }
   // Move constructor
-  GenericFieldBase(GenericFieldBase&& genF) noexcept {
-    // manually moving each element of the array
-    for (unsigned int i = 0; i < D; ++i) {
-      _data[i] = std::move(genF._data[i]);
-    }
-    // Reset moved-from _data
-    genF._data = {};
-#ifdef __CUDACC__
-    dev_data = genF.dev_data;
-    genF.dev_data = nullptr;
-    constructInDevice();
-#endif
+  GenericFieldBase(GenericFieldBase&& genF) noexcept
+      : _data(std::move(genF._data)) {
+    InitDeviceData();
   }
   // Copy assignment operator
   GenericFieldBase& operator=(const GenericFieldBase& genF) {
     if (&genF == this) return *this;
-    for (unsigned int i = 0; i < D; ++i) _data[i] = genF._data[i];
+    _data = genF._data;
 #ifdef __CUDACC__
-    device_to_device(dev_data, genF.dev_data, D);
+    ensureDeviceDataTable();
+    uploadDataTable();
+    refreshDeviceObject();
 #endif
     return *this;
   }
   // Move assignment operator
   GenericFieldBase& operator=(GenericFieldBase&& genF) noexcept {
     if (&genF == this) return *this;
-    for (unsigned int i = 0; i < D; ++i) {
-      _data[i] = std::move(genF._data[i]);
-    }
-    // Reset moved-from _data
-    genF._data = {};
+    _data = std::move(genF._data);
 #ifdef __CUDACC__
-    dev_data = genF.dev_data;
-    genF.dev_data = nullptr;
+    ensureDeviceDataTable();
+    uploadDataTable();
+    refreshDeviceObject();
 #endif
     return *this;
   }
@@ -949,15 +973,23 @@ class GenericFieldBase {
 
   void InitDeviceData() {
 #ifdef __CUDACC__
-    dev_data = cuda_malloc<cudev_ArrayType*>(D);
-    cudev_ArrayType* host_Data[D];
-    for (unsigned int i = 0; i < D; ++i) host_Data[i] = _data[i].get_devObj();
-    host_to_device(dev_data, host_Data, D);
+    ensureDeviceDataTable();
+    uploadDataTable();
     constructInDevice();
 #endif
   }
 
 #ifdef __CUDACC__
+  // The device field reads _data[i] mirrors through this table; it must be
+  // rebuilt from THIS object's arrays, never copied from the source object.
+  void ensureDeviceDataTable() {
+    if (dev_data == nullptr) dev_data = cuda_malloc<cudev_ArrayType*>(D);
+  }
+  void uploadDataTable() {
+    cudev_ArrayType* host_Data[D];
+    for (unsigned int i = 0; i < D; ++i) host_Data[i] = _data[i].get_devObj();
+    host_to_device(dev_data, host_Data, D);
+  }
   void copyToDevice() {
     for (unsigned int i = 0; i < D; ++i) _data[i].copyToDevice();
   }
@@ -972,6 +1004,13 @@ class GenericFieldBase {
     cudev_GenericArrayFieldType temp(dev_data);
     // copy to device
     host_to_device(dev_GenericArrayField, &temp, 1);
+  }
+  void refreshDeviceObject() {
+    if (dev_GenericArrayField) {
+      cuda_free(dev_GenericArrayField);
+      dev_GenericArrayField = nullptr;
+    }
+    constructInDevice();
   }
 #endif
 
@@ -1010,6 +1049,10 @@ class GenericFieldBase {
   void Init(value_type value = value_type{}) {
     for (unsigned int i = 0; i < D; ++i) _data[i].Init(value);
   }
+  // re-initialise in place, including each array's rotation state
+  void Reset(value_type value = value_type{}) {
+    for (unsigned int i = 0; i < D; ++i) _data[i].Reset(value);
+  }
 
   static constexpr unsigned int Size() { return D; }
 };
@@ -1026,20 +1069,36 @@ class GenericField : public GenericFieldBase<ArrayType, Base::array_dim> {
   using cudev_ArrayType = typename ArrayType::cudev_array_type;
   using cudev_FieldType = cudev::GenericField<cudev_ArrayType, Base>;
 
-  cudev_FieldType* dev_GenericField;
+  cudev_FieldType* dev_GenericField = nullptr;
 #endif
 
-  GenericField() {
-#ifdef __CUDACC__
-    dev_GenericField = nullptr;
-#endif
-  }
+  GenericField() = default;
   GenericField(std::size_t size) : GenericFieldBase<ArrayType, array_dim>(size) {
     constructInDevice();
   }
   GenericField(std::size_t size, value_type initialValue)
       : GenericFieldBase<ArrayType, array_dim>(size, initialValue) {
     constructInDevice();
+  }
+  GenericField(const GenericField& genF)
+      : GenericFieldBase<ArrayType, array_dim>(genF) {
+    constructInDevice();
+  }
+  GenericField(GenericField&& genF) noexcept
+      : GenericFieldBase<ArrayType, array_dim>(std::move(genF)) {
+    constructInDevice();
+  }
+  GenericField& operator=(const GenericField& genF) {
+    if (&genF == this) return *this;
+    GenericFieldBase<ArrayType, array_dim>::operator=(genF);
+    refreshDeviceObject();
+    return *this;
+  }
+  GenericField& operator=(GenericField&& genF) noexcept {
+    if (&genF == this) return *this;
+    GenericFieldBase<ArrayType, array_dim>::operator=(std::move(genF));
+    refreshDeviceObject();
+    return *this;
   }
 
   ~GenericField() {
@@ -1056,6 +1115,15 @@ class GenericField : public GenericFieldBase<ArrayType, Base::array_dim> {
     cudev_FieldType temp(this->get_devptr());
     // copy to device
     host_to_device(dev_GenericField, &temp, 1);
+#endif
+  }
+  void refreshDeviceObject() {
+#ifdef __CUDACC__
+    if (dev_GenericField) {
+      cuda_free(dev_GenericField);
+      dev_GenericField = nullptr;
+    }
+    constructInDevice();
 #endif
   }
 #ifdef __CUDACC__
