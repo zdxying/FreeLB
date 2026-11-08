@@ -2,7 +2,7 @@
 
 Status: merged into `dev` from `feat/link-bc` (2026-11-07): surface links + static IBB + one-rank
 and 2-rank seams + fractional-wall, moving-wall and curved-wall (Taylor-Couette) accuracy; full
-entity/BC binding, host-only CUDA and moving-wall refinement still open | Updated: 2026-11-07 |
+entity/BC binding, host-only CUDA and moving-wall refinement still open | Updated: 2026-11-08 |
 Target: replace staircase reflection with a surface-link boundary
 
 > Exit condition: the B4 accuracy/seam/CUDA-scope baseline is recorded (done at the merge), and the
@@ -87,35 +87,53 @@ Periodic-face wall links: the link table keeps a periodic cell's wall links whos
 inside the domain (`periodicAxes`) and drops only the ones that leave it along a periodic axis.
 Previously both ends of a periodic pair were skipped, so the wall had no link on the whole face
 strip and the copy could not supply one that was never built.  The link counts rise (accuracy and
-moving 1960 -> 2432, curved 2144 -> 2976).  Together with the mass correction below, the plane,
-moving and curved L2 are 0.0115 / 0.0600 (converged 0.034) / 0.0605, against 0.0118 / 0.0948 /
+moving 1960 -> 2432, curved 2144 -> 2976).  With the periodic copy fixed below, the plane,
+moving and curved L2 are 0.0106 / 0.0092 (0.017 at 150k) / 0.0276, against 0.0118 / 0.0948 /
 0.0746 before either change.
 
 IBB mass correction: the interpolated reflection changes the boundary cell's mass.  On a complete
 flat wall the symmetric links cancel; a strip truncated by a periodic face leaks, and the moving
 wall term adds to it.  Apply now removes the per-cell change with the zero-momentum mode
 (`f_k -= dM w_k`, `sum w = 1`, `sum w c = 0`), so momentum is untouched.  The moving run then
-converges instead of decaying (before the correction: 96000/300000 steps 0.19/0.33).
+converges instead of decaying (before the correction: 96000/300000 steps 0.19/0.33).  With the
+periodic copy fixed below, its mass creeps up 1.7% by 150k; the change is carried by the
+wall-normal directions of the moving top wall, not by the exchange.
 
-Gates: `make test` PASS 52 / FAIL 0 / SKIP 0 on the branch (includes `feature/link_bc`,
+Periodic exchange: `Stream()` pulls `f_i(x) <- f_i(x - c_i)`, so a copy must write the cell one
+voxel outside the face, in the block halo; writing the face cell itself landed the image one cell
+inside the domain.  `Setup` pairs each recv through the send index it records
+(`LatticeComm::SendCommIndex`) instead of through the block id, which returned the first send when
+one block held an x and a y pair.  A corner column belongs to both pairs, so its diagonal
+populations come from a corner pair with a combined mask; `getPeriodicPopDir` takes the
+intersection over the masked axes, because `getCommPopDir`'s union would overwrite the
+axis-aligned directions with the diagonal partner's values.  `feature/periodic_copy` asserts the
+halo image and the mass/momentum conservation of a fully periodic 2D box, and a revert to the
+face-cell write fails 103 of its 104 checks.  The stream stage's per-direction mass balance is
+exact (1e-13) with the copy in place; without the corner pairs it is off by 5e-4 per step, which
+the moving wall's opposite drift used to mask.
+
+Gates: `make test` PASS 53 / FAIL 0 / SKIP 0 on the branch (includes `feature/link_bc`,
 `feature/link_bc_accuracy`, `feature/link_bc_moving`, `feature/link_bc_curved`,
-`block/link_bc_seam` and the CUDA targets on the RTX 3060); `tools/check_headers.sh` exits 0 (the
-one baseline `utils/cuda_device.h` entry remains).
+`feature/periodic_copy`, `block/link_bc_seam` and the CUDA targets on the RTX 3060);
+`tools/check_headers.sh` exits 0 (the one baseline `utils/cuda_device.h` entry remains);
+`make test-casegen` PASS 14 / FAIL 0.
 
 ## 3. Open items
 
-- **Moving-wall accuracy.** The flat Couette L2 is 6.0% at the 6000-step baseline and 3.4% at 150k
-  steps (slope 0.999); the curved inner half is 8.4%.  The mass correction removed the long-run
-  decay, so the remaining short-horizon number is a startup transient rather than a wall term.
-- **Residual periodic-copy leak.** After the IBB correction the moving run loses 4.4% mass by 150k
-  steps, while the static body-force channel gains 2.9% by 150k.  The remaining drift is in the
-  periodic copy.  Two defects were identified: `getSendComm(BlockId)` returns the first send when a
-  block holds two pairs to the same block (the x and y faces), so three of the four comms pair with
-  the wrong cell list; and a corner cell belongs to two pairs, so its diagonal populations are
-  copied twice.  Matching the send by its direction set and removing the corner from the later pair
-  (128 -> 112 cells) is the intended structure, but it makes the x/y periodic tests diverge (NaN by
-  6000 steps), so the exchange semantics need a dedicated design: store the send index at Setup,
-  decide the corner policy, and cover the exchange with a unit test before changing the manager.
+- **Moving-wall accuracy.** The flat Couette L2 is 0.9% at the 6000-step baseline and 1.7% at 150k
+  steps (slope 0.994); the curved 6k L2 is 2.8% (inner 4.2%, outer 1.2%).  The startup transient is
+  gone; what remains is the moving-wall mass term below.
+- **Moving-wall mass at the periodic strips.** With the exchange fixed, the drift at 150k is +0.05%
+  in the static body-force channel and +1.7% in the moving Couette case.  The copy's own balance is
+  exact (per-direction mass change of the stream stage: 1e-13; `feature/periodic_copy`), and the
+  moving run's change is carried by the wall-normal directions at the top wall, so the remaining
+  source is the moving-wall term where a periodic face truncates the link set, not the exchange.
+  The per-cell IBB correction removes the per-cell sum but leaves the stream-side wall exchange.
+- **Periodic exchange usage.** A caller whose domain is periodic along two axes must add the four
+  corner pairs next to the two face pairs (`Setup` with a combined mask such as `XN|YN`), or the
+  corner halos keep whatever they held.  The link_bc tests and `feature/periodic_copy` do so;
+  `examples/couette3d` is periodic in x/y and still uses the face pairs only, so its corners stay
+  stale until it is ported.
 - **Fallback rate.** 925/7160 duct links still fall back to the half-way position because the band
   normal does not cross the link.  A further 671 links with `q > 1` are now clamped to `q = 1`: the
   void neighbour proves the wall is before the link end, so the clamp is geometric rather than a

@@ -101,7 +101,7 @@ The fixture is measured by `tests/feature/geo_stl`; owned fill is owned active /
   wall speed 0.002, values rise 0 -> 0.002 across the gap).  The x/y periodic face strip carries no
   wall task because the periodic copy refreshes it, so the printed profile is the centreline, not a
   plane average.
-- **Gates**: `make test` PASS 52 / FAIL 0 / SKIP 0 (CPU, MPI and CUDA); `make test-casegen` exits 0
+- **Gates**: `make test` PASS 53 / FAIL 0 / SKIP 0 (CPU, MPI and CUDA); `make test-casegen` exits 0
   with 14 golden cases (PASS 14 / FAIL 0 / SKIP 0) and the generator unit tests;
   `tools/check_headers.sh` exits 0 (the one baseline `utils/cuda_device.h` entry is unchanged).
 
