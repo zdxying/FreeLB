@@ -130,6 +130,22 @@ class BlockFieldManager {
 
   // block fields
   std::vector<BlockField<FieldType, FloatType, Dim>> _Fields;
+  // geometry generation the current _Fields was built against.  Reuse is only
+  // valid while the block objects are the same live ones; a rebuild advances
+  // the generation and forces a fresh set.
+  std::uint64_t _fieldsGeneration = 0;
+  bool canReuseFields() const {
+    if (_fieldsGeneration != _BlockGeo.getGeometryGeneration()) return false;
+    const auto& blocks = _BlockGeo.getBlocks();
+    if (_Fields.size() != blocks.size()) return false;
+    for (std::size_t i = 0; i < blocks.size(); ++i) {
+      if (&_Fields[i].getBlock() != &blocks[i]) return false;
+    }
+    return true;
+  }
+  void resetFields(typename FieldType::value_type value) {
+    for (auto& field : _Fields) field.Reset(value);
+  }
   // blockstructure
   // obj of _BlockGeo should not be destroyed
   BlockGeometry<FloatType, Dim>& _BlockGeo;
@@ -407,6 +423,7 @@ class BlockFieldManager {
     if (this != &blockFManager) {
       _Fields = blockFManager._Fields;
       _BlockGeo = blockFManager._BlockGeo;
+      _fieldsGeneration = blockFManager._fieldsGeneration;
     }
 #ifdef MPI_ENABLED
     resetCommPlans();
@@ -421,6 +438,7 @@ class BlockFieldManager {
     if (this != &blockFManager) {
       _Fields = std::move(blockFManager._Fields);
       _BlockGeo = blockFManager._BlockGeo;
+      _fieldsGeneration = blockFManager._fieldsGeneration;
     }
 #ifdef MPI_ENABLED
     resetCommPlans();
