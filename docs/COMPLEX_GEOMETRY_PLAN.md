@@ -1,6 +1,6 @@
 # Complex-geometry support: branch plan
 
-Status: B0–B1b, B3, B4, B5 (memo recorded in §2), the B7a checkpoint identity and the patch binding are landed (2026-11-07); B6a–c and B7b remain deferred | Updated: 2026-11-09 | Target: split complex-geometry support into independently mergeable feature branches
+Status: B0–B1b, B3, B4 (decision record in §2), B5 (memo recorded in §2), the B7a checkpoint identity and the patch binding are landed (2026-11-07); B6a–c and B7b remain deferred | Updated: 2026-11-10 | Target: split complex-geometry support into independently mergeable feature branches
 
 > Exit condition: a complex-geometry case runs from a repository geometry file with measured fill ratio,
 > entity-bound boundary conditions, link-accurate walls, and an agreed memory budget; every non-spike
@@ -205,14 +205,19 @@ is a spike: its memo and benchmark are on `dev`, no storage code is merged. B7 d
 cross-decomposition restart; that is a separate cell-coordinate remap. Every MPI gate also needs
 one explicit `mpirun` run in the runner's form; CUDA is not a gate before B6c.
 
-B4 landed with three recorded gaps: the moving-wall term is 6.0% L2 in the flat Couette fixture at
-its 6000-step baseline, converging to 3.4% at 150k steps after the per-cell IBB mass correction
-(before it the run decayed), and 8.4% on the curved inner half; 925 of 7160 duct links fall back to
-the half-way position (a further 671 with `q > 1` are clamped to the link end, down from 1596); and
-the apply path is host only. Patch binding
-closed the fourth gap: a patch kind now paints the task flag, and `[patch.*]` carries the patch
-through the `.geo` recipe. Curved-wall accuracy is 6.05% L2 (was 7.5%) and the two-rank seam
-reproduces the single-block link count and mass.
+B4 is a derived, block-local link table built from `VoxelGeometry` and the flag field; it reads the
+void flag in the block halo, so a wall in a neighbouring block is owned by the cell that sees it.
+Static IBB uses the narrow-band distance/normal: two-point Bouzidi below `q = 1/2`, one-sided above
+it, with `q` clamped when the node behind is outside the block/void; periodic faces keep only the
+links whose direction stays inside the domain. Moving walls use a per-entity velocity map plus a
+rigid-rotation table, and patch binding maps the patch kind to the task flag. The manager is
+host-only and runs after streaming; CUDA keeps the staircase bounce-back.
+
+Measured: fractional-wall L2 1.15% (threshold 6%); flat moving Couette 0.9% at 6k steps and 1.7% at
+150k; curved Taylor-Couette 2.8% (inner 4.2%, outer 1.2%); the 8-block / 2-rank seam reproduces
+7160 links and mass 1294 -> 1294. The remaining items are follow-ups, not a new branch: moving-wall
+mass at periodic strips (+1.7% at 150k), the `examples/couette3d` corner pairs, 925/7160 no-cross
+fallbacks, and the host-only apply path.
 
 B1a was merged from `feat/voxel-entity`. The StlReader repair, the mask adapter, B1b,
 `geometry_build`, and the casegen changes were committed directly on `dev`; the `feat/voxel-io` row
@@ -230,8 +235,9 @@ that was the first input to B5.
    reopening B6a. **B7a and patch binding have landed** (`src/boundary/patch_binding.h`).
 3. **B6a, B6b, B6c** are deferred until a case is measured memory-bound or the thin fixture must
    meet its 0.25 floor; then active-slot is the first candidate. **B7b** follows B6a.
-4. B4's open refinements (moving-wall `q = 0.75`, the 925 no-cross fallbacks, host-only apply) are
-   follow-ups on `dev`, not new branches.
+4. B4's remaining refinements are follow-ups on `dev`, not new branches: moving-wall mass at the
+   periodic strips (+1.7% at 150k), the `examples/couette3d` corner-pair wiring, the 925 no-cross
+   fallbacks, and the host-only apply path. The link design and measured baselines are in §2.
 
 ## 6. Rejected alternatives
 
