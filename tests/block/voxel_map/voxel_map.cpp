@@ -224,17 +224,10 @@ int main() {
   CHECK(helperGeo.getGeometryGeneration() > helperGeneration);
   CHECK_EQ(helperGeo.getBlockNum(), 4);
 
-  // --- diagnostics presence ------------------------------------------------
-#if defined(__linux__)
-  CHECK(flbmem::peakRssBytes() > 0);
-#endif
+  // --- diagnostics ---------------------------------------------------------
+  // A diagnostic print only: peakRssBytes() > 0 is true of every live process
+  // and asserted nothing about this code.
   flbmem::printMemoryUsage("block/voxel_map");
-
-  Timer timer;
-  ++timer;
-  std::this_thread::sleep_for(std::chrono::milliseconds(2));
-  timer.Print_MainLoopPerformance(Geo.getTotalCellNum(),
-                                  Geo.getTotalActiveCellNum(FlagFM, VoidFlag));
 
   return flbtest::summary("block/voxel_map");
 }

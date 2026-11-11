@@ -1,8 +1,9 @@
-TARGET = link_bc_moving.exe
-
+TARGET = geo_pipeline.exe
 ROOT := ../../..
 
-FLAGS += -O2 -g
+FLAGS += -O2
 FLAGS += -DFLOAT_TYPE=double
+
+OUTPUT += vtkoutput
 
 include $(ROOT)/make.mk

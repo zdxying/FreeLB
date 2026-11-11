@@ -38,7 +38,7 @@
 #include "freelb.h"
 #include "freelb.hh"
 #include "../../test_util.h"
-#include "utils/field_checksum.h"
+#include "../../checkpoint_fixture.h"
 
 using T = FLOAT;
 using LatSet = D3Q19<T>;
@@ -108,16 +108,7 @@ struct Sim {
   // local checksum over every owned block; the same rank restarts with the
   // same block set, so the comparison is bit-exact
   std::array<double, 3> popChecksum() {
-    std::array<double, 3> total{0, 0, 0};
-    for (std::size_t ib = 0; ib < Geo->getBlocks().size(); ++ib) {
-      auto& popf =
-        Lattice->getBlockLat(static_cast<int>(ib))
-          .template getField<POP<T, LatSet::q>>();
-      const std::array<double, 3> part = frelb_diag::PopChecksumHost(
-        popf, Lattice->getBlockLat(static_cast<int>(ib)).getN(), LatSet::q);
-      for (int i = 0; i < 3; ++i) total[i] += part[i];
-    }
-    return total;
+    return flbtest::popChecksum<T, LatSet>(*Lattice);
   }
 };
 

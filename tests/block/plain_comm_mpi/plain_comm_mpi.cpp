@@ -40,6 +40,7 @@
 #include "freelb.h"
 #include "freelb.hh"
 #include "../../test_util.h"
+#include "../../comm_spawn_util.h"
 
 using T = FLOAT;
 using LatSet = D2Q9<T>;
@@ -53,17 +54,8 @@ static constexpr int kSteps = 100;
 static constexpr int kBlocksX = 4;
 static constexpr int kBlocksY = 4;
 
-using BlockMap = std::map<int, std::array<double, 3>>;
-
-// One scalar out of a field element: the field managers below store double,
-// uint8_t and Vector<double,2>, and the checksum only needs a number that
-// identifies the value.
-static double scalarOf(double v) { return v; }
-static double scalarOf(std::uint8_t v) { return static_cast<double>(v); }
-template <typename U, unsigned int D>
-static double scalarOf(const Vector<U, D>& v) {
-  return static_cast<double>(v[0]);
-}
+using flbtest::BlockMap;
+using flbtest::scalarOf;
 
 struct Sim {
   AABB<T, 2> cavity;
@@ -250,52 +242,10 @@ struct Sim {
   }
 };
 
-static bool writeBlocks(const std::string& path, const BlockMap& blocks) {
-  std::ofstream os(path, std::ios::trunc);
-  if (!os) return false;
-  os << std::setprecision(17);
-  for (const auto& kv : blocks) {
-    os << kv.first << " " << kv.second[0] << " " << kv.second[1] << " " << kv.second[2] << "\n";
-  }
-  return true;
-}
-
-static bool readBlocks(const std::string& path, BlockMap& out) {
-  std::ifstream is(path);
-  if (!is) return false;
-  std::string line;
-  while (std::getline(is, line)) {
-    std::istringstream ls(line);
-    int id = -1;
-    std::array<double, 3> c{0, 0, 0};
-    ls >> id >> c[0] >> c[1] >> c[2];
-    if (id >= 0) out[id] = c;
-  }
-  return true;
-}
-
-static std::string childFile(const std::string& mode, int np, int rank) {
-  return "child_" + mode + "_" + std::to_string(np) + "_" + std::to_string(rank) + ".txt";
-}
-
-// Spawn `count` copies of this binary in "child" mode for the given comm path.
-static void spawnChildren(int count, const std::string& mode) {
-  char* cmd = (char*)"./plain_comm_mpi.exe";
-  char* arg0 = (char*)"child";
-  char* arg1 = (char*)mode.c_str();
-  char* argv[] = {arg0, arg1, nullptr};
-  MPI_Comm inter;
-  std::vector<int> errcodes(static_cast<std::size_t>(count), 0);
-  const int rc = MPI_Comm_spawn(cmd, argv, count, MPI_INFO_NULL, 0, MPI_COMM_SELF, &inter,
-                                errcodes.data());
-  if (rc != MPI_SUCCESS) {
-    std::cerr << "[plain_comm_mpi] MPI_Comm_spawn failed" << std::endl;
-    CHECK(false);
-    return;
-  }
-  MPI_Barrier(inter);
-  MPI_Comm_disconnect(&inter);
-}
+using flbtest::childFile;
+using flbtest::readBlocks;
+using flbtest::spawnChildren;
+using flbtest::writeBlocks;
 
 int main(int argc, char* argv[]) {
   mpi().init(&argc, &argv);
@@ -335,7 +285,11 @@ int main(int argc, char* argv[]) {
     CHECK(!ref.empty());
 
     for (int np : counts) {
-      spawnChildren(np, m);
+      if (!spawnChildren("plain_comm_mpi.exe", np, {"child", m})) {
+        std::cerr << "[plain_comm_mpi] MPI_Comm_spawn failed" << std::endl;
+        CHECK(false);
+        return 1;
+      }
       BlockMap got;
       int files = 0;
       for (int r = 0; r < np; ++r) {

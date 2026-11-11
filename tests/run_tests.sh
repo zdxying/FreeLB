@@ -85,17 +85,11 @@ run_one() {
 
   local rc=0
   # A target that needs a real MPI job declares the rank count in its
-  # Makefile; the older spawn-based tests keep their special cases below.
+  # Makefile; every MPI launch goes through this one path.
   local ranks
   ranks="$(sed -n 's/^MPI_RANKS[[:space:]]*=[[:space:]]*//p' "$dir/Makefile" | head -1 | tr -d '[:space:]')"
   if [ -n "$ranks" ]; then
     ( cd "$dir" && timeout 300 $MPIRUN -np "$ranks" ./"$target" ) >"$RUN_LOG" 2>&1 || rc=$?
-  elif [ "$dir" = "block/refblock" ] || [ "$dir" = "block/compact_mpi" ]; then
-    ( cd "$dir" && timeout 300 $MPIRUN -np 2 ./"$target" ) >"$RUN_LOG" 2>&1 || rc=$?
-  elif [ "$dir" = "feature/hidden_comm" ] || [ "$dir" = "block/amr_comm" ]; then
-    # These spawn a two-rank child with MPI_Comm_spawn, which needs a real MPI
-    # job as the parent; a singleton process is not enough everywhere.
-    ( cd "$dir" && timeout 300 $MPIRUN -np 1 ./"$target" ) >"$RUN_LOG" 2>&1 || rc=$?
   else
     ( cd "$dir" && timeout 300 ./"$target" ) >"$RUN_LOG" 2>&1 || rc=$?
   fi

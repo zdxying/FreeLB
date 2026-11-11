@@ -10,7 +10,8 @@
 //
 // This target enumerates geometries and asserts that no list stores such an
 // index.  It does not run an exchange -- an out-of-range index is wrong on its
-// own, whether or not the value is ever read.
+// own, whether or not the value is ever read.  The MPI Intp lists only exist
+// across ranks, so the target runs under MPI_RANKS = 4.
 //
 // Layout: an Aver/Intp entry is AverSrcNum sources followed by one target, so
 // the sources index the *neighbour* block and the target indexes *this* block.
@@ -91,65 +92,64 @@ static Verdict scanBlock(const BLOCK& b, const GEO& geo, std::size_t kSrc) {
   return v;
 }
 
-// MPI Intp pair invariant: for every (fine block, coarse block) pair the recv
-// list on the fine side and the send list on the coarse side must describe the
-// same stencil set, i.e. recv == send / kSrc, and every coarse source must
-// stay inside the coarse block and every fine target inside the fine block.
-// Both lists are produced by intp::BuildStencil, so a violation means the
+// MPI Intp invariant: every list entry must address a cell of the block it
+// belongs to, and across ranks the fine-side recv cells and coarse-side send
+// cells must describe the same stencil set, i.e. sum(send) == sum(recv) * kSrc.
+// The per-pair check cannot be done locally once the peer block lives on
+// another rank, so the pair relation is reduced over MPI_COMM_WORLD.  Both
+// lists are produced by intp::BuildStencil, so a violation means the
 // enumeration itself broke.
-static Verdict scanMPIIntp(const BlockGeometry2D<T>& geo) {
-  Verdict v;
-  const std::size_t kSrc = flbcomm::AverSrcNum(2);
+struct MpiVerdict {
+  long sharedPairs = 0;
+  long recvCells = 0;
+  long sendCells = 0;
+  long badSrc = 0;
+  long badDst = 0;
+  bool bad() const { return badSrc != 0 || badDst != 0; }
+};
+
+template <typename GEO>
+static MpiVerdict scanMPIIntpLocal(const GEO& geo) {
+  MpiVerdict v;
   for (const auto& b : geo.getBlocks()) {
     for (const DistributedComm& r : b.getCommunicator().MPIComm.IntpRecvs) {
-      const auto& cblk = geo.getBlock(static_cast<int>(geo.findBlockIndex(r.TargetBlockId)));
+      v.recvCells += static_cast<long>(r.Cells.size());
       for (std::size_t id : r.Cells)
         if (id >= b.getN()) ++v.badDst;
-      v.pairs += r.Cells.size();
     }
     for (const DistributedComm& s : b.getCommunicator().MPIComm.IntpSends) {
-      const auto& fblk = geo.getBlock(static_cast<int>(geo.findBlockIndex(s.TargetBlockId)));
-      // every recv entry of the fine block appears kSrc times in our send list
-      std::size_t recvTotal = 0;
-      for (const DistributedComm& r : fblk.getCommunicator().MPIComm.IntpRecvs)
-        if (r.TargetBlockId == b.getBlockId()) recvTotal += r.Cells.size();
-      if (s.Cells.size() != recvTotal * kSrc) ++v.badSrc;
+      v.sendCells += static_cast<long>(s.Cells.size());
       for (std::size_t id : s.Cells)
         if (id >= b.getN()) ++v.badSrc;
-      v.pairs += s.Cells.size();
     }
   }
   return v;
 }
 
-static Verdict scanMPIIntp3D(const BlockGeometry3D<T>& geo) {
-  Verdict v;
-  const std::size_t kSrc = flbcomm::AverSrcNum(3);
-  for (const auto& b : geo.getBlocks()) {
-    for (const DistributedComm& r : b.getCommunicator().MPIComm.IntpRecvs) {
-      const auto& cblk = geo.getBlock(static_cast<int>(geo.findBlockIndex(r.TargetBlockId)));
-      for (std::size_t id : r.Cells)
-        if (id >= b.getN()) ++v.badDst;
-      v.pairs += r.Cells.size();
-    }
-    for (const DistributedComm& s : b.getCommunicator().MPIComm.IntpSends) {
-      const auto& fblk = geo.getBlock(static_cast<int>(geo.findBlockIndex(s.TargetBlockId)));
-      std::size_t recvTotal = 0;
-      for (const DistributedComm& r : fblk.getCommunicator().MPIComm.IntpRecvs)
-        if (r.TargetBlockId == b.getBlockId()) recvTotal += r.Cells.size();
-      if (s.Cells.size() != recvTotal * kSrc) ++v.badSrc;
-      for (std::size_t id : s.Cells)
-        if (id >= b.getN()) ++v.badSrc;
-      v.pairs += s.Cells.size();
-    }
-  }
-  return v;
+static void reduceMPI(MpiVerdict& v) {
+#ifdef MPI_ENABLED
+  long in[5] = {v.sharedPairs, v.recvCells, v.sendCells, v.badSrc, v.badDst};
+  long out[5] = {0, 0, 0, 0, 0};
+  MPI_Allreduce(in, out, 5, MPI_LONG, MPI_SUM, MPI_COMM_WORLD);
+  v.sharedPairs = out[0];
+  v.recvCells = out[1];
+  v.sendCells = out[2];
+  v.badSrc = out[3];
+  v.badDst = out[4];
+#else
+  (void)v;
+#endif
 }
 
-static void report(const char* name, const Verdict& v, const Verdict& m) {
-  std::printf("[comm_index] %-30s pairs=%-7ld badSrc=%-5ld badDst=%-5ld mpiSrc=%-5ld mpiDst=%-5ld %s\n",
-              name, v.pairs, v.badSrc, v.badDst, m.badSrc, m.badDst,
-              (v.bad() || m.bad()) ? "FAIL" : "ok");
+static long g_mpiPairs = 0;
+static long g_sharedPairs = 0;
+
+static void report(const char* name, const Verdict& v, const MpiVerdict& m) {
+  std::printf(
+    "[comm_index] %-30s pairs=%-7ld badSrc=%-5ld badDst=%-5ld "
+    "mpiRecv=%-6ld mpiSend=%-6ld mpiBadSrc=%-5ld mpiBadDst=%-5ld %s\n",
+    name, m.sharedPairs, v.badSrc, v.badDst, m.recvCells, m.sendCells, m.badSrc,
+    m.badDst, (v.bad() || m.bad()) ? "FAIL" : "ok");
 }
 
 // ---------------------------------------------------------------------------
@@ -162,7 +162,7 @@ static void run2D(const char* name, int ni, int nj, int blockLen, RefineFn&& ref
   helper.forEachBlockCell([&](BasicBlock<T, 2>& b) { refine(b); });
   helper.CheckRefine();
   helper.CreateBlocks();
-  helper.LoadBalancing(1);
+  helper.LoadBalancing(mpi().getSize());
   BlockGeometry2D<T> geo(helper);
 
   Verdict v;
@@ -173,12 +173,17 @@ static void run2D(const char* name, int ni, int nj, int blockLen, RefineFn&& ref
     v.badSrc += p.badSrc;
     v.badDst += p.badDst;
   }
-  const Verdict m = scanMPIIntp(geo);
+  MpiVerdict m = scanMPIIntpLocal(geo);
+  m.sharedPairs = v.pairs;
+  reduceMPI(m);
   report(name, v, m);
+  g_sharedPairs += m.sharedPairs;
   CHECK_EQ(v.badSrc, 0);
   CHECK_EQ(v.badDst, 0);
   CHECK_EQ(m.badSrc, 0);
   CHECK_EQ(m.badDst, 0);
+  CHECK_EQ(m.sendCells, m.recvCells * static_cast<long>(kSrc));
+  g_mpiPairs += m.recvCells + m.sendCells;
 }
 
 template <typename RefineFn>
@@ -188,7 +193,7 @@ static void run3D(const char* name, int n, int blockLen, RefineFn&& refine) {
   helper.forEachBlockCell([&](BasicBlock<T, 3>& b) { refine(b); });
   helper.CheckRefine();
   helper.CreateBlocks();
-  helper.LoadBalancing(1);
+  helper.LoadBalancing(mpi().getSize());
   BlockGeometry3D<T> geo(helper);
 
   Verdict v;
@@ -199,12 +204,17 @@ static void run3D(const char* name, int n, int blockLen, RefineFn&& refine) {
     v.badSrc += p.badSrc;
     v.badDst += p.badDst;
   }
-  const Verdict m = scanMPIIntp3D(geo);
+  MpiVerdict m = scanMPIIntpLocal(geo);
+  m.sharedPairs = v.pairs;
+  reduceMPI(m);
   report(name, v, m);
+  g_sharedPairs += m.sharedPairs;
   CHECK_EQ(v.badSrc, 0);
   CHECK_EQ(v.badDst, 0);
   CHECK_EQ(m.badSrc, 0);
   CHECK_EQ(m.badDst, 0);
+  CHECK_EQ(m.sendCells, m.recvCells * static_cast<long>(kSrc));
+  g_mpiPairs += m.recvCells + m.sendCells;
 }
 
 int main(int argc, char* argv[]) {
@@ -277,6 +287,11 @@ int main(int argc, char* argv[]) {
       if (isOverlapped(b, in)) b.refine(2);
     });
   }
+
+  // The run must actually exercise both list families; otherwise a test that
+  // silently stopped building them would still pass.
+  CHECK(g_sharedPairs > 0);
+  CHECK(g_mpiPairs > 0);
 
   return flbtest::summary("block/comm_index");
 }

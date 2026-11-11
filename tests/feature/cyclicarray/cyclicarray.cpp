@@ -562,6 +562,39 @@ void testStreamPattern() {
 }
 
 // ---------------------------------------------------------------------------
+// 9. normalize() folds the accumulated shift without changing the logical view
+//    (checkpoint save/load depends on exactly this)
+// ---------------------------------------------------------------------------
+void testNormalize() {
+  std::cout << "[9] normalize() keeps the logical view" << std::endl;
+
+  const std::size_t n = 37;
+  CyclicArray<T> c(n);
+  for (std::size_t i = 0; i < n; ++i) c[i] = T(i) * T(1.5);
+  // rotate twice by non-trivial offsets, as Stream() does
+  c.rotate(3);
+  c.rotate(-11);
+
+  std::vector<T> logical(n);
+  for (std::size_t i = 0; i < n; ++i) logical[i] = T(i) * T(1.5);
+
+  c.normalize();
+  for (std::size_t i = 0; i < n; ++i) {
+    ++g_checks;
+    if (c[i] != logical[i]) {
+      std::cout << "  MISMATCH normalize logical view i=" << i << std::endl;
+      ++g_failures;
+      return;
+    }
+  }
+  ++g_checks;
+  if (c.getRemainder() != n - 1) {
+    std::cout << "  MISMATCH normalize remainder=" << c.getRemainder() << std::endl;
+    ++g_failures;
+  }
+}
+
+// ---------------------------------------------------------------------------
 int main() {
   std::cout << "CyclicArray behavioral test (vs exact-modulo reference model)"
             << std::endl;
@@ -577,6 +610,7 @@ int main() {
   testResize();
   testCopyMove();
   testStreamPattern();
+  testNormalize();
 
   std::cout << std::endl;
   std::cout << "checks: " << g_checks << ", failures: " << g_failures << std::endl;

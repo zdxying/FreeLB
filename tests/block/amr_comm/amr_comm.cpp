@@ -45,6 +45,7 @@
 #include "freelb.h"
 #include "freelb.hh"
 #include "../../test_util.h"
+#include "../../comm_spawn_util.h"
 
 using T = FLOAT;
 using LatSet = D2Q9<T>;
@@ -58,14 +59,8 @@ static constexpr T kCellLen = T(1);
 static constexpr int kBlockLen = 16;
 static constexpr int kSteps = 6;
 
-using BlockMap = std::map<int, std::array<double, 3>>;
-
-static double scalarOf(double v) { return v; }
-static double scalarOf(std::uint8_t v) { return static_cast<double>(v); }
-template <typename U, unsigned int D>
-static double scalarOf(const Vector<U, D>& v) {
-  return static_cast<double>(v[0]);
-}
+using flbtest::BlockMap;
+using flbtest::scalarOf;
 
 struct Sim {
   AABB<T, 2> cavity;
@@ -163,16 +158,17 @@ struct Sim {
     }
   }
 
-  // Population checksum over the inner cells (the overlap layer is what the
-  // exchange writes, so it legitimately depends on the path taken).
+  // Population checksum over the whole block, halo included: the exchange
+  // writes the overlap ring, and a wrong halo value is exactly what this
+  // target has to catch.  The 1-rank reference runs the same structure with
+  // every neighbour local, so the halo contents must match bit for bit.
   void addPopChecksum(BlockMap& out) const {
     for (const auto& bl : Lattice->getBlockLats()) {
       auto& popf = bl.template getField<POP<T, LatSet::q>>();
       const int nx = bl.getNx(), ny = bl.getNy();
-      const int ol = bl.getOverlap();
       double sum = 0, sumsq = 0, max = 0;
-      for (int j = ol; j < ny - ol; ++j) {
-        for (int i = ol; i < nx - ol; ++i) {
+      for (int j = 0; j < ny; ++j) {
+        for (int i = 0; i < nx; ++i) {
           const std::size_t id = static_cast<std::size_t>(j) * nx + i;
           for (unsigned int d = 0; d < LatSet::q; ++d) {
             const double v = static_cast<double>(popf.getField(d)[id]);
@@ -222,55 +218,10 @@ struct Sim {
   }
 };
 
-static bool writeBlocks(const std::string& path, const BlockMap& blocks) {
-  std::ofstream os(path, std::ios::trunc);
-  if (!os) return false;
-  os << std::setprecision(17);
-  for (const auto& kv : blocks) {
-    os << kv.first << " " << kv.second[0] << " " << kv.second[1] << " " << kv.second[2]
-       << "\n";
-  }
-  return true;
-}
-
-static bool readBlocks(const std::string& path, BlockMap& out) {
-  std::ifstream is(path);
-  if (!is) return false;
-  std::string line;
-  while (std::getline(is, line)) {
-    std::istringstream ls(line);
-    int id = -1;
-    std::array<double, 3> c{0, 0, 0};
-    ls >> id >> c[0] >> c[1] >> c[2];
-    if (id >= 0) out[id] = c;
-  }
-  return true;
-}
-
-static std::string childFile(const std::string& mode, int count, int np, int rank) {
-  return "child_" + mode + "_" + std::to_string(count) + "_" + std::to_string(np) + "_" +
-         std::to_string(rank) + ".txt";
-}
-
-static void spawnChildren(int nranks, const std::string& mode, std::int64_t count) {
-  char* cmd = (char*)"./amr_comm.exe";
-  char* arg0 = (char*)"child";
-  char* arg1 = (char*)mode.c_str();
-  std::string countStr = std::to_string(count);
-  char* arg2 = (char*)countStr.c_str();
-  char* argv[] = {arg0, arg1, arg2, nullptr};
-  MPI_Comm inter;
-  std::vector<int> errcodes(static_cast<std::size_t>(nranks), 0);
-  const int rc = MPI_Comm_spawn(cmd, argv, nranks, MPI_INFO_NULL, 0, MPI_COMM_SELF, &inter,
-                                errcodes.data());
-  if (rc != MPI_SUCCESS) {
-    std::cerr << "[amr_comm] MPI_Comm_spawn failed" << std::endl;
-    CHECK(false);
-    return;
-  }
-  MPI_Barrier(inter);
-  MPI_Comm_disconnect(&inter);
-}
+using flbtest::childFile;
+using flbtest::readBlocks;
+using flbtest::spawnChildren;
+using flbtest::writeBlocks;
 
 int main(int argc, char* argv[]) {
   mpi().init(&argc, &argv);
@@ -281,7 +232,9 @@ int main(int argc, char* argv[]) {
     const std::int64_t count = argc > 3 ? std::atoll(argv[3]) : 1;
     Sim sim;
     for (int i = 0; i < kSteps; ++i) sim.step(comm, count + i);
-    writeBlocks(childFile(comm, count, mpi().getSize(), mpi().getRank()), sim.checksum(comm));
+    writeBlocks(childFile(comm + "_" + std::to_string(count), mpi().getSize(),
+                          mpi().getRank()),
+                sim.checksum(comm));
     MPI_Comm parent = MPI_COMM_NULL;
     MPI_Comm_get_parent(&parent);
     if (parent != MPI_COMM_NULL) {
@@ -314,12 +267,19 @@ int main(int argc, char* argv[]) {
       CHECK(!ref.empty());
 
       for (int np : nranksList) {
-        spawnChildren(np, m, count);
+        if (!spawnChildren("amr_comm.exe", np,
+                           {"child", m, std::to_string(count)})) {
+          std::cerr << "[amr_comm] MPI_Comm_spawn failed" << std::endl;
+          CHECK(false);
+          return 1;
+        }
         BlockMap got;
         int files = 0;
         for (int r = 0; r < np; ++r) {
           BlockMap part;
-          if (!readBlocks(childFile(m, count, np, r), part)) continue;
+          if (!readBlocks(childFile(std::string(m) + "_" + std::to_string(count), np, r),
+                          part))
+            continue;
           ++files;
           for (const auto& kv : part) {
             CHECK(got.find(kv.first) == got.end());

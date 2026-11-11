@@ -93,7 +93,7 @@ layout and byte layout are in `src/io/checkpoint.h` as `kFormatVersion` / `Block
 
 | Test | Coverage | Result |
 |---|---|---|
-| `tests/feature/checkpoint` | CPU bitwise restart, CyclicArray rotation-state round trip, header verification, negative block-table checks | passes, `PopChecksumHost` sum/sumsq/maxabs bit-identical |
+| `tests/feature/checkpoint` | CPU bitwise restart, header verification, negative block-table checks | passes, `PopChecksumHost` sum/sumsq/maxabs bit-identical |
 | `tests/feature/checkpoint_geometry` | 3D geometry identity header round trip, digest rejects a different record, a snapshot without a record is rejected by `checkCompatible()` | checked in, run by `tests/run_tests.sh` (not re-run this round) |
 | `tests/cuda/checkpoint` | GPU: FP32 and `make FP16=1`; cross-storage rejection | passes; an FP16 snapshot read by FP32 reports an element-type mismatch and exits |
 | `tests/block/checkpoint_decomp` | 2 ranks write → 1 rank reads and restarts (`MPI_Comm_spawn`) | passes, per-block interior-field checksums show 0 difference |

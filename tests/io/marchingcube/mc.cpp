@@ -18,6 +18,10 @@
  *
  */
 
+#include <cstdint>
+#include <fstream>
+#include <iostream>
+
 #include "freelb.h"
 #include "freelb.hh"
 #include "offLattice/marchingCube.hh"
@@ -118,6 +122,23 @@ int main() {
   CHECK_EQ(triangles.getTriangles().size(), std::size_t(764));
 
   triangles.writeBinarySTL("marchingCube");
+
+  // Binary STL: 80-byte header, uint32 triangle count, 50 bytes per triangle.
+  // The writer is otherwise unobserved, so check the file it produced.
+  {
+    const char* stlPath = "./STLoutput/marchingCube.stl";
+    std::ifstream stl(stlPath, std::ios::binary);
+    CHECK(static_cast<bool>(stl));
+    if (stl) {
+      stl.seekg(0, std::ios::end);
+      const std::streamoff bytes = stl.tellg();
+      CHECK_EQ(bytes, std::streamoff(84 + 50 * 764));
+      stl.seekg(80, std::ios::beg);
+      std::uint32_t written = 0;
+      stl.read(reinterpret_cast<char*>(&written), sizeof written);
+      CHECK_EQ(written, std::uint32_t{764});
+    }
+  }
 
   vtuSurface::ScalarWriter vtuScalarWriter("scalar", scalar, triangles);
   vtuSurface::VectorWriter vtuVectorWriter("velocity", velo, triangles);

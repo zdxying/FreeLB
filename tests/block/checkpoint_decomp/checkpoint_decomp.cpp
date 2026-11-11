@@ -30,7 +30,8 @@
 #include "freelb.h"
 #include "freelb.hh"
 #include "../../test_util.h"
-#include "utils/field_checksum.h"
+#include "../../checkpoint_fixture.h"
+#include "../../comm_spawn_util.h"
 
 using T = FLOAT;
 using LatSet = D2Q9<T>;
@@ -138,40 +139,9 @@ struct Sim {
 
   // pop checksum over every block this rank owns (halo cells included)
   std::array<double, 3> popChecksum() {
-    std::array<double, 3> s{0, 0, 0};
-    for (auto& bl : Lattice->getBlockLats()) {
-      auto& popf = bl.template getField<POP<T, LatSet::q>>();
-      const std::array<double, 3> c = frelb_diag::PopChecksumHost(popf, bl.getN(), LatSet::q);
-      s[0] += c[0];
-      s[1] += c[1];
-      s[2] = c[2] > s[2] ? c[2] : s[2];
-    }
-    return s;
+    return flbtest::popChecksum<T, LatSet>(*Lattice);
   }
 };
-
-// Spawn `count` copies of this binary in "write" mode.
-//
-// NB: system("mpirun -np 2 ...") does NOT work from inside an MPI process
-// (OpenMPI refuses it silently, no output at all).  MPI_Comm_spawn is the
-// standard way to nest; the children get a normal MPI_COMM_WORLD with the
-// right rank/size, so mpi().init() works unchanged in them.
-static void spawnWriters(int count) {
-  char* cmd = (char*)"./checkpoint_decomp.exe";
-  char* arg = (char*)"write";
-  char* argv[] = {arg, nullptr};
-  MPI_Comm inter;
-  std::vector<int> errcodes(static_cast<std::size_t>(count), 0);
-  const int rc = MPI_Comm_spawn(cmd, argv, count, MPI_INFO_NULL, 0, MPI_COMM_SELF,
-                                &inter, errcodes.data());
-  if (rc != MPI_SUCCESS) {
-    IF_MPI_RANK(0) { std::cerr << "[decomp] MPI_Comm_spawn failed" << std::endl; }
-    CHECK(false);
-    return;
-  }
-  MPI_Barrier(inter);
-  MPI_Comm_disconnect(&inter);
-}
 
 int main(int argc, char* argv[]) {
   mpi().init(&argc, &argv);
@@ -206,7 +176,10 @@ int main(int argc, char* argv[]) {
   // 1) produce a two-rank checkpoint
   if (std::system("rm -f child_blocks_*.txt ref_blocks.txt resumed_blocks.txt") != 0)
     CHECK(false);
-  spawnWriters(2);
+  if (!flbtest::spawnChildren("checkpoint_decomp.exe", 2, {"write"})) {
+    std::cerr << "[decomp] MPI_Comm_spawn failed" << std::endl;
+    CHECK(false);
+  }
   CHECK_EQ(flbckpt::latestStep(dir), (std::int64_t)kPre);
 
   // the two-rank run produced one file per rank

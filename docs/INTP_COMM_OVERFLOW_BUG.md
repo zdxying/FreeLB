@@ -108,16 +108,16 @@ Call sites: `AddtoSharedIntpComm` / `InitMPIIntpComm` (one set each for 2D/3D). 
 | Verification | Result |
 | --- | --- |
 | `BuildStencil` vs the hand-written enumeration before the fix (`amr_comm` geometry, bit-identical) | 4 block pairs × 5120 entries equal — local indices unchanged |
-| `tests/block/comm_index` (11 local geometries + MPI Intp static check) | 44 items all pass |
+| `tests/block/comm_index` (11 geometries; local list bounds + 4-rank send/recv ratio) | passes at np = 4 (57 checks per rank) |
 | `tests/block/amr_comm` including `intp-count` | 575 items all green (this path never ran before the fix) |
 | Two-rank identity `send == recv*SrcNum` | holds for all 4 block pairs (including `3→2`, `4→2`, which were 0 before the fix) |
 
-Limitation: `amr_comm` is 2D only; 3D Intp has only `comm_index`'s static check, with no numerical gate.
+Limitation: `amr_comm` is 2D only; 3D Intp has only `comm_index`'s static/global check, with no numerical gate.
 
 ### 16.5 Invariants (for later maintenance)
 
 1. Any change to `intp::BuildStencil` is a **numerical change**: the local single-rank reference and two-rank MPI change together, and `amr_comm` cannot tell "changed correctly together" from "changed incorrectly together"; take a per-configuration checksum per AGENTS.md §4.
-2. A new cross-level communication path must reuse `intp::BuildStencil` and must not hand-write an enumeration; `comm_index`'s MPI check audits every block pair against "recv == send × SrcNum + indices in range".
+2. A new cross-level communication path must reuse `intp::BuildStencil` and must not hand-write an enumeration; `comm_index` checks every local list index and, at four ranks, that `sum(send) == sum(recv) × SrcNum` across ranks. The per-pair equality is the `intp-count`/`aver-count` comparison in `amr_comm` (2D).
 3. The same class of problem (Aver's `SharedComm` length mismatch) is fixed the same way — already done, see §17.
 
 ## 17. Unified Aver send/receive + parallelism for two CA cases (fixed)

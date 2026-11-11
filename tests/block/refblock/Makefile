@@ -14,5 +14,6 @@ FLAGS += -DMPI_ENABLED
 OUTPUT += vtkoutput
 
 CXXC := mpic++
+MPI_RANKS = 2
 
 include $(ROOT)/make.mk

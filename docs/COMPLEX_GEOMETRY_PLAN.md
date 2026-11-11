@@ -36,7 +36,7 @@ The fixture is measured by `tests/feature/geo_stl`; owned fill is owned active /
   compaction path remains opt-in, not production storage.
 - **B2a**: owned cells are counted from each block's base AABB; the derived pointer table is
   invalidated on every block replacement. `voxel_map` and `brick_seam` cover the counts and the
-  seam/RCB paths.
+  RCB/derived-state paths.
 - **B2b**: each plan carries its own generation stamp; a shared pair survives only when both
   endpoints are active (each side tests its own field). The sparse pattern prunes 426 entries
   (102 shared pairs + 324 MPI cells); a receiver-side test would have mis-pruned 26 live pairs.

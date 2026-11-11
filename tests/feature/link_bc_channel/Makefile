@@ -1,4 +1,4 @@
-TARGET = link_bc_accuracy.exe
+TARGET = link_bc_channel.exe
 
 ROOT := ../../..
 

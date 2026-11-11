@@ -553,9 +553,11 @@ def _geometry_lines(spec: CaseSpec, flag_ids: Dict[str, str]) -> List[str]:
         if name not in flag_ids:
             raise CasegenError(f"[geometry] '{key}' names undefined flag '{name}'")
     return [
+        "std::size_t GeometryDomainCells = 0;",
         "{",
         "  auto geometry_file = flbgeo::readGeometryFile<T>(%s);"
         % _cpp_string(geometry.file),
+        "  GeometryDomainCells = geometry_file.Geometry.countRole(flbgeo::VoxelRole::Domain);",
         "  flbgeo::writeVoxelFlags(geometry_file.Geometry, FlagFM, %s, %s);"
         % (flag_ids[geometry.domain_flag], flag_ids[geometry.void_flag]),
         "}",
@@ -681,6 +683,14 @@ def _count_lines(spec: CaseSpec, flag_ids: Dict[str, str]) -> List[str]:
         lines.append(
             'if (count_%s == 0) { std::cerr << "[flags] flag %s has no cells\\n"; '
             "return 1; }" % (_pascal(name), name)
+        )
+    if spec.geometry is not None:
+        domain = _pascal(spec.geometry.domain_flag)
+        lines.append(
+            'if (count_%s != GeometryDomainCells) { std::cerr << '
+            '"[flags] flag %s count " << count_%s << " != geometry domain " '
+            '<< GeometryDomainCells << "\\n"; return 1; }'
+            % (domain, spec.geometry.domain_flag, domain)
         )
     return lines
 

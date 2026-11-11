@@ -33,8 +33,10 @@ int main() {
 
   CHECK_EQ(reader.getValue<int>("int", "intx"), 25);
   CHECK_EQ(reader.getValue<std::string>("string", "stringx"), std::string("./output"));
-  CHECK_NEAR(reader.getValue<T>("real", "realx"), 0.04, 1e-9);
-  CHECK_NEAR(reader.getValue<T>("real", "realy"), 1.5e-4, 1e-9);
+  // T is float here: the parsed value is the nearest float, which is already
+  // ~9e-10 away from the decimal spelling of 0.04.
+  CHECK_NEAR(reader.getValue<T>("real", "realx"), 0.04, 1e-7);
+  CHECK_NEAR(reader.getValue<T>("real", "realy"), 1.5e-4, 1e-7);
 
   std::vector<int> vec;
   reader.getVector<int>("vector", vec);

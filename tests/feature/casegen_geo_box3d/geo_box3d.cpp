@@ -88,8 +88,10 @@ int main(int argc, char* argv[]) {
   BlockFieldManager<FLAG, T, LatSet::d> FlagFM(Geo, VoidFlag);
 
   // geometry file: the voxel record owns the domain/void split
+  std::size_t GeometryDomainCells = 0;
   {
     auto geometry_file = flbgeo::readGeometryFile<T>("geo_box3d.flbgeo");
+    GeometryDomainCells = geometry_file.Geometry.countRole(flbgeo::VoxelRole::Domain);
     flbgeo::writeVoxelFlags(geometry_file.Geometry, FlagFM, BulkFlag, VoidFlag);
   }
 
@@ -121,6 +123,7 @@ int main(int argc, char* argv[]) {
             << "bulk = " << count_Bulk << "  "
             << std::endl;
   if (count_Bulk == 0) { std::cerr << "[flags] flag bulk has no cells\n"; return 1; }
+  if (count_Bulk != GeometryDomainCells) { std::cerr << "[flags] flag bulk count " << count_Bulk << " != geometry domain " << GeometryDomainCells << "\n"; return 1; }
 
   // ------------------ lattice ------------------
   using FIELDS = TypePack<RHO<T>, VELOCITY<T, LatSet::d>, POP<T, LatSet::q>>;

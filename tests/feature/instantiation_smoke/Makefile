@@ -5,7 +5,7 @@ FLAGS += -DFLOAT_TYPE=double
 FLAGS += -Wall -Wdisabled-optimization -Wno-unknown-pragmas -Wno-unused-local-typedefs
 
 # no vtk output needed for this compile-only smoke test
-OUTPUT +=
+OUTPUT :=
 
 include $(ROOT)/make.mk
 

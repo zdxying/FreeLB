@@ -19,11 +19,11 @@
  */
 
 // brick_seam.cpp
-// Two cheap regressions for the brick/storage work:
-//   1. an RCB decomposition must produce a geometry that BlockGeometry3D can
-//      consume directly (the basic-block pointer table is derived state);
-//   2. a two-brick 1D cyclic array plus explicit seam exchange must reproduce
-//      the dense cyclic view for both lattice directions.
+// Cheap regressions for the brick/storage work: an RCB/TRCB decomposition must
+// produce a geometry that BlockGeometry3D can consume directly, and the
+// derived basic-block pointer table must be invalidated by every replacement.
+// The two-brick seam recipe that used to live here duplicated
+// feature/cyclicarray's reference-model coverage and is gone.
 
 #include <cmath>
 #include <cstddef>
@@ -117,49 +117,6 @@ void CheckOptimize() {
   });
 }
 
-// Two bricks, dense periodic ring as the reference.  For direction +1 the
-// receiver's wrap slot is the other brick's last pre-rotate value; for -1 it
-// is the other brick's first pre-rotate value.  The source is read before the
-// rotate and the destination written after it.
-void CheckSeam1D(int offset) {
-  constexpr int kBrick = 16;
-  constexpr int kCount = 2 * kBrick;
-
-  CyclicArray<T> dense(kCount);
-  CyclicArray<T> a(kBrick);
-  CyclicArray<T> b(kBrick);
-  for (int i = 0; i < kCount; ++i) dense[i] = T(i) * T(0.5) + T(1);
-  for (int i = 0; i < kBrick; ++i) {
-    a[i] = dense[i];
-    b[i] = dense[kBrick + i];
-  }
-  dense.setOffset(offset);
-  a.setOffset(offset);
-  b.setOffset(offset);
-
-  for (int step = 0; step < 7; ++step) {
-    const T aSource = (offset > 0) ? a[kBrick - 1] : a[0];
-    const T bSource = (offset > 0) ? b[kBrick - 1] : b[0];
-
-    dense.rotate();
-    a.rotate();
-    b.rotate();
-
-    if (offset > 0) {
-      a[0] = bSource;
-      b[0] = aSource;
-    } else {
-      a[kBrick - 1] = bSource;
-      b[kBrick - 1] = aSource;
-    }
-
-    for (int i = 0; i < kBrick; ++i) {
-      CHECK_NEAR(a[i], dense[i], 1e-12);
-      CHECK_NEAR(b[i], dense[kBrick + i], 1e-12);
-    }
-  }
-}
-
 }  // namespace
 
 int main() {
@@ -167,7 +124,5 @@ int main() {
   CheckTRCB();
   CheckCreateBlocks();
   CheckOptimize();
-  CheckSeam1D(+1);
-  CheckSeam1D(-1);
   return flbtest::summary("feature/brick_seam");
 }

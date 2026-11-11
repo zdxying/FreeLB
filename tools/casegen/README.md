@@ -384,7 +384,6 @@ The golden directories pin these values (relative 1e-6 unless noted):
 | Case | POP sumsq | RHO sumsq |
 | --- | --- | --- |
 | `tests/feature/casegen` (2D BGK) | 7728.702031 | 1155.971535 |
-| `tests/feature/casegen_op` (custom-only `.op` BGK) | 7728.702031 | 1155.971535 |
 | `tests/feature/casegen_dsl` (2D `.op` BGK) | 7728.702031 | 1155.971535 |
 | `tests/feature/casegen_3d` (16³ D3Q19) | 1327.451851 | 5831.917013 |
 | `tests/feature/casegen_force` | 586.5301684 | 1155.983056 |

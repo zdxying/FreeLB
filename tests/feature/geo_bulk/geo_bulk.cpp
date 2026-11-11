@@ -32,6 +32,7 @@
 #include "freelb.hh"
 
 #include "../../test_util.h"
+#include "../../geo_decomp_util.h"
 
 using T = FLOAT;
 
@@ -42,41 +43,8 @@ namespace {
 constexpr std::uint8_t VoidFlag = std::uint8_t(1);
 constexpr std::uint8_t BulkFlag = std::uint8_t(2);
 
-struct DecompResult {
-  std::size_t blocks{};
-  std::size_t allocated{};
-  std::size_t owned{};
-  double fill{};
-  std::vector<BlockLayoutEntry> layout{};
-};
-
-// Decompose the record into a uniform base and let FillAwareDecomposition
-// tighten it.  The helper is rebuilt from the record on every call so the
-// layout is a function of the geometry and the limits only.
-DecompResult measureDecomp(const flbgeo::VoxelGeometry<T>& geometry, int bx,
-                           int by, int bz, int maxBlocks, T target,
-                           bool verbose = false) {
-  BlockGeometryHelper3D<T> helper(
-    geometry.getNx(), geometry.getNy(), geometry.getNz(), geometry.getDomain(),
-    geometry.getVoxelSize(), 8, 1, 0, false);
-  helper.getFlagField().Init(geometry, BulkFlag, VoidFlag);
-  helper.CreateBlocks(bx, by, bz);
-  helper.FillAwareDecomposition(maxBlocks, target, verbose);
-  helper.LoadBalancing(1);
-
-  BlockGeometry3D<T> blockgeo(helper);
-  BlockFieldManager<FLAG, T, 3> flagFM(blockgeo, VoidFlag);
-  flbgeo::writeVoxelFlags(geometry, flagFM, BulkFlag, VoidFlag);
-  blockgeo.InitVoxelMap(flagFM, VoidFlag);
-
-  DecompResult result;
-  result.blocks = blockgeo.getBlockNum();
-  result.allocated = blockgeo.getTotalCellNum();
-  result.owned = blockgeo.getTotalOwnedCellNum(flagFM, VoidFlag);
-  result.fill = result.allocated ? static_cast<double>(result.owned) / result.allocated : 0.;
-  result.layout = helper.GetBlockLayout();
-  return result;
-}
+using flbtest::DecompResult;
+using flbtest::measureDecomp;
 
 }  // namespace
 

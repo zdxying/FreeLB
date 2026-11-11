@@ -172,8 +172,8 @@ There is no single `isActive(level, count, role)`, so changing the filter means 
 site. Separately, `BasicCommSet`/`LatticeCommSet` still live in `parallel/communicator.h` beside
 the plan stack: they serve the periodic boundary (`boundary/periodic_boundary.h`), a local-only
 path with no MPI exchange. They should either fold into the plan structures or be marked
-explicitly legacy/local-only; `tools/check_headers.sh` and `block/refblock` are the gate either
-way.
+explicitly legacy/local-only; `tools/check_headers.sh` is the build gate. `block/refblock` only
+pins legacy block construction (block count and cell total), not an exchange.
 
 **Unit conversion** is in `lbm/unit_converter.h`: `BaseConverter` (mechanical quantities),
 `TempConverter` (thermal), `ConcConverter` (concentration), and the phase-diagram converters

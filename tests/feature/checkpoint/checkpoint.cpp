@@ -9,15 +9,16 @@
 // A and B must agree exactly.  Determinism requires a single thread, a single
 // block and no -D_UNROLLFOR, hence the flags in the Makefile.
 //
-// Also covered: the CyclicArray logical-view round trip (the checkpoint file
-// must not contain the container's rotation state), and readHeader().
+// Also covered: readHeader().  The bitwise restart already proves the file
+// holds the logical POP view rather than the container's rotation state;
+// the container semantics themselves are covered by feature/cyclicarray.
 
 #include <cstdio>
 
 #include "freelb.h"
 #include "freelb.hh"
 #include "../../test_util.h"
-#include "utils/field_checksum.h"
+#include "../../checkpoint_fixture.h"
 
 using T = FLOAT;
 using LatSet = D2Q9<T>;
@@ -82,34 +83,11 @@ struct Sim {
 
   // checksum of the (host) pop field: sum, sumsq, maxabs
   std::array<double, 3> popChecksum() {
-    auto& popf = Lattice->getBlockLat(0).template getField<POP<T, LatSet::q>>();
-    return frelb_diag::PopChecksumHost(popf, Lattice->getBlockLat(0).getN(), LatSet::q);
+    return flbtest::popChecksum<T, LatSet>(*Lattice);
   }
 };
 
 // ---------------------------------------------------------------------------
-// CyclicArray logical-view round trip: the file must hold the logical view, so
-// a rotated container must survive save/load unchanged.
-// ---------------------------------------------------------------------------
-static void testCyclicRoundTrip() {
-  const std::size_t n = 37;
-  CyclicArray<double> arr(n);
-  for (std::size_t i = 0; i < n; ++i) arr.set(i, static_cast<double>(i) * 1.5);
-  // rotate twice by non-trivial offsets, as Stream() does
-  arr.rotate(3);
-  arr.rotate(-11);
-
-  std::vector<double> logical(n);
-  for (std::size_t i = 0; i < n; ++i) logical[i] = static_cast<double>(i) * 1.5;
-
-  // the logical view must not change after normalization
-  arr.normalize();
-  bool same = true;
-  for (std::size_t i = 0; i < n; ++i)
-    if (arr[i] != logical[i]) same = false;
-  CHECK(same);
-  CHECK_EQ(arr.getRemainder(), n - 1);
-}
 
 int main() {
   const std::string dir = "./ckpt";
@@ -120,8 +98,6 @@ int main() {
   constexpr int kPre = 200;
   constexpr int kPost = 100;
   constexpr int kRun = kPre + kPost;
-
-  testCyclicRoundTrip();
 
   // ---- A: uninterrupted ----
   Sim simA(40, 40);

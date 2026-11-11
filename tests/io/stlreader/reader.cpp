@@ -117,16 +117,4 @@ int main() {
   GeoWriter.WriteBinary();
 
   return flbtest::summary("io/stlreader");
-
-  
-  // radius height centre
-  // Cylinder<T> cylinder(T(15),
-  //                      Vector<T, 3>{T(0), T(0), T(30)},
-  //                      Vector<T, 3>{T(20), T(20), T(5)});
-  // Cylinder<T> cylinder(T(5),
-  //                      Vector<T, 3>{T(0), T(0), T(20)},
-  //                      Vector<T, 3>{T(0), T(0), T(10)});
-  // geometry.setFlag(cylinder, 2);
-  // AABB<T,3> cavity(Vector<T, 3>(T(-2), T(-2), T(-2)),
-  //                Vector<T, 3>(T(80), T(40), T(80)));
 }

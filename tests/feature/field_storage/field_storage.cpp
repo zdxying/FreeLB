@@ -24,6 +24,8 @@
 // BlockFieldManager's rebuild paths:
 //   - BlockFieldManager::Init(): reuses the existing arrays when the block set
 //     did not change
+//   - BlockFieldManagerCollection: each ValuePack member lands in the field
+//     kind it belongs to
 //   - CyclicArray::getPrevious() const-correctness
 //
 // --bench  : GenericArray/CyclicArray construction cost (the start-up write
@@ -120,6 +122,30 @@ static void testFieldManagerReuse() {
 }
 
 // ---------------------------------------------------------------------------
+// BlockFieldManagerCollection::Init values reach the matching field kind
+// ---------------------------------------------------------------------------
+
+static void testFieldInitValues() {
+  using LatSet = D2Q9<T>;
+  AABB<T, 2> domain(Vector<T, 2>{T(0), T(0)}, Vector<T, 2>{T(8), T(8)});
+  BlockGeometry2D<T> geo(8, 8, 1, domain, T(1), 1);
+
+  using FIELDS = TypePack<RHO<T>, VELOCITY<T, LatSet::d>, POP<T, LatSet::q>>;
+  ValuePack<T, Vector<T, LatSet::d>, T> initValues(
+    T(1), Vector<T, LatSet::d>{T(2), T(2)}, T(3));
+  BlockFieldManagerCollection<T, LatSet, FIELDS> fields(geo, initValues.values);
+
+  // Scalar, vector component 1, and population direction 3 must each receive
+  // the ValuePack member that belongs to it.
+  CHECK_NEAR(fields.getField<RHO<T>>().getBlockField(0).get(0), T(1), 0.0);
+  CHECK_NEAR(
+    (fields.getField<VELOCITY<T, LatSet::d>>().getBlockField(0).get(0)[1]), T(2), 0.0);
+  CHECK_NEAR(
+    (fields.getField<POP<T, LatSet::q>>().getBlockField(0).template get<3>(0)),
+    T(3), 0.0);
+}
+
+// ---------------------------------------------------------------------------
 // CyclicArray const-correctness
 // ---------------------------------------------------------------------------
 
@@ -201,6 +227,9 @@ int main(int argc, char** argv) {
 
   std::printf("--- BlockFieldManager ---\n");
   testFieldManagerReuse();
+
+  std::printf("--- field initial values ---\n");
+  testFieldInitValues();
 
   std::printf("--- containers ---\n");
   testConstCorrectness();
