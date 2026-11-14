@@ -37,7 +37,8 @@ Machine (all tables):
 - Intel i7-11800H, 8 cores / 16 hardware threads, 1 NUMA node, 19 GB, 24 MiB L3
 - WSL2, kernel 6.18.54.1-microsoft-standard-WSL2, OpenMPI 4.1.2
 - hidden: `mpic++ -O2 -DFLOAT_TYPE=double -DThread_Num=1 -DMPI_ENABLED -D_HIDDEN_PROFILE`
-- full: `mpic++ -O3 -march=native -fopenmp -DFLOAT_TYPE=double -DMPI_ENABLED`
+- full: `mpic++ -O3 -march=native -fopenmp -DFLOAT_TYPE=double -DMPI_ENABLED` (`FLOAT_TYPE` is a
+  Makefile knob, §3.4)
 
 **Noise.** Repeating a sweep in a later session moved single points by up to 20% (hidden RCB at
 np=8: 25.38, then 30.27). Efficiency inside a table is safe because np=1 and the other points
@@ -204,7 +205,32 @@ The levers that follow are traffic and reuse — narrower storage (FP16/FP32 for
 the 19-population array so a line is not evicted between uses, and locality-aware placement —
 not more ranks, and not more OpenMP threads (§4).
 
-### 3.4 Controls that rule out the machine
+### 3.4 The traffic lever, tested in float
+
+`benchmarks/scaling/3d` takes `FLOAT_TYPE` (`make clean` first; flags are not tracked). Same
+session, RCB, 128^3, 50 steps for the sweep and 100 for the counters:
+
+| ranks | MLUPS f64 | MLUPS f32 | gain | IPC f64 | IPC f32 | miss/cell f64 | miss/cell f32 | instr/cell f64 | instr/cell f32 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 26.57 | 29.55 | +11% | 3.57 | 3.75 | 2.14 | 1.09 | 2040 | 1950 |
+| 4 | 56.23 | 90.95 | +62% | 2.29 | 3.15 | 4.19 | 1.45 | 2289 | 2193 |
+| 8 | 42.39 | 66.71 | +57% | 1.19 | 1.80 | 8.85 | 5.52 | 3043 | 2917 |
+
+- **Instruction count per cell is unchanged (-4%)**, so this is not a vectorisation effect: the
+  gain comes from the bytes and the misses those bytes cause.
+- **The gain scales with where §3.3 put the ceiling**: +11% at one rank (14% of it), +62% at four
+  (57%), +57% at eight (93%).
+- **Line traffic tracks the miss rate**: 70 / 93 / 354 B per cell, i.e. 8% / 33% / 91% of the same
+  26 GB/s ceiling. Halving the stored bytes does not halve the line traffic, because the L3 miss
+  rate per cell only falls from 8.85 to 5.52 at eight ranks.
+- **f32 is correct under MPI**: the fixed-grid checksum matches at np=1, 2 and 4.
+
+So the prediction was right in direction and too optimistic in size: float moves the peak from
+56 to 91 MLUPS at four ranks, but at eight ranks it is still at 91% of the ceiling. The next
+levers are FP16 storage (2 B per population) or splitting the population array so a line is used
+completely before eviction — not more ranks, and not more OpenMP threads (§4).
+
+### 3.5 Controls that rule out the machine
 
 - **Pure compute scales.** SHA-256 over a 1 MB buffer: 2034 MB/s alone, 1886-1971 MB/s on each
   of 8 concurrent processes, i.e. 93% of the single-process rate.
@@ -279,10 +305,10 @@ the knobs.
 
 ## 8. Next measurements
 
-1. **Traffic reduction, now that §3 names it the lever**: FP32 POP storage (168 B/cell instead of
-   336) on the CPU path, or splitting the 19-population array so one line is not evicted between
-   its read and its write. Predict the gain from §3.3: halving the line traffic puts np=8 back
-   near the ceiling with room to spare.
+1. **FP16 POP storage on the CPU path, or splitting the population array.** §3.4: float bought
+   +57% but left np=8 at 91% of the ceiling, because the L3 miss rate per cell only fell 1.6x.
+   Splitting the array (or storing 2 B per population) attacks the line traffic directly; the
+   same counter set measures whether it worked.
 2. A `hidden`-vs-`full` schedule comparison at fixed geometry: the full loop pays 28.9% at 64
    blocks even on one rank, so the same-rank halo copy is worth attacking.
 3. OpenMP over the pack/unpack groups with several blocks per rank, now that §5 is known.
