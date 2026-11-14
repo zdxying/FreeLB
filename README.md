@@ -36,7 +36,7 @@ module map, data model and dependency direction are in `docs/ARCHITECTURE.md`.
 
 `freelb.h` (declarations) and `freelb.hh` (implementations) wrap all active modules (core LBM, free surface, STL, voxel geometry with its builder and geometry-file IO, BlockLattice CA, checkpoint, writers, field checksum); a simulation `.cpp` normally needs only these two includes (see `examples/cavity3d`).
 The legacy PopLattice path is not wrapped and is frozen; `examples/legacy/*` include its headers (`data_struct/lattice.h(hh)`, `lbm/buoyancy.h`, `lbm/legacy_collision.h`, `ca/zhu_stefanescu*_legacy.h(hh)`) directly.
-Every header compiles on its own except the single baseline entry in `tools/check_headers.sh` (`utils/cuda_device.h` needs `nvcc`); the host and MPI sweeps each report 95 headers with only that failure, and the script exits 0. File-by-file module map: `docs/ARCHITECTURE.md` §3.
+Every header compiles on its own except the single baseline entry in `tools/check_headers.sh` (`utils/cuda_device.h` needs `nvcc`); the host and MPI sweeps each report 98 headers with only that failure, and the script exits 0. File-by-file module map: `docs/ARCHITECTURE.md` §3.
 
 
 OpenMP and MPI is enabled through the code. Cuda for multi-block structure is not supported for now
@@ -160,13 +160,13 @@ tools/geometry_build/geometry_build.exe tests/feature/casegen_geo_box3d/geo_box3
 - Boundary patches and entity/material ids are persisted and readable; `src/boundary/patch_binding.h` maps a patch kind to a task flag, and `examples/cavity3d` binds its Wall patch. Generated cases still select tasks from `[tasks]` and `[region.<name>]`, and casegen does not emit `[patch.*]` yet.
 - No `.vti` export and no minimum wall-thickness validation.
 - casegen never parses STL/CSG itself: an STL source is recorded in the `.geo` recipe as a path. A prebuilt geometry file and a geometry source spec are supported; direct STL/CSG import is still unsupported.
-- The 2-D path is unchanged (AABB flag boxes); the CUDA device mirror is not done, and only `examples/cavity3d` consumes a geometry file.
+- The 2-D path is unchanged (AABB flag boxes); the CUDA device mirror is not done, and only `examples/cavity3d` and `examples/couette3d` consume a geometry file.
 
 ## MPI communication
 
-Halo exchanges coalesce all links to one peer into **one message per peer rank per exchange**, so the message count follows the peers a rank talks to, not the number of blocks. The call sites do not change. Communication plans are rebuilt for every depth whenever the blocks or fields are rebuilt, and they reuse their buffers, so a step does not allocate. The level-filtered `(count)` overloads used by AMR sub-cycling coalesce the same way. The hidden-communication step uses the same coalesced plans (`CommMode` selects partial, full or all), and the cross-level `AverageCommunicate()` / `InterpolateCommunicate()` exchanges remain one message per communicator with the `MPI_Barrier()` that the sub-cycled path needs.
+Halo exchanges coalesce all links to one peer into **one message per peer rank per exchange**, so the message count follows the peers a rank talks to, not the number of blocks. The call sites do not change. Communication plans are rebuilt for every depth whenever the blocks or fields are rebuilt, and they reuse their buffers, so a step does not allocate. The level-filtered `(count)` overloads used by AMR sub-cycling coalesce the same way. The hidden-communication step uses the same coalesced plans (`CommMode` selects partial, full or all), and the cross-level `AverageCommunicate()` / `InterpolateCommunicate()` exchanges remain one message per communicator with the `MPI_Barrier()` that the sub-cycled path needs. On one node the schedule measured 13-21% slower than the full loop (`docs/PERF.md` §2.2); §2.3 measures the later Full-only receive-cell skip.
 
-**Known defect: partial exchange.** `NormalCommunicate()` refreshes only the populations selected by `getCommPopDir()` for each neighbour. The interior reads those from the halo, but the halo is collided too, and no proper subset of the populations is closed under collision; `Stream()` then carries the unrefreshed slots around the ring, including parts that no exchange writes. `NormalFullCommunicate()` is the correct reference (a single-block run agrees with it). In the measured 2-D same-level runs with `Collide → Stream → Communicate`, partial is bit-identical on the block interfaces, with the residual confined to domain-boundary cells; with the repository's `Stream → Collide → Communicate` order it diverges from the interfaces inward within a few steps. 3-D has no consistency evidence, and AMR is not supported. Affected: `cazsAref2d` and `openboundary2d` (partial), `cavity2d`/`cavity3d` (hidden step built on partial); `couette2d`/`cavref2d` use full. Usable range and rejected subsets: [docs/INTP_COMM_OVERFLOW_BUG.md](docs/INTP_COMM_OVERFLOW_BUG.md) §18.9 ("partial usable-range criterion" / usable range); defect and unfixed scope: [docs/INTP_COMM_OVERFLOW_BUG.md](docs/INTP_COMM_OVERFLOW_BUG.md) §18 ("same-level partial communication" / Same-level partial communication).
+**Known defect: partial exchange.** `NormalCommunicate()` refreshes only the populations selected by `getCommPopDir()` for each neighbour. The interior reads those from the halo, but the halo is collided too, and no proper subset of the populations is closed under collision; `Stream()` then carries the unrefreshed slots around the ring, including parts that no exchange writes. `NormalFullCommunicate()` is the correct reference (a single-block run agrees with it). In the measured 2-D same-level runs with `Collide → Stream → Communicate`, partial is bit-identical on the block interfaces, with the residual confined to domain-boundary cells; with the repository's `Stream → Collide → Communicate` order it diverges from the interfaces inward within a few steps. 3-D has no consistency evidence, and AMR is not supported. Affected: `cazsAref2d` and `openboundary2d` (partial); the hidden step defaults to `CommMode::Full`, so `cavity2d`/`cavity3d` are not affected; `couette2d`/`cavref2d` use full. Usable range and rejected subsets: [docs/INTP_COMM_OVERFLOW_BUG.md](docs/INTP_COMM_OVERFLOW_BUG.md) §18.9 ("partial usable-range criterion" / usable range); defect and unfixed scope: [docs/INTP_COMM_OVERFLOW_BUG.md](docs/INTP_COMM_OVERFLOW_BUG.md) §18 ("same-level partial communication" / Same-level partial communication).
 
 Field exchanges use a separate tag range, so a decomposition must stay below 16384 blocks. An Aver/Intp cell index outside its block aborts through `flbcomm::checkCellIndex()` instead of writing past the block; a refined block clipped at the domain edge can produce one ([docs/INTP_COMM_OVERFLOW_BUG.md](docs/INTP_COMM_OVERFLOW_BUG.md)).
 
@@ -184,6 +184,13 @@ The table gives the lid-driven cavity flow benchmark (`benchmarks/cavity3d` and 
 | i7-8750H        | Ubuntu 22.04 WSL2 | 124 |
 | RTX 4080        | Ubuntu 22.04      | 2939 |
 | RTX 3060 Laptop | Ubuntu 22.04 WSL2 | 1581 |
+
+The table is 100³ D3Q19 in FP32 (`FLOAT_TYPE=float`); the CPU rows use `-O3 -march=native
+-mtune=native -D_UNROLLFOR -DSingleBlock_OMP` from `benchmarks/cavity3d/Makefile`. The thread count
+was not recorded: a default build keeps the `.ini` value (`thread_num = 32`) but has no OpenMP, and
+`make omp` replaces it with `omp_get_max_threads()`. The GPU rows use the same case under
+`benchmarks/cavity3d_cu`. These single-block numbers are not comparable to the MPI curves in
+`docs/PERF.md` (128³ full loop, 1-8 ranks).
 
 ### MPI scaling
 

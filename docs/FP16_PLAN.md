@@ -1,7 +1,7 @@
 # GPU POP storage and policy (RegPop/DirectPop, CSE, FP16)
 
-Status: implemented (FP16 off by default; RegPop is the default of `benchmarks/cavity3d_cu`) | Updated: 2026-11-09 | Target: the four combinations FP32/FP16 × RegPop/DirectPop for D3Q19 are available and measured in `benchmarks/cavity3d_cu`; FP16 changes POP storage only, and FP32 stays bit-identical while it is off by default.
-Exit condition: when FP16S (half2 packing) lands and is re-measured, FP16 is turned on by default, the POP storage format changes, or `cavity3d_cu` unifies `--reg`/`--base` into a single policy or adds a third POP policy, the storage and policy decision moves to the CUDA mirror in `docs/ARCHITECTURE.md` §6 and the numbers here are superseded by a new table.
+Status: implemented (FP16 off by default; RegPop is the default of `benchmarks/cavity3d_cu`) | Updated: 2026-11-14 | Target: the four combinations FP32/FP16 × RegPop/DirectPop for D3Q19 are available and measured in `benchmarks/cavity3d_cu`; FP16 changes POP storage only, and FP32 stays bit-identical while it is off by default.
+Exit condition: when FP16C (half2 packing) lands and is re-measured, FP16 is turned on by default, the POP storage format changes, or `cavity3d_cu` unifies `--reg`/`--base` into a single policy or adds a third POP policy, the storage and policy decision moves to the CUDA mirror in `docs/ARCHITECTURE.md` §6 and the numbers here are superseded by a new table.
 
 ## 0. Conclusions
 
@@ -15,7 +15,7 @@ Exit condition: when FP16S (half2 packing) lands and is re-measured, FP16 is tur
 `PopStorage<T>` (`src/utils/alias.h`) defaults to `= T`; when `FREELB_POP_FP16` is defined and `T = float`, it is `= __half`. **Only the storage element type of the POP field changes**; RHO/VELOCITY/flag and every macroscopic field stay float.
 
 - The FP32 path runs 2211 MLUPS ≈ 336 GB/s effective bandwidth, already at the nominal peak of the RTX 3060 Laptop (336 GB/s); the minimum traffic per cell per step is 152 B (19 reads + 19 writes × 4 B). FP16 halves the traffic at 2 B/pop while the arithmetic stays FP32.
-- Precision cost: a 10-bit mantissa, ~5e-4 relative rounding per write-back. FluidX3D has already validated feasibility in its FP16S/FP16C modes; known failure modes: very long runs, high Ma, multiphase with a large density ratio. On the same card FluidX3D FP16S is 4012 MLUPS, this implementation FP16C about 4113 MLUPS — comparable.
+- Precision cost: a 10-bit mantissa, ~5e-4 relative rounding per write-back. FluidX3D has already validated feasibility in its FP16S/FP16C modes; known failure modes: very long runs, high Ma, multiphase with a large density ratio. On the same card FluidX3D's storage-only FP16S is 4012 MLUPS and this implementation, also storage-only (2 B/pop, FP32 arithmetic), is about 4113 MLUPS — comparable.
 - The shared-memory route has been rejected by an ablation experiment (gather at the same index, zero cross-cell reuse); FP16 is the only next step whose gain is of the right order.
 - Only POP is touched: RHO/VELOCITY/flag stay float (under 5% of the traffic, no gain). `FREELB_POP_FP16` is not defined by default; `benchmarks/cavity3d_cu/Makefile` has `FP16 ?= 0`, and `make FP16=1` when needed.
 
@@ -149,5 +149,5 @@ D3Q19 / `CyclicArray` / RTX 3060 (sm_86) / 100³ lid-driven cavity / 1000 steps,
 
 ## 8. Phase 2
 
-- FP16S: half2 packing + a 2 cell/thread restructure, closing the ~12% gap from FP16C to FP16S (on the same card FP16C about 4113 MLUPS; FluidX3D FP16S 4012 MLUPS).
+- FP16C: half2 packing + a 2 cell/thread restructure, closing the ~12% gap from the current storage-only FP16S. The current mode is 2 B/pop with FP32 arithmetic and about 4113 MLUPS on this card, against FluidX3D FP16S 4012 MLUPS.
 - Explicit `__float2half2` vectorisation, `cp.async`/L2 policy evaluation.

@@ -1,6 +1,6 @@
 # FreeLB architecture and module map
 
-Status: current (factual; no implementation phase) | Updated: 2026-11-09 | Target: let a change find its place before any code is written
+Status: current (factual; no implementation phase) | Updated: 2026-11-14 | Target: let a change find its place before any code is written
 
 > This file records the present: where things are, which way dependencies point, how data is
 > organised. Judgement rules and gates are in `AGENTS.md`; the trade-offs, evidence and todos
@@ -137,7 +137,10 @@ and group buffers are disjoint, so groups are the unit of parallelism; above a g
 threshold pack and unpack run under OpenMP, with every MPI call kept outside the parallel region.
 Below the threshold receives are waited per group, so the first group can be unpacked before the
 last arrives. The hidden step schedules adjacent-cell collision, post-receive + pack/send, interior
-collision, wait for sends, same-rank halo copy, then wait/unpack for remote halos.
+collision, wait for sends, same-rank halo copy, then wait/unpack for remote halos. Under the
+default `CommMode::Full` the interior collision omits the neighbour-supplied receive cells, because
+the full copy/unpack rewrites every population of those cells before the next `Stream`; `Partial`
+and `All` keep the full cell set.
 
 **Tags: fixed slots, receiver-derived order.** Every exchange uses one of seven constant slots in
 `parallel/comm_plan.h`: `DirTag/FullTag/AllTag/AverTag/IntpTag/AllAverTag/AllIntpTag`. A

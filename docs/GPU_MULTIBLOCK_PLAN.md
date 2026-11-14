@@ -1,20 +1,20 @@
 # GPU multi-block support evaluation plan
 
-Status: partial: M0 partially landed (M0-2 only) | Updated: 2026-11-09 | Target: prepare multi-block capability for AMR (cross-resolution) and multi-GPU, not to speed up a uniform grid.
-Machine: RTX 3060 Laptop / sm_86 / 30 SM / 6 GB / CUDA 12.5 (WSL2) | Exit condition: the Go/No-Go gate in §7 gives a verdict; if No-Go, keep only the remaining M0 guard and the §8.2 active-index compaction. **§7 currently has no recorded verdict.**
+Status: partial: M0 landed (M0-1 guard, M0-2 bounds); M1 deferred | Updated: 2026-11-14 | Target: prepare multi-block capability for AMR (cross-resolution) and multi-GPU, not to speed up a uniform grid.
+Machine: RTX 3060 Laptop / sm_86 / 30 SM / 6 GB / CUDA 12.5 (WSL2) | Exit condition: the Go/No-Go gate in §7 gives a verdict; if No-Go, keep only the M0 guard and the §8.2 active-index compaction. **§7 currently has no recorded verdict.**
 
 ## 0. Summary
 
-- **Current state**: the GPU path runs only `BlockLats[0]`; with `block_num > 1` it silently computes only 1/N of the cells — a correctness hazard, not a performance issue, and it should be closed first.
+- **Current state**: the GPU path runs only `BlockLats[0]`; the M0-1 guard now refuses `block_num > 1` instead of silently computing 1/N of the cells. Multi-block remains unsupported; the guard is a correctness fix, not a capability.
 - **Necessity**: only **AMR (cross-resolution)** and **multi-GPU** genuinely require multi-block. The two common justifications, VRAM and sparse geometry, **do not hold** once the arithmetic is done (see §2); do not use them as the basis for starting the work.
 - **Performance cost**: the dominant term is kernel launch, not bandwidth and not wavefront quantisation. Measured marginal cost on this card under WSL is ~6.6 µs/launch; 2 launches per block per step, so 8 blocks cost about +47% time (throughput −32%) and 16 blocks about +103% (throughput −51%). **CUDA Graph can pull the N≤32 cost back to ≤15%**, and that is the key variable deciding whether to do this at all.
-- **Recommendation**: do the remaining M0 guard first (zero risk); defer M1 until the two measurements in §8 and the active-index compaction are done, and start it only when the §7 Go condition holds; AMR/cross-resolution is a separate phase.
+- **Recommendation**: M0 is landed (zero risk); defer M1 until the two measurements in §8 and the active-index compaction are done, and start it only when the §7 Go condition holds; AMR/cross-resolution is a separate phase.
 
 ## 1. Current state (code facts)
 
 | Location | Fact |
 |---|---|
-| `src/data_struct/block_lattice.hh:991-1018` | Comment `for now only one block is supported`; `CuDevStream` and both `CuDevApplyCellDynamics` overloads hard-code `BlockLats[0]` (`:995`, `:1004`, `:1015`); the multi-block loop is already written but commented out |
+| `src/data_struct/block_lattice.hh` (`RequireSingleCudaBlock`) | `CuDevStream` and both `CuDevApplyCellDynamics` overloads call the guard, then hard-code `BlockLats[0]`; the multi-block loop is already written but commented out |
 | `README.md` | `Cuda for multi-block structure is not supported for now` |
 | `benchmarks/cavity3d_cu/cavity3d.ini` | `block_num = 1` (the GPU benchmark only measures a single block) |
 | `src/data_struct/block_lattice.hh:401-402` | `CuDevStream` does one `<<<LatSet::q, 1>>>` launch per block (19 CTAs × 1 thread), only to rotate pointers |
@@ -28,7 +28,7 @@ Machine: RTX 3060 Laptop / sm_86 / 30 SM / 6 GB / CUDA 12.5 (WSL2) | Exit condit
 
 **An existing defect (closely tied to multi-block, fixed in M0)**
 
-**Silent error**: with `block_num > 1` the GPU computes only block 0, the POP of every other block stays at its initial value, and the program still prints `Calculation Complete!` and MLUPS. This is the same class of problem as the sm_89 incident recorded in `benchmarks/cavity3d_cu/cavity3d.cu` (a failed launch is not checked). The M0-1 error guard has not landed yet (§4).
+**Silent error**: with `block_num > 1` the GPU computed only block 0, the POP of every other block stayed at its initial value, and the program still printed `Calculation Complete!` and MLUPS. This is the same class of problem as the sm_89 incident recorded in `benchmarks/cavity3d_cu/cavity3d.cu` (a failed launch is not checked). The M0-1 guard now refuses that run before the first step (§4).
 
 ## 2. Necessity classification
 
@@ -137,15 +137,15 @@ Both columns are relative to the current 452 µs; the [B] data at N ≥ 32 has a
 
 ## 4. Implementation plan
 
-### M0 Safety guard (partially landed)
+### M0 Safety guard (landed)
 
 | Item | Content | File | Status |
 |---|---|---|---|
-| M0-1 | `BlockLatticeManager::CuDev*` **errors out** when `BlockLats.size() > 1`, no longer silently computing block 0 only | `block_lattice.hh:991-1018` | **Not done (open correctness item)** |
+| M0-1 | `BlockLatticeManager::CuDev*` **errors out** when `BlockLats.size() > 1`, no longer silently computing block 0 only | `block_lattice.hh` (`RequireSingleCudaBlock`) | **Landed 2026-11-14** |
 | M0-2 | both cell-dynamics kernels get an `if (idx >= n)` bounds check | `block_lattice.h:292`, `:306` | **Landed** |
-| M0-3 | checksum covers all blocks (`getBlockLat(0)` → loop over all) | `benchmarks/cavity3d_cu/cavity3d.cu`, `field_checksum.h` | **Not done (open correctness item)** |
+| M0-3 | checksum covers all blocks (`getBlockLat(0)` → loop over all) | `benchmarks/cavity3d_cu/cavity3d.cu`, `field_checksum.h` | Not done; unreachable until M1 |
 
-Rollback: M0-1/M0-3 only add a guard and a loop; no behaviour change (the single-block path checksum must stay bit-identical).
+Rollback: M0-1/M0-3 only add a guard and a loop; no behaviour change (the single-block path checksum must stay bit-identical). M0-1's bit-identity was verified against a pre-guard build, and `block_num = 4` exits 1 with no completion line.
 
 ### M1 Single-card same-resolution multi-block (deferred)
 

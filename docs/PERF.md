@@ -452,7 +452,14 @@ measures np=1 as the baseline even when it is not listed.
    exists to hide fabric latency, so the ranking can only be settled on a cluster — and the comm
    plan's design intent (one message per peer) is unmeasured until then. This is the largest
    remaining gap in the whole study.
-3. FP16 POP storage on the CPU path, or splitting the population array: §3.4 says float bought
-   +57% by halving the demand-miss rate; 2 B per population attacks the same quantity.
-4. OpenMP over the pack/unpack groups with several blocks per rank, now that §5 is known.
+3. **FP16 POP storage on the CPU path is rejected; splitting the population array remains.**
+   §3.4 says float bought +57% by halving the demand-miss rate, and 2 B per population attacks
+   the same quantity, but the kernel is latency-bound, the MPI layer only specialises float/double
+   sends (`parallel/mpi_manager.hh:99-109`), the checkpoint scalar tag rejects unlisted element
+   types (`io/checkpoint.hh:126-143`), and the 1e-6 regression tolerance is far below FP16's
+   ~5e-4 rounding. Splitting the 19-population array so a line is used completely before eviction
+   is the remaining CPU traffic experiment.
+4. **Pack/unpack OpenMP is landed, not measured.** The group-parallel pack/unpack and its serial
+   threshold are in `parallel/plan_runner.h` (`4430d78`, whose verification records no benchmark
+   comparison); a measured A/B at several blocks per rank against the serial threshold remains.
 5. np=16 (SMT) to locate the knee, and a bare-metal repeat to quantify the WSL2 share.

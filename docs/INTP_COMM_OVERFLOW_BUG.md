@@ -1,6 +1,6 @@
 # Known communication defects (Intp out-of-bounds, MPI send/recv layout, cazsAref2d startup, same-level partial not refreshed)
 
-Status: the exit condition is the §17.4 fix, the §17.7 handover to `examples/cazsAref2d` maintenance, and closing §18.8.3/§18.8.4, at which point this document is deleted; the usable-range criterion for same-level partial is folded into §18.9 (voided once 3D partial/full bit-identical measurement lands or the partial path is deleted); the local Intp out-of-bounds (§1) and the MPI Intp/Aver send/recv layout (§16/§17) are fixed, the rest are not | Updated: 2026-11-09 | Target: keep only criteria, invariants, guard mappings and unfixed defects
+Status: the exit condition is the §17.4 fix, the §17.7 handover to `examples/cazsAref2d` maintenance, and closing §18.8.3/§18.8.4, at which point this document is deleted; the usable-range criterion for same-level partial is folded into §18.9 (voided once 3D partial/full bit-identical measurement lands or the partial path is deleted); the local Intp out-of-bounds (§1) and the MPI Intp/Aver send/recv layout (§16/§17) are fixed, the rest are not | Updated: 2026-11-14 | Target: keep only criteria, invariants, guard mappings and unfixed defects
 
 ## 0. Conclusions that still hold
 
@@ -173,9 +173,9 @@ The owner is the AMR runtime refinement path of `examples/cazsAref2d`, unrelated
 
 ## 18. Same-level partial communication: only inflow directions refreshed (not fixed)
 
-`NormalCommunicate()` (`block_lattice.hh:1816`) refreshes, for every halo cell, only the direction set D given by `getCommPopDir()` (`src/parallel/communicator.h:64`); `normalFullCommunicate()` (`:1835`) refreshes all q. The two differ only in the halo's **unrefreshed slots D̄** (all q minus D). The defect is unrelated to AMR, reproduces at `np=1`, and exists in both 2D and 3D; whether it is acceptable depends on main-loop order, dimensionality and ghost readers — the criterion, measurements, rejected subsets and the cost of full are in §18.9, and only the defect itself and the open items are kept here.
+`NormalCommunicate()` (`block_lattice.hh:1457`) refreshes, for every halo cell, only the direction set D given by `getCommPopDir()` (`src/parallel/communicator.h:64`); `normalFullCommunicate()` (`:1675`) refreshes all q. The two differ only in the halo's **unrefreshed slots D̄** (all q minus D). The defect is unrelated to AMR, reproduces at `np=1`, and exists in both 2D and 3D; whether it is acceptable depends on main-loop order, dimensionality and ghost readers — the criterion, measurements, rejected subsets and the cost of full are in §18.9, and only the defect itself and the open items are kept here.
 
-Affected call sites: `cazsArefblock2d.cpp:398,406`, `openbd2d.cpp:189`, `cavity2d.cpp:253`, `cavity3d.cpp:257` (hidden defaults to Partial, with full used at the output step and the final checkpoint: `cavity2d.cpp:266,284`, `cavity3d.cpp:270,288`); `couette2d.cpp:215` and `cavref2d.cpp:228` use full and are unaffected; `cazsblock2d`'s field path (`cazsblock2d.cpp:424`) is also unaffected.
+Partial is taken by `cazsArefblock2d.cpp:398,406` and `openbd2d.cpp:189` (through `Communicate()`). The hidden step defaults to `CommMode::Full` (`cavity2d.cpp:253`, `cavity3d.cpp:295`; full at the output step and the final checkpoint: `cavity2d.cpp:266,284`, `cavity3d.cpp:308,327`), so `cavity2d`/`cavity3d` are not affected; `couette2d.cpp:215` and `cavref2d.cpp:228` use full and are unaffected; `cazsblock2d`'s field path (`cazsblock2d.cpp:424`) is also unaffected.
 
 Guard: `tests/block/normal_comm_correctness` compares the inner checksums of partial and full under the same decomposition; by default it only reports, and `--strict` is the pass condition. AGENTS.md §3 records it as the acceptance condition for this known gap. It runs single-process only, and `tests/feature/hidden_comm` only shows hidden agrees with plain (both wrong the same way), so **there is no evidence for partial vs full on the MPI side**.
 
@@ -194,14 +194,14 @@ Measured on the 8 geometries of `tests/block/comm_index` at np=4 (`N` = block ce
 | lv3 inset | 41 | 69 | 145 |
 | uniform / ring refined | 0 | 0 | 0 |
 
-Invariant: the out-of-range indices are read by `packNormalSend` (`block_lattice.hh:215`) and written by `unpackNormalRecv` (`:231`); the packed cells are not in `_collideFirst`, i.e. **pack first, collide after**, so what is sent is the pre-collision value; on the same geometry `MPIComm`'s count is 0, so that path is unaffected. Rebuilding the running geometry with `useHelperOlap = false` makes the two sides' sets agree, pinning the cause on the overlap frame mismatch — the same class as §14 (Intp send/recv layout) and §15.2 (Aver send/recv length): the two sides do not enumerate the same set in the same frame.
+Invariant: the out-of-range indices are read by `packNormalSend` (`block_lattice.hh:251`) and written by `unpackNormalRecv` (`:267`); the packed cells are not in `_collideFirst`, i.e. **pack first, collide after**, so what is sent is the pre-collision value; on the same geometry `MPIComm`'s count is 0, so that path is unaffected. Rebuilding the running geometry with `useHelperOlap = false` makes the two sides' sets agree, pinning the cause on the overlap frame mismatch — the same class as §14 (Intp send/recv layout) and §15.2 (Aver send/recv length): the two sides do not enumerate the same set in the same frame.
 
 #### 18.8.4 Boundaries of the hidden path (not fixed)
 
-- `ApplyCellDynamicsWithHiddenComm` has only one overload (`block_lattice.h:502`), with no `count` / level filter parameter, so **sub-cycled AMR steps cannot use it**: measured against the level-filtered plain path, the first step already gives `ndiff = 116901, maxdiff = 0.0667`.
-- In non-MPI builds a hidden step does no halo exchange at all; the `#else` at `block_lattice.hh:1555` falls straight back to `ApplyCellDynamics`. Know this when writing single-process comparisons.
-- Under `_VOX_ENABLED` both half-passes are wrong: they use the raw `id` and `flagarr[id]` (`block_lattice.hh:202-204`, `:294-296`), whereas `ApplyCellDynamics` uses `map[id]` / `getVoxNum()` (`block_lattice.hh:133-150`).
-- The comment at `block_lattice.hh:73` says `getPrevious()` reads the neighbour cell. It reads this cell's pre-stream value (`CyclicArray::getPrevious`, `field.h:716-726`), i.e. a **self-read**; do not treat `getPrevious()` in a BC as the source of "reading a ghost".
+- `ApplyCellDynamicsWithHiddenComm` has only one overload (`block_lattice.h:548`), with no `count` / level filter parameter, so **sub-cycled AMR steps cannot use it**: measured against the level-filtered plain path, the first step already gives `ndiff = 116901, maxdiff = 0.0667`.
+- In non-MPI builds a hidden step does no halo exchange at all; the `#else` at `block_lattice.hh:1411` falls straight back to `ApplyCellDynamics` (`:1413`). Know this when writing single-process comparisons.
+- Under `_VOX_ENABLED` both half-passes are wrong: they use the raw `id` and `flagarr[id]` (`block_lattice.hh:238-240`, `:331-334`), whereas `ApplyCellDynamics` uses `map[id]` / `getVoxNum()` (`block_lattice.hh:156-199`).
+- The comment at `block_lattice.hh:74-76` says `getPrevious()` reads the neighbour cell. It reads this cell's pre-stream value (`CyclicArray::getPrevious`, `field.h:716-726`), i.e. a **self-read**; do not treat `getPrevious()` in a BC as the source of "reading a ghost".
 
 ### 18.9 Usable-range criterion for partial
 
