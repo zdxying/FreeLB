@@ -9,9 +9,14 @@
 TARGET = scaling_bench3d.exe
 ROOT := ../../..
 
+# Precision is a knob so the traffic hypothesis can be tested: float stores 168
+# B/cell instead of 336.  Compiler flags are not tracked as dependencies, so
+# switching needs `make clean` first (AGENTS.md §2, build).
+FLOAT_TYPE ?= double
+
 FLAGS += -O3 -march=native -mtune=native
 FLAGS += -fopenmp
-FLAGS += -DFLOAT_TYPE=double
+FLAGS += -DFLOAT_TYPE=$(FLOAT_TYPE)
 FLAGS += -DMPI_ENABLED
 
 CXXC := mpic++
