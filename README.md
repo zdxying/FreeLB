@@ -185,6 +185,19 @@ The table gives the lid-driven cavity flow benchmark (`benchmarks/cavity3d` and 
 | RTX 4080        | Ubuntu 22.04      | 2939 |
 | RTX 3060 Laptop | Ubuntu 22.04 WSL2 | 1581 |
 
+### MPI scaling
+
+`benchmarks/scaling` measures the whole step (`ApplyCellDynamics` -> `Stream` ->
+`NormalFullCommunicate`) over 1-8 ranks on one node, with two decompositions (fixed block grid
+and RCB) and a per-phase breakdown. `docs/PERF.md` holds the current numbers, the machine they
+were taken on, and what they do not show; the single-block table above and these curves are not
+comparable.
+
+```bash
+make -C benchmarks/scaling/3d
+cd benchmarks/scaling && N=128 B=2 STEPS=50 RANKS="1 2 4 8" ./scaling.sh 3d
+```
+
 
 ## License
 FreeLB is licensed under the GNU GPL v3 license.

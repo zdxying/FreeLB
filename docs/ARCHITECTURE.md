@@ -211,7 +211,7 @@ Outside `src/`:
 | --- | --- |
 | `examples/<name>/` | one case = `main.cpp/.cu` + `Makefile` + `.ini`; reference for assembly and loop |
 | `tests/<category>/<name>/` | self-contained test targets, built and run by `tests/run_tests.sh` |
-| `benchmarks/<name>/` | performance benchmarks; `hidden_comm`/`plain_comm` dispatch into `2d/`/`3d/` |
+| `benchmarks/<name>/` | performance benchmarks; `hidden_comm`/`plain_comm` dispatch into `2d/`/`3d/`, `scaling` holds the full-loop engine (`3d/`) and the rank-sweep driver; results and their reading are in `docs/PERF.md` |
 | `generated/lbm/` | csegen output, never edited by hand |
 | `third_party/cse/` | the CSE code generator (optional) |
 | `tools/cse/` | csegen design and bridge, see `tools/cse/DESIGN.md` |
