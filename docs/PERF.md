@@ -137,6 +137,50 @@ run afterwards.
    (196 ns/cell). The comm share rises 18.6% -> 36.3%, which covers part of it; §3 measures the
    rest.
 
+### 2.1 The same-rank halo tax, with no MPI at all
+
+One rank, 128^3, 50 steps, only the block count changes. `comm` here is entirely the same-rank
+halo copy, so this is pure decomposition overhead:
+
+| blocks per side | blocks | block edge | MLUPS | comm % |
+| --- | --- | --- | --- | --- |
+| 1 | 1 | 128 | 26.56 | 0.0 |
+| 2 | 8 | 64 | 21.69 | 15.1 |
+| 4 | 64 | 32 | 16.33 | 29.0 |
+| 8 | 512 | 16 | 11.79 | 38.0 |
+
+Splitting the domain costs **56% of the throughput** before a single MPI message is sent. That is
+the whole explanation for the block-size ordering in §1 and §2: edge 64 beats edge 32 not through
+caching but because it pays a smaller halo tax. It also sets the bar any "locality-aware
+decomposition" has to beat: the win from RCB (+23-30%) is smaller than the tax it avoids.
+
+### 2.2 The hidden-communication schedule is slower on one node
+
+Same geometry, same build, only the schedule changes — `full` is
+`ApplyCellDynamics -> Stream -> NormalFullCommunicate`, `hidden` is
+`Stream -> ApplyCellDynamicsWithHiddenComm` (the partial-exchange schedule the 2-D/3-D examples
+use):
+
+| ranks | blocks | full MLUPS | hidden MLUPS | hidden vs full |
+| --- | --- | --- | --- | --- |
+| 1 | 8 | 21.65 | 18.83 | -13% |
+| 1 | 64 | 16.51 | 13.84 | -16% |
+| 8 | 8 | 35.58 | 29.15 | -18% |
+| 8 | 64 | 21.95 | 17.33 | -21% |
+
+The schedule that exists to hide MPI latency is **13-21% slower everywhere on this host**, and the
+gap widens with rank count. Two reasons are visible in §3 and in the code: the partial exchange
+packs a selected subset of populations with a strided access pattern, which costs instructions,
+and the overlap it relies on does not happen — messages are about 290 KB, far above the 32 KB
+rendezvous limit (`btl_vader_rndv_eager_limit`), so `Isend` completes only when the peer enters
+MPI, and `MPI_THREAD_FUNNELED` leaves no progress thread.
+
+Caveat: the schedule is designed for a **fabric**, where an exchange costs orders of magnitude
+more than a shared-memory copy. This measurement cannot say whether it wins on a cluster; it says
+that on one node it is a pessimisation, and that the examples' default is therefore not the fast
+path here. The same schedule also carries the documented partial-exchange defect (README, "MPI
+communication"), so on this configuration it is both slower and less correct.
+
 ## 3. Counters: what the memory system is doing
 
 Per-rank hardware counters, RCB, 128^3, `steps=100`. **The benchmark executes `10 + 3*steps`
@@ -299,31 +343,19 @@ lever, not threads.
 
 ## 5. A measurement trap
 
-`BlockLatticeManager::ApplyCellDynamicsWithHiddenComm` guards the interior collision with
-
-```cpp
-#if defined(_OPENMP) && !defined(_HIDDEN_PROFILE) && !defined(SingleBlock_OMP)
-```
-
-so a build with `_HIDDEN_PROFILE` — the build that produces the phase split in §1 — **runs the
-interior collision serially**. An A/B test of OpenMP against a profiled build is invalid: the
-first attempt showed 8 threads giving 1.01x, entirely because the largest phase was not
-threaded. The full-loop engine always reports phases and never defines `_HIDDEN_PROFILE`.
+`ApplyCellDynamicsWithHiddenComm` guards its interior collision with
+`#if defined(_OPENMP) && !defined(_HIDDEN_PROFILE) && !defined(SingleBlock_OMP)`, so the build that
+produces the phase split in §1 **runs that collision serially**. An OpenMP A/B against a profiled
+build is invalid — the first attempt showed 1.01x with 8 threads. The full-loop engine reports
+phases unconditionally and never defines `_HIDDEN_PROFILE`.
 
 ## 6. What these numbers do not show
 
-- **No multi-node run.** One host, one MPI world over shared memory. Fabric scaling, weak
-  scaling and interconnect cost are unmeasured.
-- **No GPU.** The CUDA path is single-block and is not part of this comparison.
-- **No direct MLP counter.** This host exposes only the generic PMU events, so L1 fill-buffer
-  occupancy cannot be read; §3 bounds the memory path with a bandwidth probe instead.
-- **`cache-misses` is the generic event.** It maps to the host's last-level cache, and its
-  definition is not documented for this CPU; the misses-per-cell figures are used as a ratio
-  between rank counts, not as absolute traffic.
-- **WSL2.** Hyper-V virtualises the memory path; bare-metal efficiency is expected to be higher
-  and is not measured here.
-- **The full loop is not the README's benchmark.** Ranks and a block grid differ from the
-  single-block 100^3 table there; the two are not comparable.
+No multi-node run (one host, one MPI world over shared memory, so fabric scaling, weak scaling and
+interconnect cost are unmeasured); no GPU (the CUDA path is single-block); no DRAM counter and no
+L1 fill-buffer counter (the traffic figures are demand misses x 64 B, a lower bound); WSL2, whose
+virtualised memory path should cost efficiency against bare metal; and a full loop that is not the
+README's single-block 100^3 benchmark, so the two are not comparable.
 
 ## 7. Reproduce
 
@@ -343,13 +375,16 @@ the knobs.
 
 ## 8. Next measurements
 
-1. **FP16 POP storage on the CPU path, or splitting the population array.** §3.4: float bought
-   +57% by roughly halving the demand-miss rate (2.85 -> 1.78 per cell at eight ranks) and lifting
-   IPC 1.19 -> 1.80. Storing 2 B per population attacks the same quantity; the same counter set
-   measures whether it worked.
-2. A `hidden`-vs-`full` schedule comparison at fixed geometry: the full loop pays 28.9% at 64
-   blocks even on one rank, so the same-rank halo copy is worth attacking.
-3. OpenMP over the pack/unpack groups with several blocks per rank, now that §5 is known.
-4. np=16 (SMT) to locate the knee, and a bare-metal repeat to quantify the WSL2 share.
-5. Multi-node strong and weak scaling, the only way to measure the comm plan's design intent
-   (one message per peer) rather than its shared-memory path.
+1. **Attack the same-rank halo tax (§2.1).** It costs 56% of the throughput at 512 blocks and 29%
+   at 64, with no MPI involved. The obvious targets are the copy itself (it moves whole
+   populations, not just the overlap that is read) and the block count the default decomposition
+   produces. Any locality-aware assignment should be judged against this number, not against the
+   scattered baseline.
+2. **Multi-node strong and weak scaling.** §2.2 shows the hidden schedule losing on one node; it
+   exists to hide fabric latency, so the ranking can only be settled on a cluster — and the comm
+   plan's design intent (one message per peer) is unmeasured until then. This is the largest
+   remaining gap in the whole study.
+3. FP16 POP storage on the CPU path, or splitting the population array: §3.4 says float bought
+   +57% by halving the demand-miss rate; 2 B per population attacks the same quantity.
+4. OpenMP over the pack/unpack groups with several blocks per rank, now that §5 is known.
+5. np=16 (SMT) to locate the knee, and a bare-metal repeat to quantify the WSL2 share.
