@@ -180,8 +180,8 @@ halo that is aliased instead of copied, and neither is a local change.
 
 Same geometry, same build, only the schedule changes — `full` is
 `ApplyCellDynamics -> Stream -> NormalFullCommunicate`, `hidden` is
-`Stream -> ApplyCellDynamicsWithHiddenComm` (the partial-exchange schedule the 2-D/3-D examples
-use):
+`Stream -> ApplyCellDynamicsWithHiddenComm` (the full-exchange schedule the 2-D/3-D examples use;
+the default `CommMode` is `Full`):
 
 | ranks | blocks | full MLUPS | hidden MLUPS | hidden vs full |
 | --- | --- | --- | --- | --- |
@@ -200,8 +200,63 @@ MPI, and `MPI_THREAD_FUNNELED` leaves no progress thread.
 Caveat: the schedule is designed for a **fabric**, where an exchange costs orders of magnitude
 more than a shared-memory copy. This measurement cannot say whether it wins on a cluster; it says
 that on one node it is a pessimisation, and that the examples' default is therefore not the fast
-path here. The same schedule also carries the documented partial-exchange defect (README, "MPI
-communication"), so on this configuration it is both slower and less correct.
+path here. The `CommMode::Partial` variant of the schedule still carries the documented
+partial-exchange defect (README, "MPI communication"); the default `Full` exchange does not.
+
+### 2.3 The hidden/Full step skips the receive-cell collision
+
+The hidden schedule collides in two halves around the exchange. Under the default `CommMode::Full`
+the full copy and unpack rewrite every population of a neighbour-supplied cell before the next
+`Stream`, so colliding those cells is dead work. The step now selects a `_collideLastFull` list
+that omits them (same-rank `Comm.Comms` and remote `MPIComm.Recvs`); `Partial` and `All` keep the
+old set. The skip is a list choice, not a per-cell test.
+
+Hidden engine, 128^3, 50 steps, base and new binaries interleaved in one session, best of 3;
+per-rank allocated-cell MLUPS (the engine's own denominator, identical for both binaries):
+
+| ranks | edge | base | new | gain |
+| --- | --- | --- | --- | --- |
+| 1 | 64 | 10.17 | 10.43 | +2.6% |
+| 1 | 32 | 9.29 | 10.23 | **+10.1%** |
+| 8 | 64 | 3.83 | 4.06 | +6.0% |
+| 8 | 32 | 2.71 | 2.85 | +5.2% |
+
+The full-loop engine's hidden schedule (owned-cell MLUPS) gives 19.18 -> 19.69 at np=1/e64
+(+2.7%), 14.35 -> 15.59 at np=1/e32 (+8.6%) and 19.53 -> 20.39 at np=4/e32 (+4.4%).
+
+A complete sweep uses `STEPS=20` and driver `REPS=1` (the engine still keeps its internal best of
+three), base and new back to back; owned-cell aggregate MLUPS:
+
+**Hidden engine**
+
+| ranks | e64 | e32 | RCB |
+| --- | --- | --- | --- |
+| 1 | 9.47 -> 9.70 | 7.66 -> 8.40 | 10.77 -> 10.61 |
+| 2 | 16.82 -> 17.44 | 12.58 -> 13.53 | 20.59 -> 20.77 |
+| 4 | 24.36 -> 25.00* | 16.26 -> 16.70 | 32.70 -> 32.92 |
+| 8 | 26.49 -> 28.20 | 16.72 -> 17.94 | 25.99 -> 27.25* |
+
+**Full-loop engine, `SCHEDULE=hidden`**
+
+| ranks | e64 | e32 | RCB |
+| --- | --- | --- | --- |
+| 1 | 18.88 -> 19.38 | 13.97 -> 15.26 | 24.51 -> 25.04 |
+| 2 | 27.04 -> 29.75 | 18.53 -> 19.73 | 41.58 -> 42.71 |
+| 4 | 30.77 -> 31.37 | 18.06 -> 19.28 | 40.03 -> 40.78 |
+| 8 | 30.71 -> 32.12 | 18.08 -> 18.83 | 30.81 -> 31.82 |
+
+\* The driver's single-rep pair at these two points was a session outlier (h_b2/np=4 read
+25.06 -> 22.37; h_rcb/np=8 read 27.19 -> 26.81); the star is an interleaved recheck at the same
+`STEPS`. RCB is one block per rank, so its receive-cell share is small; np=1 RCB has no receive
+cells and its difference is noise.
+
+The hidden `[checksum]` is bit-identical at np=1/2/4/8 for e64 and e32 (8/8 at `STEPS=20`), and
+at np=1/2/4 at `STEPS=50` (6/6).
+
+The gain tracks the receive-cell share and the collision share. It does not remove the tax in
+§2.1: that is the full loop's same-rank copy, and skipping its halo collision changes the
+numerics (`docs/HALO_TAX_PLAN.md` §7). The hidden numbers in §2.2 predate this skip; the hidden
+vs full ranking was not re-measured in one session, so that table is not directly comparable.
 
 ## 3. Counters: what the memory system is doing
 
@@ -387,11 +442,12 @@ measures np=1 as the baseline even when it is not listed.
 
 ## 8. Next measurements
 
-1. **Attack the same-rank halo tax (§2.1).** It costs 56% of the throughput at 512 blocks and 29%
-   at 64, with no MPI involved. The obvious targets are the copy itself (it moves whole
-   populations, not just the overlap that is read) and the block count the default decomposition
-   produces. Any locality-aware assignment should be judged against this number, not against the
-   scattered baseline.
+1. **The same-rank halo tax (§2.1).** The copy/subset route is closed: under the full loop both
+   skipping the halo collision and copying only the outward populations change the numerics
+   (`docs/HALO_TAX_PLAN.md` §7). The hidden/Full schedule now skips the receive-cell collision and
+   gains 10% at e32 (§2.3). The remaining lever on the full loop is fewer blocks per rank —
+   decomposition, not a halo optimisation; any locality-aware assignment is still judged against
+   the 56% number.
 2. **Multi-node strong and weak scaling.** §2.2 shows the hidden schedule losing on one node; it
    exists to hide fabric latency, so the ranking can only be settled on a cluster — and the comm
    plan's design intent (one message per peer) is unmeasured until then. This is the largest
