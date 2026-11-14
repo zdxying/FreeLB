@@ -1012,10 +1012,21 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyInnerCellDynamics() {
 
 #ifdef __CUDACC__
 
-// for now only one block is supported
+// The CUDA path drives a single device block: the entry points below address
+// BlockLats[0] only, so a larger decomposition would upload every block's POP
+// but advance just the first one.  Refuse it rather than finish a run whose
+// result silently covers one block.
+inline void RequireSingleCudaBlock(std::size_t blockNum) {
+  if (blockNum > 1) {
+    std::cerr << "[cuda] block_num > 1 is not supported on the GPU path; "
+                 "set block_num = 1.\n";
+    std::exit(1);
+  }
+}
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::CuDevStream(){
+  RequireSingleCudaBlock(BlockLats.size());
   BlockLats[0].CuDevStream();
   // for (auto& BLat : BlockLats) {
   //   BLat.CuDevStream();
@@ -1025,6 +1036,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::CuDevStream(){
 template <typename T, typename LatSet, typename TypePack>
 template <typename CELLDYNAMICS, typename CELLTYPE, typename FieldType>
 void BlockLatticeManager<T, LatSet, TypePack>::CuDevApplyCellDynamics(BlockFieldManager<FieldType, T, LatSet::d>& BFM){
+  RequireSingleCudaBlock(BlockLats.size());
   BlockLats[0].template CuDevApplyCellDynamics<CELLDYNAMICS, CELLTYPE, typename FieldType::array_type>(
           BFM.getBlockField(0).getField(0));
   // for (std::size_t i = 0; i < BlockLats.size(); ++i) {
@@ -1036,6 +1048,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::CuDevApplyCellDynamics(BlockField
 template <typename T, typename LatSet, typename TypePack>
 template <typename CELLDYNAMICS, typename CELLTYPE>
 void BlockLatticeManager<T, LatSet, TypePack>::CuDevApplyCellDynamics(){
+  RequireSingleCudaBlock(BlockLats.size());
   BlockLats[0].template CuDevApplyCellDynamics<CELLDYNAMICS, CELLTYPE>();
   // for (std::size_t i = 0; i < BlockLats.size(); ++i) {
   //   BlockLats[i].template CuDevApplyCellDynamics<CELLDYNAMICS, CELLTYPE>();
