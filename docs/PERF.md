@@ -132,19 +132,84 @@ run afterwards.
    land within 1% (40.82 vs 41.15) — the expected control.
 4. **The loss from 4 to 8 ranks is per-cell cost, not only comm.** At np=4 RCB a rank does
    524,288 owned cells in 39.8 ms/step (76 ns/cell); at np=8, 262,144 cells in 51.4 ms/step
-   (196 ns/cell). The comm share rises 18.6% -> 36.3%, which covers part of it; the rest is the
-   memory path.
+   (196 ns/cell). The comm share rises 18.6% -> 36.3%, which covers part of it; §3 measures the
+   rest.
 
-## 3. Controls: is the machine or the code the limit?
+## 3. Counters: what the memory system is doing
+
+Per-rank hardware counters, RCB, 128^3, 100 steps; the MLUPS column is that run's, so it differs
+from §2's 50-step table by up to 9%. This host exposes only the generic PMU events —
+`l1d_pend_miss.*`, `llc-*` and the uncore IMC counters do not exist here, so **L1 fill-buffer
+occupancy (the direct MLP measure) cannot be read**; the bandwidth probe in §3.2 is the
+substitute.
+
+```
+mpirun -np N perf stat -e cycles,instructions,cache-references,cache-misses \
+  ./3d/scaling_bench3d.exe 128 2 100 rcb 1 full
+```
+
+| ranks | cycles/rank | instr/rank | IPC | cache-miss rate | misses per owned cell | instr per owned cell | MLUPS |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1.20e11 | 4.28e11 | 3.57 | 29.0% | 2.14 | 2040 | 26.99 |
+| 2 | 6.49e10 | 2.20e11 | 3.39 | 30.3% | 2.43 | 2096 | 49.07 |
+| 4 | 5.25e10 | 1.20e11 | 2.29 | 46.1% | 4.19 | 2289 | 55.15 |
+| 8 | 6.71e10 | 7.98e10 | 1.19 | 68.1% | 8.85 | 3043 | 42.61 |
+
+Rank 0's counters; the other ranks agree with them within 3%.
+
+Three facts are measured here rather than inferred:
+
+- **IPC falls by 3x** (3.57 -> 1.19) while the work per cell is unchanged: the core spends the
+  cycles stalled on memory.
+- **Misses per owned cell rise 4.2x** even though each rank's working set *shrinks*. The 24 MiB
+  L3 is shared, so per-rank reuse collapses as ranks are added.
+- **At np=8 a rank burns more cycles than at np=4** (6.72e10 vs 5.25e10) for half the work,
+  which is the throughput drop of §2 seen directly.
+
+Instruction count per owned cell rises 51%, and that is the exchange code (pack/unpack), not the
+solver.
+
+### 3.2 The bandwidth ceiling
+
+`benchmarks/scaling/triad.c` (`make -C benchmarks/scaling triad`): `a[i] = b[i] + 2c[i]`, 88 MB
+per array per process, `-O3 -march=native`, best of 20, run as
+`mpirun -np N ./triad.exe 11000000 20`:
+
+| processes | GB/s each | GB/s aggregate |
+| --- | --- | --- |
+| 1 | 19.74 | 19.74 |
+| 2 | 10.91 | 21.82 |
+| 4 | 6.60 | 26.40 |
+| 8 | 3.24 | **25.92** |
+
+The host tops out at **26-28 GB/s** aggregate (a second run gave 19.17 / 20.00 / 25.20 / 28.16).
+
+### 3.3 The cause, put together
+
+Using the *measured* miss counts (64 B per line) instead of the 336 B/cell traffic model, and
+taking 26 GB/s as the ceiling:
+
+| ranks | line traffic per cell | aggregate traffic | share of the ceiling |
+| --- | --- | --- | --- |
+| 1 | 137 B | 3.7 GB/s | 14% |
+| 4 | 268 B | 14.8 GB/s | 57% |
+| 8 | 566 B | 24.1 GB/s | **93%** (86% against the 28 GB/s run) |
+
+**The loss is not "the solver is bandwidth-hungry" and not "the fabric is slow".** Adding ranks
+destroys per-rank L3 reuse, line traffic per cell quadruples, and at 8 ranks the kernel reaches
+86-93% of what this memory system can deliver — with IPC at 1.19, i.e. stalled, not saturating
+cleanly. At one rank it uses 14% of the same ceiling, so there is no intrinsic bandwidth wall.
+
+The levers that follow are traffic and reuse — narrower storage (FP16/FP32 for POP), splitting
+the 19-population array so a line is not evicted between uses, and locality-aware placement —
+not more ranks, and not more OpenMP threads (§4).
+
+### 3.4 Controls that rule out the machine
 
 - **Pure compute scales.** SHA-256 over a 1 MB buffer: 2034 MB/s alone, 1886-1971 MB/s on each
   of 8 concurrent processes, i.e. 93% of the single-process rate.
 - **A problem that fits in L3 still scales badly.** 32^3, 8 blocks, ~16 MB: 4.45x on 8 ranks
   (55.7%). 64^3, ~88 MB: 3.12x (39.0%).
-- **Implied traffic saturates.** From the RCB full-loop numbers, aggregate traffic
-  (MLUPS x 336 B/cell for D3Q19 doubles) is 8.7 / 14.8 / 17.7 / 13.7 GB/s at 1/2/4/8 ranks: it
-  peaks at four ranks and then falls. Far below nominal bandwidth, so the limit is memory-level
-  parallelism and latency, not raw bandwidth.
 
 ## 4. The OpenMP axis on one node
 
@@ -186,8 +251,11 @@ threaded. The full-loop engine always reports phases and never defines `_HIDDEN_
 - **No multi-node run.** One host, one MPI world over shared memory. Fabric scaling, weak
   scaling and interconnect cost are unmeasured.
 - **No GPU.** The CUDA path is single-block and is not part of this comparison.
-- **No hardware counters yet.** The saturation in §2-§3 is inferred from throughput and a
-  traffic model, not from `perf` counters.
+- **No direct MLP counter.** This host exposes only the generic PMU events, so L1 fill-buffer
+  occupancy cannot be read; §3 bounds the memory path with a bandwidth probe instead.
+- **`cache-misses` is the generic event.** It maps to the host's last-level cache, and its
+  definition is not documented for this CPU; the misses-per-cell figures are used as a ratio
+  between rank counts, not as absolute traffic.
 - **WSL2.** Hyper-V virtualises the memory path; bare-metal efficiency is expected to be higher
   and is not measured here.
 - **The full loop is not the README's benchmark.** Ranks and a block grid differ from the
@@ -211,8 +279,10 @@ the knobs.
 
 ## 8. Next measurements
 
-1. `perf stat` at 4 and 8 ranks (IPC, LLC miss, memory-level parallelism) to turn the
-   saturation inference into a measured cause.
+1. **Traffic reduction, now that §3 names it the lever**: FP32 POP storage (168 B/cell instead of
+   336) on the CPU path, or splitting the 19-population array so one line is not evicted between
+   its read and its write. Predict the gain from §3.3: halving the line traffic puts np=8 back
+   near the ceiling with room to spare.
 2. A `hidden`-vs-`full` schedule comparison at fixed geometry: the full loop pays 28.9% at 64
    blocks even on one rank, so the same-rank halo copy is worth attacking.
 3. OpenMP over the pack/unpack groups with several blocks per rank, now that §5 is known.
