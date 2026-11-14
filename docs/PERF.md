@@ -154,6 +154,28 @@ the whole explanation for the block-size ordering in §1 and §2: edge 64 beats 
 caching but because it pays a smaller halo tax. It also sets the bar any "locality-aware
 decomposition" has to beat: the win from RCB (+23-30%) is smaller than the tax it avoids.
 
+**Tried and reverted: run-based copying.** The pair loop moves 8 B of payload per 16 B of index,
+so replacing it with contiguous runs looked like an easy win. A standalone microbenchmark of the
+same pattern (155 MB working set, so the pair list lives in DRAM) gives 2.0 GB/s for the scalar
+pair loop, 2.2 with 32-bit indices, and 10-12 GB/s for a run-based memcpy — a 5x headroom. The
+in-situ version sorted each shared communicator's pairs by send index, compressed them into
+`(sendStart, recvStart, count)` runs, and copied each run with a split at the cyclic array's wrap
+point. It changed nothing:
+
+| blocks | comm % before | comm % with runs |
+| --- | --- | --- |
+| 8 | 15.1 | 16.5 |
+| 64 | 29.0 | 30.4 |
+| 512 | 38.0 | 39.4 |
+
+Two reasons, both measured: only four of the six faces are contiguous along a row (16 cells at
+edge 16) — the two x-normal faces are strided and stay at length-one runs — and in situ the pair
+list is cache-resident (~100 KB per block), so the scalar loop is not paying the index traffic the
+DRAM-resident microbenchmark charged it for. The per-run overhead then cancels the gain. Reverted.
+
+So the tax is **volume and indirection**, not copy technique: removing it needs fewer blocks or a
+halo that is aliased instead of copied, and neither is a local change.
+
 ### 2.2 The hidden-communication schedule is slower on one node
 
 Same geometry, same build, only the schedule changes — `full` is
@@ -285,10 +307,9 @@ session, RCB, 128^3, 50 steps for the sweep and 100 for the counters:
 
 ### 3.5 Controls that rule out the machine
 
-- **Pure compute scales.** SHA-256 over a 1 MB buffer: 2034 MB/s alone, 1886-1971 MB/s on each
-  of 8 concurrent processes, i.e. 93% of the single-process rate.
-- **A problem that fits in L3 still scales badly.** 32^3, 8 blocks, ~16 MB: 4.45x on 8 ranks
-  (55.7%). 64^3, ~88 MB: 3.12x (39.0%).
+SHA-256 over a 1 MB buffer keeps 93% of the single-process rate on 8 concurrent processes, so the
+host scales fine; and a domain that fits in L3 still only reaches 4.45x on 8 ranks (55.7%),
+against 3.12x (39.0%) for 88 MB.
 
 ### 3.6 Why spatial tiling is not the lever
 
@@ -359,19 +380,10 @@ README's single-block 100^3 benchmark, so the two are not comparable.
 
 ## 7. Reproduce
 
-```bash
-make -C benchmarks/scaling/3d             # full-loop engine
-make -C benchmarks/hidden_comm            # microbenchmark engine
-cd benchmarks/scaling
-N=128 B=2 STEPS=50 RANKS="1 2 4 8" REPS=2 ./scaling.sh 3d
-DECOMP=rcb N=128 B=2 STEPS=50 RANKS="1 2 4 8" REPS=2 ./scaling.sh 3d
-ENGINE=hidden N=128 B=4 STEPS=50 RANKS="1 2 4 8" REPS=2 ./scaling.sh 3d
-```
-
-The driver writes `results/*.csv`, one row per rank count: ranks, blocks, edge, owned cells per
-rank, best wall time, aggregate MLUPS, efficiency, and the phase split. It measures np=1 as the
-efficiency baseline even when it is not listed. `DECOMP`, `ENGINE`, `THREADS` and `SCHEDULE` are
-the knobs.
+`make -C benchmarks/scaling` builds both engines, then
+`cd benchmarks/scaling && N=128 B=2 STEPS=50 RANKS="1 2 4 8" ./scaling.sh 3d`; every table above
+names its own knobs (`DECOMP`, `ENGINE`, `THREADS`, `SCHEDULE`) and the CSV it writes. The driver
+measures np=1 as the baseline even when it is not listed.
 
 ## 8. Next measurements
 
