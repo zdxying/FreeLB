@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+# Strong-scaling sweep over MPI ranks for one fixed domain.
+#
+#   ./scaling.sh [3d|2d]                 default: 3d
+#   N=128 B=4 STEPS=50 RANKS="1 2 4 8" ./scaling.sh
+#
+# ENGINE selects what is timed:
+#   full    (default, 3d only) the whole solver step from benchmarks/scaling/3d:
+#           collide, stream, NormalFullCommunicate, boundary managers.  This is
+#           the curve that describes the solver; it builds at -O3 -march=native
+#           like the examples.
+#   hidden  benchmarks/hidden_comm: Stream() plus the hidden-communication step,
+#           without boundary application, at -O2.  Use it to attribute exchange
+#           cost; do not quote it as solver scalability (see docs/PERF.md).
+#
+# Why the throughput is recomputed here instead of read from [result]:
+#   * both engines print a rank-0 MLUPS whose denominator includes the halo; the
+#     total throughput is cells_owned * steps / wall, so it is recomputed from
+#     the rank-0 "Base CellNum" line and the wall time;
+#   * efficiency is then against the np=1 run of the same domain, and the halo
+#     share (reported as cells_alloc / cells_owned) explains the difference.
+#
+# Weak scaling is not attempted here: it needs constant per-rank memory and a
+# real fabric. On one node both are artificial, so the per-rank point would be
+# a property of the host, not of the decomposition.
+#
+# Columns: ranks, blocks, block edge, owned cells per rank, best wall time,
+# aggregate owned-cell MLUPS, efficiency vs np=1, and the per-step profile:
+# comm (every non-collision phase), collide, then the MPI phases separately
+# (send = pack+post, set = wait-for-receives+unpack, waitall = wait for sends)
+# and shared (the same-rank halo copy, local work but still decomposition cost).
+# The full engine reports collide/stream/comm/boundary instead, and the driver
+# maps them onto the same columns as far as they correspond.
+#
+# Environment:
+#   ENGINE      full|hidden (default full; full is 3d only)
+#   N B STEPS   domain edge, blocks per side, timed steps (default 128 4 50)
+#   DECOMP      blocks|rcb (default blocks; rcb is 3d only)
+#   THREADS     OpenMP threads per rank, full engine only (default 1)
+#   SCHEDULE    full|hidden step schedule inside the full engine (default full)
+#   RANKS       rank list (default "1 2 4 8"; np=1 is always measured as the
+#               efficiency baseline even if it is not listed)
+#   REPS        repetitions per rank count, best kept (default 2)
+#   MPIRUN      launcher (default mpirun)
+#   MPIRUN_ARGS extra launcher flags; --use-hwthread-cpus/--oversubscribe are
+#               added automatically when np exceeds the visible slots
+#   OUT         CSV path (default results/scaling_<dim>_<stamp>.csv)
+
+set -u
+cd "$(dirname "$0")"
+
+DIM=${1:-3d}
+case "$DIM" in
+  2d) SUB=2d; BENCH=hidden_comm_bench2d; DIMN=2 ;;
+  3d) SUB=3d; BENCH=hidden_comm_bench3d; DIMN=3 ;;
+  *) echo "usage: $0 [2d|3d]" >&2; exit 2 ;;
+esac
+
+ENGINE=${ENGINE:-full}
+DECOMP=${DECOMP:-blocks}
+THREADS=${THREADS:-1}
+SCHEDULE=${SCHEDULE:-full}
+
+if [ "$ENGINE" = "hidden" ]; then
+  EXE=../hidden_comm/$SUB/$BENCH.exe
+else
+  EXE=./$SUB/scaling_bench$SUB.exe
+fi
+
+N=${N:-128}
+B=${B:-4}
+STEPS=${STEPS:-50}
+
+if [ "$DIM" = "2d" ] && [ "$ENGINE" = "full" ]; then
+  echo "ENGINE=full is implemented for 3d only" >&2
+  exit 2
+fi
+# The 2d benchmark ignores a fourth argument, so passing rcb there would silently
+# measure the fixed grid instead.
+if [ "$DIM" = "2d" ] && [ "$DECOMP" = "rcb" ]; then
+  echo "DECOMP=rcb is implemented for 3d only" >&2
+  exit 2
+fi
+RANKS=${RANKS:-"1 2 4 8"}
+REPS=${REPS:-2}
+MPIRUN=${MPIRUN:-mpirun}
+MPIRUN_ARGS=${MPIRUN_ARGS:-}
+STAMP=$(date +%Y%m%d-%H%M%S)
+OUT=${OUT:-results/scaling_${DIM}_${ENGINE}_${STAMP}.csv}
+
+mkdir -p results
+
+if [ ! -x "$EXE" ]; then
+  echo "building $EXE" >&2
+  if [ "$ENGINE" = "hidden" ]; then
+    make -s -C ../hidden_comm "$SUB" >/dev/null || { echo "build failed" >&2; exit 1; }
+  else
+    make -s -C "$SUB" >/dev/null || { echo "build failed" >&2; exit 1; }
+  fi
+fi
+
+BLOCKS=$(( B * B ))
+EDGE=$(( N / B ))
+if [ "$DIMN" -eq 3 ]; then BLOCKS=$(( B * B * B )); fi
+if [ $(( N % B )) -ne 0 ]; then
+  echo "N=$N is not divisible by B=$B" >&2
+  exit 2
+fi
+
+SLOTS=$(nproc)
+launcher_args() {  # np -> flags for this launcher
+  local np=$1 args=$MPIRUN_ARGS
+  if [ "$np" -gt "$SLOTS" ]; then
+    args="$args --use-hwthread-cpus --oversubscribe"
+  fi
+  printf '%s' "$args"
+}
+
+# one run -> "best base cf cl send recv wait shared set"
+run_once() {  # np
+  local np=$1 out best base cf cl send recv wait sh st
+  if [ "$ENGINE" = "hidden" ]; then
+    out=$("$MPIRUN" $(launcher_args "$np") -np "$np" "$EXE" "$N" "$B" "$STEPS" "$DECOMP" 2>/dev/null)
+  else
+    out=$("$MPIRUN" $(launcher_args "$np") -np "$np" "$EXE" "$N" "$B" "$STEPS" "$DECOMP" \
+      "$THREADS" "$SCHEDULE" 2>/dev/null)
+  fi
+  if [ -z "$out" ]; then
+    echo "0 0 0 0 0"
+    return
+  fi
+  best=$(printf '%s\n' "$out" | sed -n 's/.*\[result\] best=\([0-9.]*\) s.*/\1/p' | head -1)
+  base=$(printf '%s\n' "$out" | sed -n 's/.*Base CellNum: *\([0-9]*\).*/\1/p' | head -1)
+  if [ "$ENGINE" = "hidden" ]; then
+    wait=$(printf '%s\n' "$out" | sed -n 's/.*waitall= *\([0-9.]*\)%.*/\1/p' | head -1)
+    send=$(printf '%s\n' "$out" | sed -n 's/.*send= *\([0-9.]*\)%.*/\1/p' | head -1)
+    recv=$(printf '%s\n' "$out" | sed -n 's/.*recv= *\([0-9.]*\)%.*/\1/p' | head -1)
+    cf=$(printf '%s\n' "$out" | sed -n 's/.*collideFirst= *\([0-9.]*\)%.*/\1/p' | head -1)
+    cl=$(printf '%s\n' "$out" | sed -n 's/.*collideLast= *\([0-9.]*\)%.*/\1/p' | head -1)
+    sh=$(printf '%s\n' "$out" | sed -n 's/.*shared= *\([0-9.]*\)%.*/\1/p' | head -1)
+    st=$(printf '%s\n' "$out" | sed -n 's/.*set= *\([0-9.]*\)%.*/\1/p' | head -1)
+  else
+    # The full engine reports four phases: collide, stream, comm, boundary.
+    # comm is everything the exchange costs, stream is the POP rotation, and
+    # the hidden engine's per-phase split has no counterpart here.
+    cf=$(printf '%s\n' "$out" | sed -n 's/.*collide= *\([0-9.]*\)%.*/\1/p' | head -1)
+    cl=0
+    send=$(printf '%s\n' "$out" | sed -n 's/.*comm= *\([0-9.]*\)%.*/\1/p' | head -1)
+    recv=0
+    wait=0
+    sh=0
+    st=0
+  fi
+  echo "${best:-0} ${base:-0} ${cf:-0} ${cl:-0} ${send:-0} ${recv:-0} ${wait:-0} ${sh:-0} ${st:-0}"
+}
+
+# np -> "mlups best cells cf cl send recv wait shared set"
+measure() {  # np
+  local np=$1 rep best=0 row b base=0 cf=0 cl=0 sd=0 rc=0 wt=0 sh=0 st=0
+  local b2 c2 l2 s2 r2 w2 h2 t2
+  for rep in $(seq "$REPS"); do
+    row=$(run_once "$np")
+    read -r b base c2 l2 s2 r2 w2 h2 t2 <<<"$row"
+    if awk -v a="$best" -v b="$b" 'BEGIN { exit !(b > a) }'; then
+      best=$b; cf=$c2; cl=$l2; sd=$s2; rc=$r2; wt=$w2; sh=$h2; st=$t2
+    fi
+  done
+  if [ "$best" = "0" ] || [ "$base" = "0" ]; then
+    echo "0 0 0 0 0 0 0 0 0 0"
+    return
+  fi
+  awk -v bt="$best" -v ce="$base" -v stp="$STEPS" -v cf="$cf" -v cl="$cl" -v sd="$sd" \
+      -v rc="$rc" -v wt="$wt" -v sh="$sh" -v sg="$st" \
+    'BEGIN { printf "%.3f %.3f %d %.1f %.1f %.1f %.1f %.1f %.1f %.1f\n", ce*stp/bt/1e6, bt, ce, cf, cl, sd, rc, wt, sh, sg }'
+}
+
+if [ "$DECOMP" = "rcb" ]; then
+  echo "== strong scaling, $DIM, engine=$ENGINE, domain ${N}^${DIMN}, RCB: one compact block per rank, ${STEPS} steps"
+else
+  echo "== strong scaling, $DIM, engine=$ENGINE, domain ${N}^${DIMN}, ${B}^${DIMN}=${BLOCKS} blocks of edge ${EDGE}, ${STEPS} steps"
+fi
+if [ "$ENGINE" = "full" ]; then
+  echo "== threads/rank=$THREADS  schedule=$SCHEDULE"
+fi
+echo "== host: $(lscpu | sed -n 's/^Model name: *//p' | head -1), ${SLOTS} slots, $($MPIRUN --version 2>/dev/null | head -1)"
+if [ "$ENGINE" = "hidden" ]; then
+  echo "== comm% is every non-collision share (send+recv+waitall+set+shared); collide% is collideFirst+collideLast"
+else
+  echo "== comm% is NormalFullCommunicate; collide% is ApplyCellDynamics; wait%/set% do not apply to this engine"
+fi
+printf '%-6s %-7s %-6s %10s %9s %7s %7s %8s %7s %6s\n' \
+  "ranks" "blocks" "edge" "cells/rank" "MLUPS" "eff" "comm%" "collide%" "wait%" "set%"
+
+{
+  echo "# scaling $DIM engine=$ENGINE N=$N B=$B steps=$STEPS decomp=$DECOMP threads=$THREADS schedule=$SCHEDULE host=$(lscpu | sed -n 's/^Model name: *//p' | head -1) slots=$SLOTS date=$STAMP"
+  echo "ranks,blocks,edge,cells_owned_per_rank,best_s,mlups_owned_agg,efficiency,comm_pct,collide_pct,send_pct,recv_pct,waitall_pct,set_pct,shared_pct"
+} > "$OUT"
+
+BASE=0
+for np in $RANKS; do
+  read -r mlups best cells cf cl sd rc wt sh st <<<"$(measure "$np")"
+  if [ "$mlups" = "0" ]; then
+    printf '%-6s run failed\n' "$np"
+    continue
+  fi
+  [ "$np" -eq 1 ] && BASE=$mlups
+  # RCB gives one block per rank and a non-cubic block, so neither the block
+  # count nor a single edge describes it.
+  blk=$BLOCKS
+  edg=$EDGE
+  if [ "$DECOMP" = "rcb" ]; then blk=$np; edg="-"; fi
+  eff=$( [ "$BASE" != "0" ] && awk -v m="$mlups" -v n="$np" -v b="$BASE" 'BEGIN { printf "%.1f", 100*m/(n*b) }' || echo "-" )
+  comm=$(awk -v a="$sd" -v b="$rc" -v c="$wt" -v d="$st" -v e="$sh" \
+    'BEGIN { printf "%.1f", a+b+c+d+e }')
+  coll=$(awk -v a="$cf" -v b="$cl" 'BEGIN { printf "%.1f", a+b }')
+  # The hidden engine splits the exchange into send/recv/waitall/set/shared; the
+  # full engine reports one comm figure, so those columns stay empty.
+  if [ "$ENGINE" = "hidden" ]; then
+    wdisp="$wt"; sdisp="$st"; csvtail="$sd,$rc,$wt,$st,$sh"
+  else
+    wdisp="-"; sdisp="-"; csvtail="-,-,-,-,-"
+  fi
+  printf '%-6s %-7s %-6s %10d %9.2f %7s %7s %8s %7s %6s\n' \
+    "$np" "$blk" "$edg" "$(( cells / np ))" "$mlups" "${eff}%" "$comm" "$coll" "$wdisp" "$sdisp"
+  echo "$np,$blk,$edg,$(( cells / np )),$best,$mlups,$eff,$comm,$coll,$csvtail" >> "$OUT"
+done
+
+echo
+echo "CSV: $OUT"

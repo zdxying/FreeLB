@@ -1,0 +1,6 @@
+# scaling 3d engine=hidden N=128 B=2 steps=50 decomp=rcb threads=1 schedule=full host=11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz slots=16 date=20261114-100340
+ranks,blocks,edge,cells_owned_per_rank,best_s,mlups_owned_agg,efficiency,comm_pct,collide_pct,send_pct,recv_pct,waitall_pct,set_pct,shared_pct
+1,1,-,2097152,9.854,10.641,100.0,0.0,100.0,0.0,0.0,0.0,0.0,0.0
+2,2,-,1048576,5.442,19.269,90.5,1.9,98.0,0.4,0.0,1.1,0.4,0.0
+4,4,-,524288,3.746,27.990,65.8,14.9,85.1,1.8,0.0,11.4,1.7,0.0
+8,8,-,262144,3.464,30.272,35.6,29.3,70.8,5.8,0.4,14.3,8.8,0.0

@@ -4,16 +4,23 @@
 // ApplyCellDynamicsWithHiddenComm, the message layout, and a per-phase
 // breakdown behind _HIDDEN_PROFILE.
 //
-//   ./hidden_comm_bench3d.exe [N] [blocksPerSide] [steps]
+//   ./hidden_comm_bench3d.exe [N] [blocksPerSide] [steps] [blocks|rcb]
 //   mpirun -np 2 ./hidden_comm_bench3d.exe 100 4 300
 //
 // The domain is a cube of N^3 cells split into blocksPerSide^3 blocks, so the
 // block edge is N/blocksPerSide.  The block grid is rank independent;
 // LoadBalancing decides which rank owns which block.
+//
+// The optional fourth argument selects the decomposition.  "blocks" (default)
+// is the fixed block grid above.  "rcb" ignores blocksPerSide and splits the
+// domain recursively at the median cell count, giving exactly one compact
+// block per rank (ProcNum must be a power of two), which keeps the halo ratio
+// constant while the rank count changes.
 
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 
 #include "freelb.h"
@@ -47,7 +54,7 @@ struct Sim {
   BaseConverter<T> Conv;
   BlockLatticeManager<T, LatSet, FIELDS>* Lattice;
 
-  Sim(int N, int b)
+  Sim(int N, int b, bool rcb)
       : cavity(Vector<T, 3>{}, Vector<T, 3>{T(N), T(N), T(N)}),
         toplid(Vector<T, 3>{T(1), T(1), T(N - 1)}, Vector<T, 3>{T(N - 1), T(N - 1), T(N)}),
         GeoHelper(N, N, N, cavity, T(1), 20),
@@ -55,7 +62,19 @@ struct Sim {
         FlagFM(nullptr),
         Conv(LatSet::cs2),
         Lattice(nullptr) {
-    GeoHelper.CreateBlocks(b, b, b);
+    if (rcb) {
+      // cobisect splits the longest axis at the median cell count read from the
+      // helper's flag field, so the field has to describe the domain before the
+      // split: an uninitialised field is all void and produces empty blocks.
+      // Flag 1 is the void value RCBOptimization assumes (RemoveUnusedCells).
+      flbgeo::VoxelGeometryBuilder<T> builder(N, N, N, cavity, T(1));
+      builder.addBox(cavity, 0, 0, flbgeo::VoxelRole::Domain);
+      flbgeo::VoxelGeometry<T> geo = builder.build();
+      GeoHelper.getFlagField().Init(geo, std::uint8_t{2}, VoidFlag);
+      GeoHelper.RCBOptimization(mpi().getSize());
+    } else {
+      GeoHelper.CreateBlocks(b, b, b);
+    }
     GeoHelper.LoadBalancing(mpi().getSize());
     Geo = new BlockGeometry3D<T>(GeoHelper);
     Conv.ConvertFromRT(T(1), T(0.56), T(0.001), T(N), T(0.1), T(0.02));
@@ -97,8 +116,9 @@ int main(int argc, char** argv) {
   const int N = argc > 1 ? std::atoi(argv[1]) : 100;
   const int b = argc > 2 ? std::atoi(argv[2]) : 4;
   const int steps = argc > 3 ? std::atoi(argv[3]) : 300;
+  const bool rcb = argc > 4 && std::strcmp(argv[4], "rcb") == 0;
 
-  Sim sim(N, b);
+  Sim sim(N, b, rcb);
 
   // Message layout: the communicators the geometry produces, and how they are
   // coalesced into one message per target rank.
