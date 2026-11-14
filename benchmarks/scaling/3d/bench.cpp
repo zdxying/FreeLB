@@ -1,6 +1,6 @@
 // full-loop scaling benchmark, 3D
 //
-//   ./scaling_bench3d.exe [N] [blocksPerSide] [steps] [blocks|rcb] [threads] [full|hidden]
+//   ./scaling_bench3d.exe [N] [blocksPerSide] [steps] [blocks|rcb] [threads] [full|hidden] [poison|poisonpost]
 //   mpirun -np 8 ./scaling_bench3d.exe 128 4 50 blocks 1 full
 //
 // One step is the whole solver loop:
@@ -23,11 +23,23 @@
 // carries -fopenmp, so the thread axis is real.  There is deliberately no
 // _HIDDEN_PROFILE: the phase timing is always on and does not change the code
 // under test.
+//
+// "poison" (7th argument, full schedule only) is the halo-waste probe: after
+// every exchange except the last one, the populations of the receive cells --
+// the cells a neighbour supplies -- are overwritten with NaN.  A receive cell
+// that some block reads as a send source is left alone: those values are copied
+// into a neighbour, so poisoning them would corrupt the neighbour instead of
+// testing this block's own collision.  "poisonpost" is the refined probe: it
+// writes the same cells after the collision instead, before the stream moves
+// them, which is what asks whether the collision result of a supplied cell is
+// read at all.  Both modes inflate the measured time (the fill is inside the
+// timed loop), so their MLUPS is not a performance result.
 
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <map>
 
 #include "freelb.h"
@@ -67,6 +79,18 @@ struct Sim {
   BaseConverter<T> Conv;
   LatMgr* Lattice;
   std::size_t owned;
+  // halo-poison probe: per-block receive cells that no block reads as a send
+  // source, built once from the communicators before the first step
+  std::vector<std::vector<std::size_t>> poisonCells;
+  std::size_t recvCellNum;
+  std::size_t excludedCellNum;
+  std::size_t allocatedCellNum;
+  std::size_t ownedCellNum;
+  // refined probe: poison the receive cells' post-collision values, before the
+  // stream carries them anywhere.  This tests whether the collision result of a
+  // supplied cell is read at all; poisoning after the exchange (the plain probe)
+  // also destroys the values the next collision consumes as input.
+  bool poisonAfterCollide;
 
   Sim(int N, int b, bool rcb)
       : cavity(Vector<T, 3>{}, Vector<T, 3>{T(N), T(N), T(N)}),
@@ -76,7 +100,12 @@ struct Sim {
         FlagFM(nullptr),
         Conv(LatSet::cs2),
         Lattice(nullptr),
-        owned(0) {
+        owned(0),
+        recvCellNum(0),
+        excludedCellNum(0),
+        allocatedCellNum(0),
+        ownedCellNum(0),
+        poisonAfterCollide(false) {
     if (rcb) {
       // cobisect splits the longest axis at the median cell count read from the
       // helper's flag field, so the field must describe the domain first; an
@@ -116,8 +145,98 @@ struct Sim {
     delete Geo;
   }
 
+  // Build the poison list from the full-exchange communicators (Comm.Comms is
+  // what normalFullCommunicate() copies): even entries of SendRecvCells index
+  // the neighbour block, odd entries the local receive cell.  An index any comm
+  // names as a send source is copied by a neighbour, so it stays untouched.
+  void BuildPoisonPlan(bool perBlock, bool report) {
+    // A normal run must not pay for the probe or change its output.
+    if (!report) return;
+    auto& lats = Lattice->getBlockLats();
+    const std::size_t nb = lats.size();
+
+    std::map<int, std::size_t> local;
+    for (std::size_t i = 0; i < nb; ++i) local[lats[i].getBlock().getBlockId()] = i;
+
+    std::vector<std::vector<std::uint8_t>> sendSource(nb);
+    for (std::size_t i = 0; i < nb; ++i) sendSource[i].assign(lats[i].getN(), 0);
+    for (std::size_t i = 0; i < nb; ++i) {
+      for (const SharedComm& comm : lats[i].getBlock().getCommunicator().Comm.Comms) {
+        const auto it = local.find(comm.SendBlockId);
+        if (it == local.end()) continue;  // peer on another rank: no local cell
+        std::vector<std::uint8_t>& mark = sendSource[it->second];
+        const std::vector<std::size_t>& cells = comm.SendRecvCells;
+        for (std::size_t e = 0; e + 1 < cells.size(); e += 2) mark[cells[e]] = 1;
+      }
+    }
+
+    poisonCells.assign(nb, {});
+    std::vector<std::uint8_t> seen;
+    std::vector<std::size_t> recv;
+    const bool print = mpi().getRank() == 0;
+    std::size_t theoryShell = 0;
+    for (std::size_t i = 0; i < nb; ++i) {
+      const auto& bl = lats[i];
+      const std::size_t n = bl.getN();
+      seen.assign(n, 0);
+      std::size_t blockRecv = 0;
+      for (const SharedComm& comm : bl.getBlock().getCommunicator().Comm.Comms) {
+        comm.getRecvvector(recv);
+        for (std::size_t r : recv) {
+          if (seen[r]) continue;
+          seen[r] = 1;
+          ++blockRecv;
+          if (sendSource[i][r]) {
+            ++excludedCellNum;
+          } else {
+            poisonCells[i].push_back(r);
+          }
+        }
+      }
+      recvCellNum += blockRecv;
+      allocatedCellNum += n;
+      const std::size_t blockOwned = bl.getBlock().getBaseBlock().getN();
+      ownedCellNum += blockOwned;
+      theoryShell += n - blockOwned;
+
+      if (print && perBlock) {
+        std::printf("[poison] block %zu (id %d): recv=%zu alloc=%zu owned=%zu "
+                    "recv/alloc=%.2f%% recv/owned=%.2f%%\n",
+                    i, bl.getBlock().getBlockId(), blockRecv, n, blockOwned,
+                    100.0 * blockRecv / n, 100.0 * blockRecv / blockOwned);
+      }
+    }
+    if (!print || !report) return;
+    std::printf("[poison] recv cells (unique)=%zu  excluded send sources=%zu  "
+                "poisoned=%zu  blocks=%zu\n",
+                recvCellNum, excludedCellNum, recvCellNum - excludedCellNum, nb);
+    std::printf("[poison] allocated=%zu owned=%zu  recv/alloc=%.2f%%  "
+                "recv/owned=%.2f%%\n",
+                allocatedCellNum, ownedCellNum,
+                100.0 * recvCellNum / allocatedCellNum,
+                100.0 * recvCellNum / ownedCellNum);
+    const int e = lats[0].getBlock().getBaseBlock().getMesh()[0];
+    std::printf("[poison] theoretical halo shell (E+2)^3-E^3: cells=%zu  "
+                "share of allocated=%.2f%%  (uniform E=%d)\n",
+                theoryShell, 100.0 * theoryShell / allocatedCellNum, e);
+  }
+
+  void PoisonHalos() {
+    const T nanv = std::numeric_limits<T>::quiet_NaN();
+    auto& lats = Lattice->getBlockLats();
+    for (std::size_t b = 0; b < lats.size(); ++b) {
+      if (poisonCells[b].empty()) continue;
+      auto& popf = lats[b].template getField<POP<T, LatSet::q>>();
+      for (unsigned int k = 0; k < LatSet::q; ++k) {
+        auto& arr = popf.getField(k);
+        for (std::size_t id : poisonCells[b]) arr.set(id, nanv);
+      }
+    }
+  }
+
   void stepFull() {
     Lattice->template ApplyCellDynamics<NSTask>(*FlagFM);
+    if (poisonAfterCollide) PoisonHalos();
     Lattice->Stream();
     Lattice->NormalFullCommunicate();
   }
@@ -136,8 +255,15 @@ int main(int argc, char** argv) {
   const bool rcb = argc > 4 && std::strcmp(argv[4], "rcb") == 0;
   Thread_Num = argc > 5 ? std::atoi(argv[5]) : 1;
   const bool hidden = argc > 6 && std::strcmp(argv[6], "hidden") == 0;
+  const bool poisonPost = argc > 7 && std::strcmp(argv[7], "poisonpost") == 0;
+  const bool poison = (argc > 7 && std::strcmp(argv[7], "poison") == 0) || poisonPost;
+  if (poison && hidden) {
+    std::fprintf(stderr, "[poison] only the full schedule has a halo to poison\n");
+    return 1;
+  }
 
   Sim sim(N, b, rcb);
+  sim.poisonAfterCollide = poisonPost;
 
   // Decomposition and message layout, so a row in the results file can be read
   // without re-running the case.
@@ -163,7 +289,26 @@ int main(int argc, char** argv) {
     std::printf("  Base CellNum: %zu\n", sim.owned);
   }
 
-  for (int i = 0; i < 10; ++i) (hidden ? sim.stepHidden() : sim.stepFull());
+  // The receive-cell counts are read-only diagnostics; the per-block listing and
+  // the poisoned set only matter for a poison run.
+  if (mpi().getRank() == 0 && poison) {
+    std::printf("[poison] mode=%s\n", poisonPost ? "after-collide" : "after-exchange");
+  }
+  sim.BuildPoisonPlan(poison, poison);
+
+  const long long totalSteps = 10 + 3LL * steps;
+  long long stepsDone = 0;
+  // Poison after every exchange but the last: the last step's output is the
+  // checksum, so it must be produced from a clean exchange.
+  auto afterStep = [&]() {
+    ++stepsDone;
+    if (poison && !poisonPost && stepsDone < totalSteps) sim.PoisonHalos();
+  };
+
+  for (int i = 0; i < 10; ++i) {
+    (hidden ? sim.stepHidden() : sim.stepFull());
+    afterStep();
+  }
   mpi().barrier();
 
   double best = 1e30;
@@ -178,6 +323,7 @@ int main(int argc, char** argv) {
         const auto ta = std::chrono::steady_clock::now();
         sim.Lattice->template ApplyCellDynamics<NSTask>(*sim.FlagFM);
         const auto tb = std::chrono::steady_clock::now();
+        if (poisonPost && stepsDone + 1 < totalSteps) sim.PoisonHalos();
         sim.Lattice->Stream();
         const auto tc = std::chrono::steady_clock::now();
         sim.Lattice->NormalFullCommunicate();
@@ -186,6 +332,7 @@ int main(int argc, char** argv) {
         stream += std::chrono::duration<double>(tc - tb).count();
         comm += std::chrono::duration<double>(td - tc).count();
       }
+      afterStep();
     }
     const auto t1 = std::chrono::steady_clock::now();
     const double s = std::chrono::duration<double>(t1 - t0).count();
@@ -206,6 +353,55 @@ int main(int argc, char** argv) {
       sim.Lattice->getBlockLat(0).getField<POP<T, LatSet::q>>(), sim.Lattice->getBlockLat(0).getN(),
       LatSet::q);
     std::printf("[checksum] block0 sum=%.6e sumsq=%.6e maxabs=%.6e\n", cs[0], cs[1], cs[2]);
+    if (!poison) return 0;
+    // Bit-exact companion of the line above: six digits cannot distinguish a
+    // clean halo from one whose NaN has been rounded away.  Only a poison run
+    // prints these, so a normal run's output is unchanged.
+    std::printf("[checksum-bits] block0 sum=%a sumsq=%a maxabs=%a\n", cs[0], cs[1], cs[2]);
+
+    double asum = 0, asumsq = 0, amax = 0;
+    std::size_t nanPops = 0;
+    for (auto& bl : sim.Lattice->getBlockLats()) {
+      auto& popf = bl.template getField<POP<T, LatSet::q>>();
+      const auto c = frelb_diag::PopChecksumHost(popf, bl.getN(), LatSet::q);
+      asum += c[0];
+      asumsq += c[1];
+      if (c[2] > amax) amax = c[2];
+      for (unsigned int k = 0; k < LatSet::q; ++k) {
+        const auto& arr = popf.getField(k);
+        for (std::size_t id = 0; id < bl.getN(); ++id) {
+          if (arr[id] != arr[id]) ++nanPops;
+        }
+      }
+    }
+    std::printf("[checksum-all] sum=%.17g sumsq=%.17g maxabs=%.17g nanpops=%zu\n", asum,
+                asumsq, amax, nanPops);
+    std::printf("[checksum-all-bits] sum=%a sumsq=%a maxabs=%a\n", asum, asumsq, amax);
+
+    // Where the NaN ended up: an owned cell can only be poisoned through its own
+    // collision, so a non-zero owned count means the halo's collision result was
+    // consumed by the interior, not merely carried in the ghost layer.
+    {
+      auto& bl0 = sim.Lattice->getBlockLat(0);
+      auto& popf = bl0.template getField<POP<T, LatSet::q>>();
+      const auto& mesh = bl0.getBlock().getMesh();
+      const std::size_t nx = mesh[0], ny = mesh[1], nz = mesh[2];
+      std::size_t nanOwned = 0, nanGhost = 0;
+      for (unsigned int k = 0; k < LatSet::q; ++k) {
+        const auto& arr = popf.getField(k);
+        for (std::size_t id = 0; id < bl0.getN(); ++id) {
+          if (arr[id] == arr[id]) continue;
+          const std::size_t x = id % nx;
+          const std::size_t y = (id / nx) % ny;
+          const std::size_t z = id / (nx * ny);
+          const bool ghost = x == 0 || y == 0 || z == 0 || x + 1 == nx || y + 1 == ny ||
+                             z + 1 == nz;
+          (ghost ? nanGhost : nanOwned) += 1;
+        }
+      }
+      std::printf("[checksum-region] block0 nan_owned=%zu nan_ghost=%zu\n", nanOwned,
+                  nanGhost);
+    }
   }
   return 0;
 }

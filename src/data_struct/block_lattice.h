@@ -73,6 +73,8 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
 
   std::vector<std::size_t> _collideFirst;
   std::vector<std::size_t> _collideLast;
+  // _collideLast minus the cells a full exchange refreshes
+  std::vector<std::size_t> _collideLastFull;
 
   void initHiddenCommunication();
 #endif
@@ -169,8 +171,9 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
   // Second half: apply the dynamics to the remaining interior cells.  The halo
   // itself is refreshed afterwards by the manager (shared-memory copy, then the
   // MPI receives), which is the same order a normal communicate uses.
+  // skipReceive selects the list without the cells a full exchange overwrites.
   template <typename CELLDYNAMICS, typename ArrayType>
-  void ApplyCellDynamicsWithHiddenCommLast(const ArrayType& flagarr);
+  void ApplyCellDynamicsWithHiddenCommLast(const ArrayType& flagarr, bool skipReceive = false);
 
   // Packing helpers for the manager-level coalesced messages: the manager owns
   // one buffer per target rank and asks each block to fill its slice.

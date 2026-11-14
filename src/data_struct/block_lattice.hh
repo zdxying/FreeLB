@@ -75,10 +75,32 @@ void BlockLattice<T, LatSet, TypePack>::initHiddenCommunication() {
   // getPrevious() (which reads a neighbour cell).  In other words: both paths
   // must collide exactly the same set of cells; the only difference may be
   // whether the collision or the halo refresh comes first.
+  //
+  // The full exchange is the exception: its copy (same rank) and unpack
+  // (remote) write every population of the receive cells before the next
+  // Stream(), so colliding those cells is dead work.  _collideLastFull is
+  // _collideLast without them.  Precondition: the exchange must be the full
+  // one; a partial copy leaves slots stale, and the rotation then carries them
+  // into positions the interior reads.  Partial and All keep _collideLast.
   std::vector<bool> isFirst(this->getN(), false);
   for (std::size_t id : _collideFirst) isFirst[id] = true;
   for (std::size_t id = 0; id < this->getN(); ++id) {
     if (!isFirst[id]) _collideLast.push_back(id);
+  }
+
+  std::vector<bool> isReceive(this->getN(), false);
+  const Communicator& communicator = this->getBlock().getCommunicator();
+  for (const SharedComm& comm : communicator.Comm.Comms) {
+    // normal pair layout: send, recv, send, recv, ...
+    for (std::size_t i = 1; i < comm.SendRecvCells.size(); i += 2) {
+      isReceive[comm.SendRecvCells[i]] = true;
+    }
+  }
+  for (const DistributedComm& comm : communicator.MPIComm.Recvs) {
+    for (std::size_t id : comm.Cells) isReceive[id] = true;
+  }
+  for (std::size_t id : _collideLast) {
+    if (!isReceive[id]) _collideLastFull.push_back(id);
   }
 }
 #endif
@@ -296,16 +318,18 @@ void BlockLattice<T, LatSet, TypePack>::unpackFullRecv(
 // Second half: collide the remaining interior cells.  The overlap is still
 // stale here -- exactly as in a normal communicate, where every cell is collided
 // before the halos are refreshed -- so the result does not depend on where the
-// halo refresh happens inside the step.
+// halo refresh happens inside the step.  skipReceive leaves out the receive
+// cells the full exchange rewrites below.
 template <typename T, typename LatSet, typename TypePack>
 template <typename CELLDYNAMICS, typename ArrayType>
 void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommLast(
-  const ArrayType& flagarr) {
+  const ArrayType& flagarr, bool skipReceive) {
   Cell<T, LatSet, TypePack> cell(0, *this);
 #ifdef _HIDDEN_PROFILE
   const double _t0 = MPI_Wtime();
 #endif
-  for (std::size_t id : _collideLast) {
+  const std::vector<std::size_t>& cells = skipReceive ? _collideLastFull : _collideLast;
+  for (std::size_t id : cells) {
     cell.setId(id);
     CELLDYNAMICS::Execute(flagarr[id], cell);
   }
@@ -1332,7 +1356,8 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
 #endif
   for (int i = 0; i < static_cast<int>(BlockLats.size()); ++i) {
     BlockLats[i].template ApplyCellDynamicsWithHiddenCommLast<CELLDYNAMICS,
-      typename FieldType::array_type>(BFM.getBlockField(i).getField(0));
+      typename FieldType::array_type>(BFM.getBlockField(i).getField(0),
+                                      Mode == flbcomm::CommMode::Full);
   }
 
 #ifdef _HIDDEN_PROFILE
