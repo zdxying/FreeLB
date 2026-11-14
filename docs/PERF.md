@@ -7,6 +7,7 @@ Exit condition: a multi-node run, a change to the block-to-rank assignment, a ch
 > point across sessions is not (see §0). The committed `benchmarks/scaling/results/*.csv` are
 > the rows below.
 
+
 ## 0. Engines and method
 
 | engine | path | step measured | build | use it for |
@@ -138,37 +139,55 @@ run afterwards.
 
 ## 3. Counters: what the memory system is doing
 
-Per-rank hardware counters, RCB, 128^3, 100 steps; the MLUPS column is that run's, so it differs
-from §2's 50-step table by up to 9%. This host exposes only the generic PMU events —
-`l1d_pend_miss.*`, `llc-*` and the uncore IMC counters do not exist here, so **L1 fill-buffer
-occupancy (the direct MLP measure) cannot be read**; the bandwidth probe in §3.2 is the
-substitute.
+Per-rank hardware counters, RCB, 128^3, `steps=100`. **The benchmark executes `10 + 3*steps`
+steps** (ten warm-up plus three timed repetitions), so every per-cell figure below divides by
+310 x cells, not by 100 x cells. Dividing by `steps` inflates all of them by 3.1x and flips the
+conclusion — that mistake was made once here and is the reason this paragraph exists.
+
+This host exposes only the generic PMU events: `l1d_pend_miss.*` and the uncore IMC counters do
+not exist, so L1 fill-buffer occupancy (the direct MLP measure) cannot be read. What the generic
+`cache-misses` counts **was measured, not assumed**: with a 7.2 MB working set — inside the
+24 MiB L3, outside the 1.25 MB L2 — it reports a 1.2% miss rate, and at 264 MB it reports 76.8%.
+It therefore counts last-level misses, and only **demand** ones: a line the prefetcher brought in
+early does not count, so misses x 64 B is a lower bound on DRAM traffic, not the traffic itself.
 
 ```
 mpirun -np N perf stat -e cycles,instructions,cache-references,cache-misses \
   ./3d/scaling_bench3d.exe 128 2 100 rcb 1 full
 ```
 
-| ranks | cycles/rank | instr/rank | IPC | cache-miss rate | misses per owned cell | instr per owned cell | MLUPS |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 1.20e11 | 4.28e11 | 3.57 | 29.0% | 2.14 | 2040 | 26.99 |
-| 2 | 6.49e10 | 2.20e11 | 3.39 | 30.3% | 2.43 | 2096 | 49.07 |
-| 4 | 5.25e10 | 1.20e11 | 2.29 | 46.1% | 4.19 | 2289 | 55.15 |
-| 8 | 6.71e10 | 7.98e10 | 1.19 | 68.1% | 8.85 | 3043 | 42.61 |
+| ranks | instr/cell | cycles/cell | LLC demand misses/cell | implied traffic | MLUPS | IPC |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 658 | 184 | 0.69 | 44 B | 26.99 | 3.57 |
+| 2 | 676 | 200 | 0.78 | 50 B | 49.07 | 3.39 |
+| 4 | 738 | 323 | 1.35 | 86 B | 55.15 | 2.29 |
+| 8 | 981 | 826 | 2.85 | 183 B | 42.61 | 1.19 |
 
-Rank 0's counters; the other ranks agree with them within 3%.
+Rank 0's counters; the other ranks agree within 3%. A second run (60 steps, 190 executed) adds the
+L1 breakdown:
 
-Three facts are measured here rather than inferred:
+| ranks | L1 loads/cell | L1 stores/cell | L1 misses/cell | LLC demand misses/cell |
+| --- | --- | --- | --- | --- |
+| 1 | 205 | 25 | 2.74 | 0.74 |
+| 8 | 302 | 53 | 4.17 | 3.17 |
 
-- **IPC falls by 3x** (3.57 -> 1.19) while the work per cell is unchanged: the core spends the
-  cycles stalled on memory.
-- **Misses per owned cell rise 4.2x** even though each rank's working set *shrinks*. The 24 MiB
-  L3 is shared, so per-rank reuse collapses as ranks are added.
-- **At np=8 a rank burns more cycles than at np=4** (6.72e10 vs 5.25e10) for half the work,
-  which is the throughput drop of §2 seen directly.
+Three facts are measured:
 
-Instruction count per owned cell rises 51%, and that is the exchange code (pack/unpack), not the
-solver.
+- **The cost per cell rises 4.5x** (184 -> 826 cycles) while the instruction count rises only 49%
+  (658 -> 981). The extra cycles are stalls, not work: IPC falls 3.57 -> 1.19.
+- **L1 misses sit on the compulsory floor at one rank**: 2.74 against 19/8 = 2.375, so the
+  streaming model holds at L1 and there is no capacity miss to remove there.
+- **Only a fraction of those reaches DRAM**: 0.69 demand misses per cell at one rank and 2.85 at
+  eight (4.1x). The rest is absorbed by L2/L3 or by the prefetcher.
+
+Two things are **not** established:
+
+- **Why the demand-miss count rises 4.1x.** The exchange touches about 8% of the cells, which
+  explains a few tenths of a miss per cell at most, and block geometry does not correlate with the
+  count: edge 32 and RCB, measured the same way, agree within noise. The mechanism is left open.
+- **How close the kernel is to the 19-population ideal.** It is not close: 205 loads and 25 stores
+  per cell against 19 + 19, and 658 instructions against a few hundred expected. The accessor path
+  does not keep populations in registers.
 
 ### 3.2 The bandwidth ceiling
 
@@ -185,50 +204,40 @@ per array per process, `-O3 -march=native`, best of 20, run as
 
 The host tops out at **26-28 GB/s** aggregate (a second run gave 19.17 / 20.00 / 25.20 / 28.16).
 
-### 3.3 The cause, put together
+### 3.3 What the miss counts imply
 
-Using the *measured* miss counts (64 B per line) instead of the 336 B/cell traffic model, and
-taking 26 GB/s as the ceiling:
+Misses x 64 B gives an implied DRAM traffic, and it is small:
 
-| ranks | line traffic per cell | aggregate traffic | share of the ceiling |
+| ranks | implied traffic/cell | aggregate | against the 26-28 GB/s ceiling |
 | --- | --- | --- | --- |
-| 1 | 137 B | 3.7 GB/s | 14% |
-| 4 | 268 B | 14.8 GB/s | 57% |
-| 8 | 566 B | 24.1 GB/s | **93%** (86% against the 28 GB/s run) |
+| 1 | 44 B | 1.2 GB/s | 4-5% |
+| 4 | 86 B | 4.8 GB/s | 17-18% |
+| 8 | 183 B | 7.8 GB/s | **28-30%** |
 
-**The loss is not "the solver is bandwidth-hungry" and not "the fabric is slow".** Adding ranks
-destroys per-rank L3 reuse, line traffic per cell quadruples, and at 8 ranks the kernel reaches
-86-93% of what this memory system can deliver — with IPC at 1.19, i.e. stalled, not saturating
-cleanly. At one rank it uses 14% of the same ceiling, so there is no intrinsic bandwidth wall.
+**The kernel is not near the bandwidth ceiling.** At eight ranks it uses about 30% of what a triad
+can pull, so it cannot be bandwidth-saturated: the cores are waiting, not queuing. The traffic is
+a lower bound (demand misses only), which makes the conclusion safer, not weaker.
 
-The levers that follow are traffic and reuse — narrower storage (FP16/FP32 for POP), splitting
-the 19-population array so a line is not evicted between uses, and locality-aware placement —
-not more ranks, and not more OpenMP threads (§4).
+The loss is **latency**, and the counters say where: cycles per cell rise 4.5x while instructions
+per cell rise 1.5x, and the demand-miss count rises 4.1x. Each rank's misses get more expensive as
+ranks are added, even though the aggregate traffic stays far from the peak.
 
 ### 3.4 The traffic lever, tested in float
 
 `benchmarks/scaling/3d` takes `FLOAT_TYPE` (`make clean` first; flags are not tracked). Same
 session, RCB, 128^3, 50 steps for the sweep and 100 for the counters:
 
-| ranks | MLUPS f64 | MLUPS f32 | gain | IPC f64 | IPC f32 | miss/cell f64 | miss/cell f32 | instr/cell f64 | instr/cell f32 |
+| ranks | MLUPS f64 | MLUPS f32 | gain | IPC f64 | IPC f32 | LLC miss/cell f64 | LLC miss/cell f32 | instr/cell f64 | instr/cell f32 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 26.57 | 29.55 | +11% | 3.57 | 3.75 | 2.14 | 1.09 | 2040 | 1950 |
-| 4 | 56.23 | 90.95 | +62% | 2.29 | 3.15 | 4.19 | 1.45 | 2289 | 2193 |
-| 8 | 42.39 | 66.71 | +57% | 1.19 | 1.80 | 8.85 | 5.52 | 3043 | 2917 |
+| 1 | 26.57 | 29.55 | +11% | 3.57 | 3.75 | 0.69 | 0.35 | 658 | 629 |
+| 4 | 56.23 | 90.95 | +62% | 2.29 | 3.15 | 1.35 | 0.47 | 738 | 703 |
+| 8 | 42.39 | 66.71 | +57% | 1.19 | 1.80 | 2.85 | 1.78 | 981 | 940 |
 
-- **Instruction count per cell is unchanged (-4%)**, so this is not a vectorisation effect: the
-  gain comes from the bytes and the misses those bytes cause.
-- **The gain scales with where §3.3 put the ceiling**: +11% at one rank (14% of it), +62% at four
-  (57%), +57% at eight (93%).
-- **Line traffic tracks the miss rate**: 70 / 93 / 354 B per cell, i.e. 8% / 33% / 91% of the same
-  26 GB/s ceiling. Halving the stored bytes does not halve the line traffic, because the L3 miss
-  rate per cell only falls from 8.85 to 5.52 at eight ranks.
+- **Instruction count per cell is unchanged (-4%)**, so this is not a vectorisation effect.
+- **The demand-miss rate roughly halves**, and IPC recovers in step with it: 1.19 -> 1.80 at eight
+  ranks. The gain tracks the miss reduction, not the aggregate traffic, which is still only about
+  28% of the ceiling in float. That is the latency story again.
 - **f32 is correct under MPI**: the fixed-grid checksum matches at np=1, 2 and 4.
-
-So the prediction was right in direction and too optimistic in size: float moves the peak from
-56 to 91 MLUPS at four ranks, but at eight ranks it is still at 91% of the ceiling. The next
-levers are FP16 storage (2 B per population) or splitting the population array so a line is used
-completely before eviction — not more ranks, and not more OpenMP threads (§4).
 
 ### 3.5 Controls that rule out the machine
 
@@ -236,6 +245,35 @@ completely before eviction — not more ranks, and not more OpenMP threads (§4)
   of 8 concurrent processes, i.e. 93% of the single-process rate.
 - **A problem that fits in L3 still scales badly.** 32^3, 8 blocks, ~16 MB: 4.45x on 8 ranks
   (55.7%). 64^3, ~88 MB: 3.12x (39.0%).
+
+### 3.6 Why spatial tiling is not the lever
+
+A tile can only pay when a line is used more than once per step. At one rank this kernel uses each
+line once and completely — 19 populations, 8 cells per 64 B line, floor 19/8 = **2.375 L1 misses
+per cell**, measured 2.74 — so a tile has nothing to recover there.
+
+Single block (RCB, np=1), 100 steps (see the note in §3.1 on the denominator):
+
+| domain | working set | LLC demand misses/cell | MLUPS |
+| --- | --- | --- | --- |
+| 16^3 | 1.4 MB (L2) | 0.05 | 35.48 |
+| 32^3 | 11 MB (L3) | **0.03** | 31.01 |
+| 64^3 | 88 MB (DRAM) | 0.56 | 27.47 |
+| 128^3 | 705 MB (DRAM) | **0.69** | 27.08 |
+
+- Eliminating more than 95% of the DRAM demand misses (0.69 -> 0.03) buys **+14%** throughput,
+  and part of that is the boundary fraction (18.75% of cells at 32^3 are bounce-back, 4.7% at
+  128^3; instructions per cell differ by 10%).
+- A tile cannot produce that condition anyway: it would need the **whole domain** resident in L3,
+  and one step must sweep the whole field.
+- At eight ranks the kernel already fetches 4x more than the floor demands, but that excess is
+  spread across ranks; blocking inside one block does not address it.
+
+So spatial blocking is rejected on measurement, not on principle. **Temporal blocking** (advance a
+tile k steps before moving on, keeping k halo layers) is the only structure that would convert the
+same traffic into 1/k, and its upper bound on this machine is that same ~14%, before the cost of
+restructuring the driver around a tile-by-k-step loop, the MPI halo exchange, AMR sub-cycling and
+step-boundary checkpoints.
 
 ## 4. The OpenMP axis on one node
 
@@ -306,9 +344,9 @@ the knobs.
 ## 8. Next measurements
 
 1. **FP16 POP storage on the CPU path, or splitting the population array.** §3.4: float bought
-   +57% but left np=8 at 91% of the ceiling, because the L3 miss rate per cell only fell 1.6x.
-   Splitting the array (or storing 2 B per population) attacks the line traffic directly; the
-   same counter set measures whether it worked.
+   +57% by roughly halving the demand-miss rate (2.85 -> 1.78 per cell at eight ranks) and lifting
+   IPC 1.19 -> 1.80. Storing 2 B per population attacks the same quantity; the same counter set
+   measures whether it worked.
 2. A `hidden`-vs-`full` schedule comparison at fixed geometry: the full loop pays 28.9% at 64
    blocks even on one rank, so the same-rank halo copy is worth attacking.
 3. OpenMP over the pack/unpack groups with several blocks per rank, now that §5 is known.
