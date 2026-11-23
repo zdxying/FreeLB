@@ -1,0 +1,5 @@
+# scaling 3d engine=full N=256 B=8 steps=20 decomp=blocks threads=1 schedule=full base_ranks=32 host=Hygon C86 7185 32-core Processor slots=128 date=20261119-090059
+ranks,blocks,edge,cells_owned_per_rank,best_s,mlups_owned_agg,efficiency,comm_pct,collide_pct,send_pct,recv_pct,waitall_pct,set_pct,shared_pct
+32,512,32,524288,3.189,105.206,100.0,40.7,59.3,-,-,-,-,-
+64,512,32,262144,1.538,218.226,103.7,42.1,57.9,-,-,-,-,-
+128,512,32,131072,0.779,430.793,102.4,42.7,57.3,-,-,-,-,-

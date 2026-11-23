@@ -1,0 +1,9 @@
+== transport=ib  UCX_NET_DEVICES=mlx5_0:1  OMPI_MCA_pml=ucx
+== 4 node(s), 32 ranks/node (128 total), ~1000000 cells/rank
+== hosts: a13r3n04 a18r1n11 a18r4n19 h17r2n12 
+mpirun (Open MPI) 4.1.5
+== np=32 N=317 MLUPS=163.476 weak_eff=100.0%
+== np=64 N=400 MLUPS=303.749 weak_eff=185.8%
+== skip np=96: RCB requires a power-of-two rank count
+== np=128 N=504 MLUPS=637.665 weak_eff=390.1%
+CSV: /public/home/hpcuser/FreeLB/benchmarks/scaling/results/cancon_3d_weak_4n_j128539398.csv

@@ -17,7 +17,8 @@
 #   * both engines print a rank-0 MLUPS whose denominator includes the halo; the
 #     total throughput is cells_owned * steps / wall, so it is recomputed from
 #     the rank-0 "Base CellNum" line and the wall time;
-#   * efficiency is then against the np=1 run of the same domain, and the halo
+#   * efficiency is then against the BASE_RANKS run of the same domain (default
+#     np=1), and the halo
 #     share (reported as cells_alloc / cells_owned) explains the difference.
 #
 # Weak scaling is not attempted here: it needs constant per-rank memory and a
@@ -38,9 +39,12 @@
 #   DECOMP      blocks|rcb (default blocks; rcb is 3d only)
 #   THREADS     OpenMP threads per rank, full engine only (default 1)
 #   SCHEDULE    full|hidden step schedule inside the full engine (default full)
-#   RANKS       rank list (default "1 2 4 8"; np=1 is always measured as the
-#               efficiency baseline even if it is not listed)
+#   RANKS       rank list (default "1 2 4 8")
+#   BASE_RANKS  rank count used as the 100% efficiency point (default 1; it
+#               must appear in RANKS)
 #   REPS        repetitions per rank count, best kept (default 2)
+#   SLOTS       slots per node used by the oversubscribe check (default nproc;
+#               set it when a multi-node allocation exceeds one node's cores)
 #   MPIRUN      launcher (default mpirun)
 #   MPIRUN_ARGS extra launcher flags; --use-hwthread-cpus/--oversubscribe are
 #               added automatically when np exceeds the visible slots
@@ -82,6 +86,11 @@ if [ "$DIM" = "2d" ] && [ "$DECOMP" = "rcb" ]; then
   exit 2
 fi
 RANKS=${RANKS:-"1 2 4 8"}
+BASE_RANKS=${BASE_RANKS:-1}
+case " $RANKS " in
+  *" $BASE_RANKS "*) ;;
+  *) echo "BASE_RANKS=$BASE_RANKS is not in RANKS ($RANKS)" >&2; exit 2 ;;
+esac
 REPS=${REPS:-2}
 MPIRUN=${MPIRUN:-mpirun}
 MPIRUN_ARGS=${MPIRUN_ARGS:-}
@@ -107,7 +116,7 @@ if [ $(( N % B )) -ne 0 ]; then
   exit 2
 fi
 
-SLOTS=$(nproc)
+SLOTS=${SLOTS:-$(nproc)}
 launcher_args() {  # np -> flags for this launcher
   local np=$1 args=$MPIRUN_ARGS
   if [ "$np" -gt "$SLOTS" ]; then
@@ -192,7 +201,7 @@ printf '%-6s %-7s %-6s %10s %9s %7s %7s %8s %7s %6s\n' \
   "ranks" "blocks" "edge" "cells/rank" "MLUPS" "eff" "comm%" "collide%" "wait%" "set%"
 
 {
-  echo "# scaling $DIM engine=$ENGINE N=$N B=$B steps=$STEPS decomp=$DECOMP threads=$THREADS schedule=$SCHEDULE host=$(lscpu | sed -n 's/^Model name: *//p' | head -1) slots=$SLOTS date=$STAMP"
+  echo "# scaling $DIM engine=$ENGINE N=$N B=$B steps=$STEPS decomp=$DECOMP threads=$THREADS schedule=$SCHEDULE base_ranks=$BASE_RANKS host=$(lscpu | sed -n 's/^Model name: *//p' | head -1) slots=$SLOTS date=$STAMP"
   echo "ranks,blocks,edge,cells_owned_per_rank,best_s,mlups_owned_agg,efficiency,comm_pct,collide_pct,send_pct,recv_pct,waitall_pct,set_pct,shared_pct"
 } > "$OUT"
 
@@ -203,13 +212,13 @@ for np in $RANKS; do
     printf '%-6s run failed\n' "$np"
     continue
   fi
-  [ "$np" -eq 1 ] && BASE=$mlups
+  [ "$np" -eq "$BASE_RANKS" ] && BASE=$mlups
   # RCB gives one block per rank and a non-cubic block, so neither the block
   # count nor a single edge describes it.
   blk=$BLOCKS
   edg=$EDGE
   if [ "$DECOMP" = "rcb" ]; then blk=$np; edg="-"; fi
-  eff=$( [ "$BASE" != "0" ] && awk -v m="$mlups" -v n="$np" -v b="$BASE" 'BEGIN { printf "%.1f", 100*m/(n*b) }' || echo "-" )
+  eff=$( [ "$BASE" != "0" ] && awk -v m="$mlups" -v n="$np" -v b="$BASE" -v br="$BASE_RANKS" 'BEGIN { printf "%.1f", 100*m*br/(n*b) }' || echo "-" )
   comm=$(awk -v a="$sd" -v b="$rc" -v c="$wt" -v d="$st" -v e="$sh" \
     'BEGIN { printf "%.1f", a+b+c+d+e }')
   coll=$(awk -v a="$cf" -v b="$cl" 'BEGIN { printf "%.1f", a+b }')

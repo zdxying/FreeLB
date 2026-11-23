@@ -1,0 +1,30 @@
+== 4 node(s), 32 ranks/node (128 total): j04r4n00 j05r3n11 j05r4n06 j06r2n11 
+mpirun (Open MPI) 4.1.5
+== mpirun launch check on 128 ranks
+     32 j04r4n00
+     32 j05r3n11
+     32 j05r4n06
+     32 j06r2n11
+== RCB sweep: 32 64 96 128
+== strong scaling, 3d, engine=full, domain 256^3, RCB: one compact block per rank, 20 steps
+== threads/rank=1  schedule=full
+== host: Hygon C86 7185 32-core Processor, 128 slots, mpirun (Open MPI) 4.1.5
+== comm% is NormalFullCommunicate; collide% is ApplyCellDynamics; wait%/set% do not apply to this engine
+ranks  blocks  edge   cells/rank     MLUPS     eff   comm% collide%   wait%   set%
+32     32      -          524288    156.41  100.0%    19.2     80.8       -      -
+64     64      -          262144    284.26   90.9%    26.5     73.5       -      -
+96     run failed
+128    128     -          131072    550.71   88.0%    34.5     65.5       -      -
+
+CSV: /public/home/hpcuser/FreeLB/benchmarks/scaling/results/cancon_3d_rcb_4n_j128381930.csv
+== blocks sweep: 32 64 128
+== strong scaling, 3d, engine=full, domain 256^3, 8^3=512 blocks of edge 32, 20 steps
+== threads/rank=1  schedule=full
+== host: Hygon C86 7185 32-core Processor, 128 slots, mpirun (Open MPI) 4.1.5
+== comm% is NormalFullCommunicate; collide% is ApplyCellDynamics; wait%/set% do not apply to this engine
+ranks  blocks  edge   cells/rank     MLUPS     eff   comm% collide%   wait%   set%
+32     512     32         524288    105.21  100.0%    40.7     59.3       -      -
+64     512     32         262144    218.23  103.7%    42.1     57.9       -      -
+128    512     32         131072    430.79  102.4%    42.7     57.3       -      -
+
+CSV: /public/home/hpcuser/FreeLB/benchmarks/scaling/results/cancon_3d_blocks_4n_j128381930.csv

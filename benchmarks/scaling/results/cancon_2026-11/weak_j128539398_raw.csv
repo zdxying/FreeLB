@@ -1,0 +1,5 @@
+# weak scaling 3d engine=full cells_per_rank=1000000 steps=10 B=8 decomp=rcb threads=1 transport=ib nodes=4 host=Hygon C86 7185 32-core Processor date=20261123-051132
+ranks,N,cells_owned_per_rank,best_s,mlups_owned_agg,weak_efficiency,comm_pct,collide_pct
+32,317,995469,1.9486,163.476,100.0,13.9,86.1
+64,400,1000000,2.1070,303.749,185.8,19.1,80.9
+128,504,1000188,2.0077,637.665,390.1,17.7,82.3
