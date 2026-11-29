@@ -52,7 +52,7 @@ export UCX_NET_DEVICES=${UCX_NET_DEVICES_FORCE:-mlx5_0:1}
 NNODES=${SLURM_NNODES:-4}
 NTASKS=${SLURM_NTASKS:-$(( NNODES * 32 ))}
 PPN=$(( NTASKS / NNODES ))
-RES=$REPO/benchmarks/scaling/results/matrix_2026-11
+RES=$REPO/benchmarks/scaling/results/cancon_2026-11_gcc13.3
 mkdir -p "$RES"
 TAG=j${SLURM_JOB_ID}
 BENCH=benchmarks/scaling/3d/scaling_bench3d.exe

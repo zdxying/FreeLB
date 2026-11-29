@@ -110,7 +110,7 @@ faces are contiguous.
 An earlier revision of this file reported the schedule 13-21% slower on one node. That table
 compared build flags, not schedules: the hidden engine was built at `-O2`. With both engines at
 `-O3` in one 4-node allocation (N=512, RCB, 32/64/128 ranks) hidden is **0.5-1.9% faster** at every
-count (`benchmarks/scaling/results/matrix_2026-11/`). At 128 ranks its comm share is 19.9% against
+count (`benchmarks/scaling/results/cancon_2026-11_gcc13.3/`). At 128 ranks its comm share is 19.9% against
 21.4%, split into send 4.8, waitall 10.3 and set 4.8: the exchange is overlapped with the collision,
 not removed. `CommMode::Partial` still carries the documented partial-exchange defect (README, "MPI
 communication"); the default `Full` does not.
@@ -196,7 +196,7 @@ session, RCB, 128^3:
 On the cluster at 1M cells/rank (N=512, 128 ranks) the switch buys 29.8% with the parallel
 efficiency unchanged (88.6% double, 88.1% float). The working set there is about 160 MB per rank, so
 that regime is DRAM traffic rather than cache residency: the same lever, a different mechanism
-(`benchmarks/scaling/results/matrix_2026-11/`).
+(`benchmarks/scaling/results/cancon_2026-11_gcc13.3/`).
 
 ### 3.5 Controls that rule out the machine
 
@@ -240,7 +240,7 @@ is invalid — the first attempt showed 1.01x with 8 threads.
 
 Every table above is one host, one MPI world over shared memory, so fabric scaling, weak scaling and
 interconnect cost are absent. The cluster curves are a separate set
-(`benchmarks/scaling/results/cancon_2026-11/` at GCC 9.3.0 and `.../matrix_2026-11/` at GCC 13.3.0,
+(`benchmarks/scaling/results/cancon_2026-11_gcc9.3/` at GCC 9.3.0 and `.../cancon_2026-11_gcc13.3/` at GCC 13.3.0,
 1/2/4 nodes on InfiniBand) and are not comparable with these numbers. Neither set covers 3-node
 points (RCB accepts only power-of-two ranks) or an MPI+OpenMP hybrid. Also missing: no GPU (the CUDA
 path is single-block); no DRAM counter and no L1 fill-buffer counter; WSL2, whose virtualised memory

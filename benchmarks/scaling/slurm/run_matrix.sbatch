@@ -16,7 +16,7 @@
 # write rows that look identical to the previous precision.
 #
 # The GCC 9.3.0 double phase repeats the committed curve
-# (results/cancon_2026-11/strong_N512_j128463906_rcb.csv); its delta is the
+# (results/cancon_2026-11_gcc9.3/strong_N512_j128463906_rcb.csv); its delta is the
 # cross-session error bar for every other comparison in the study.
 #
 # src/xcore/build/install/lib/libxcore.a is a prebuilt library made with GCC
@@ -46,7 +46,7 @@ REPS=${REPS:-1}
 NNODES=${SLURM_NNODES:-4}
 NTASKS=${SLURM_NTASKS:-$(( NNODES * 32 ))}
 PPN=$(( NTASKS / NNODES ))
-RES=$REPO/benchmarks/scaling/results/matrix_2026-11
+RES=$REPO/benchmarks/scaling/results/cancon_2026-11_gcc13.3
 mkdir -p "$RES"
 TAG=j${SLURM_JOB_ID}
 

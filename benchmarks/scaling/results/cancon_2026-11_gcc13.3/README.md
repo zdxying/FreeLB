@@ -1,6 +1,6 @@
 # cancon campaign, 2026-11: GCC 13.3.0, weak repeats, hidden at matched flags
 
-The second cancon campaign. It differs from `cancon_2026-11/` in two ways: the
+The second cancon campaign. It differs from `cancon_2026-11_gcc9.3/` in two ways: the
 toolchain is GCC 13.3.0, the version the workstation runs, and the hidden engine
 builds at `-O3` like the full engine instead of `-O2`. The earlier directory
 stays as the GCC 9.3.0 baseline; the two are not comparable point for point.
@@ -49,7 +49,7 @@ allocation.
 | 64 | 400 | 343.61 / 342.98 / 340.72 | 342.43 | 5.351 | 96.2 / 97.6 / 96.3 |
 | 128 | 504 | 672.25 / 678.42 / 679.82 | 676.83 | 5.288 | 94.1 / 96.5 / 96.1 |
 
-- The 64-rank dip recorded in `cancon_2026-11/` (92.9%) does not reproduce:
+- The 64-rank dip recorded in `cancon_2026-11_gcc9.3/` (92.9%) does not reproduce:
   three sweeps give 96.2, 97.6, 96.3. The 128-rank point is now the low one.
 - Per-rank throughput is 5-13% above the GCC 9.3.0 curve (5.11 / 4.75 / 4.98
   MLUPS per rank become 5.53 / 5.35 / 5.29). The matrix below measures the
@@ -98,7 +98,7 @@ N=512, RCB, 10 steps, all four combinations built from clean and run inside one
   bandwidth rather than the cache residency that explains the 128^3 one-node
   table in `docs/PERF.md` 3.4.
 - Session spread on the same point: 677.08 here, 689.07 in the hidden job and
-  633.13 in `cancon_2026-11/` for 128 ranks in double, 2-4% between sessions.
+  633.13 in `cancon_2026-11_gcc9.3/` for 128 ranks in double, 2-4% between sessions.
   That is the error bar on the compiler delta.
 
 ## Fabric soak

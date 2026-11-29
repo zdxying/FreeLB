@@ -127,7 +127,7 @@ RCB, `N=317/400/504`, 1/2/4 nodes:
 
 `weak eff = (MLUPS(np) / MLUPS(32)) / (np/32)`. The 64-rank point is ~7% low,
 but the GCC 13.3.0 campaign repeated this curve three times and read
-96.2/97.6/96.3% there, so the dip does not reproduce (`../matrix_2026-11/`).
+96.2/97.6/96.3% there, so the dip does not reproduce (`../cancon_2026-11_gcc13.3/`).
 The 128-rank per-rank throughput (4.982) agrees with the N=512 strong run
 (633.13/128 = 4.946).
 

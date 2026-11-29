@@ -1,0 +1,21 @@
+# Scaling results
+
+Three sets, kept apart because they are not comparable: a different machine or a
+different compiler moves the numbers by more than the effects being measured
+(`docs/PERF.md` §0).
+
+| set | machine | toolchain | what it holds |
+| --- | --- | --- | --- |
+| `*.csv` in this directory | WSL2, Intel i7-11800H, 8 cores | host GCC, OpenMPI 4.1.2 | one node, 1-8 ranks, full loop and hidden engine; read with `docs/PERF.md` §0-§4 |
+| `cancon_2026-11_gcc9.3/` | cancon, Hygon C86 7185 | GCC 9.3.0 + OpenMPI 4.1.5 | 1/2/4 nodes: strong N=256/512, weak; its `README.md` |
+| `cancon_2026-11_gcc13.3/` | cancon, Hygon C86 7185 | GCC 13.3.0 + OpenMPI 4.1.5 | 1/2/4 nodes: precision x compiler matrix, weak repeats, hidden vs full; its `README.md` |
+
+A cluster CSV header names its own build: `scalar=` (sizeof FLOAT), `cc=`
+(compiler) and `ucx_dev=` (fabric device). The one-node CSVs predate those
+fields and are identified by file name.
+
+Do not plot points from two sets together. The two cancon directories differ by
+compiler alone, and that alone is worth 9-11% in double.
+
+A cluster run defaults its output to this directory as `cancon_3d_*.csv`; set
+`OUT` to the campaign directory it belongs to, or the sets mix here.
