@@ -1,0 +1,61 @@
+== weak+soak: 4 node(s), 32 ranks/node (128 total)
+== hosts: a02r3n01 j04r4n02 j05r4n09 k14r3n09 
+== g++ 13.3.0, UCX_NET_DEVICES=mlx5_0:1
+lto-wrapper: warning: using serial compilation of 4 LTRANS jobs
+lto-wrapper: note: see the ‘-flto’ option documentation for more information
+== binary: [build] scalar=8 cc=13.3.0
+
+== weak sweep 1: 06:48:49
+== transport=ib  UCX_NET_DEVICES=mlx5_0:1  OMPI_MCA_pml=ucx
+== 4 node(s), 32 ranks/node (128 total), ~1000000 cells/rank
+== hosts: a02r3n01 j04r4n02 j05r4n09 k14r3n09 
+mpirun (Open MPI) 4.1.5
+== np=32 N=317 MLUPS=178.559 weak_eff=100.0%
+== np=64 N=400 MLUPS=343.606 weak_eff=96.2%
+== skip np=96: RCB requires a power-of-two rank count
+== np=128 N=504 MLUPS=672.254 weak_eff=94.1%
+CSV: /public/home/hpcuser/FreeLB/benchmarks/scaling/results/matrix_2026-11/weak_sweep1_j128765410.csv
+
+== weak sweep 2: 06:49:59
+== transport=ib  UCX_NET_DEVICES=mlx5_0:1  OMPI_MCA_pml=ucx
+== 4 node(s), 32 ranks/node (128 total), ~1000000 cells/rank
+== hosts: a02r3n01 j04r4n02 j05r4n09 k14r3n09 
+mpirun (Open MPI) 4.1.5
+== np=32 N=317 MLUPS=175.771 weak_eff=100.0%
+== np=64 N=400 MLUPS=342.980 weak_eff=97.6%
+== skip np=96: RCB requires a power-of-two rank count
+== np=128 N=504 MLUPS=678.417 weak_eff=96.5%
+CSV: /public/home/hpcuser/FreeLB/benchmarks/scaling/results/matrix_2026-11/weak_sweep2_j128765410.csv
+
+== weak sweep 3: 06:51:02
+== transport=ib  UCX_NET_DEVICES=mlx5_0:1  OMPI_MCA_pml=ucx
+== 4 node(s), 32 ranks/node (128 total), ~1000000 cells/rank
+== hosts: a02r3n01 j04r4n02 j05r4n09 k14r3n09 
+mpirun (Open MPI) 4.1.5
+== np=32 N=317 MLUPS=176.845 weak_eff=100.0%
+== np=64 N=400 MLUPS=340.716 weak_eff=96.3%
+== skip np=96: RCB requires a power-of-two rank count
+== np=128 N=504 MLUPS=679.822 weak_eff=96.1%
+CSV: /public/home/hpcuser/FreeLB/benchmarks/scaling/results/matrix_2026-11/weak_sweep3_j128765410.csv
+
+== soak: 128 ranks, N=512, 1000 steps x3 internal, 06:52:08
+Sucessfully initialized, ProcessNum = 128
+[BlockGeometryHelper3D<T>::RemoveUnusedCells]: 
+  Removed: 0 cells
+  Total CellNum: 134217728 -> 134217728 cells
+[BlockGeometryHelper3D<T>::RCBOptimization]:
+  BlockNum: 128  with StdDev: 0
+[LoadBalancing result]: 
+Rank:     0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28 | 29 | 30 | 31 | 32 | 33 | 34 | 35 | 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 48 | 49 | 50 | 51 | 52 | 53 | 54 | 55 | 56 | 57 | 58 | 59 | 60 | 61 | 62 | 63 | 64 | 65 | 66 | 67 | 68 | 69 | 70 | 71 | 72 | 73 | 74 | 75 | 76 | 77 | 78 | 79 | 80 | 81 | 82 | 83 | 84 | 85 | 86 | 87 | 88 | 89 | 90 | 91 | 92 | 93 | 94 | 95 | 96 | 97 | 98 | 99 | 100 | 101 | 102 | 103 | 104 | 105 | 106 | 107 | 108 | 109 | 110 | 111 | 112 | 113 | 114 | 115 | 116 | 117 | 118 | 119 | 120 | 121 | 122 | 123 | 124 | 125 | 126 | 127 | 
+BlockNum: 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 
+[BlockGeometry3D]:
+  Total CellNum: 142771200 
+  Base CellNum: 134217728
+[config] N=512 b=8 ranks=128 steps=1000 threads=1 decomp=rcb schedule=full
+[layout] local blocks=1  communicators/step=17  cells/comm=3426.1
+[layout] coalesced messages/step=17  cells/message=3426.1
+  Base CellNum: 134217728
+[result] best=201.2814 s  MLUPS=666.82
+[profile] collide= 79.6%  stream=  0.0%  comm= 20.4%
+[checksum] block0 sum=1.115439e+06 sumsq=1.549275e+05 maxabs=3.334673e-01
+== soak finished 07:02:41
