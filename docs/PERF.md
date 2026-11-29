@@ -181,7 +181,7 @@ DRAM-resident microbenchmark charged it for. The per-run overhead then cancels t
 So the tax is **volume and indirection**, not copy technique: removing it needs fewer blocks or a
 halo that is aliased instead of copied, and neither is a local change.
 
-### 2.2 The hidden-communication schedule is slower on one node
+### 2.2 The hidden-communication schedule on one node
 
 Same geometry, same build, only the schedule changes — `full` is
 `ApplyCellDynamics -> Stream -> NormalFullCommunicate`, `hidden` is
@@ -203,10 +203,12 @@ rendezvous limit (`btl_vader_rndv_eager_limit`), so `Isend` completes only when 
 MPI, and `MPI_THREAD_FUNNELED` leaves no progress thread.
 
 Caveat: the schedule is designed for a **fabric**, where an exchange costs orders of magnitude
-more than a shared-memory copy. This measurement cannot say whether it wins on a cluster; it says
-that on one node it is a pessimisation, and that the examples' default is therefore not the fast
-path here. The `CommMode::Partial` variant of the schedule still carries the documented
-partial-exchange defect (README, "MPI communication"); the default `Full` exchange does not.
+more than a shared-memory copy. The cluster run answers it: with both engines built at `-O3` in
+one 4-node allocation (32/64/128 ranks, N=512, RCB), hidden is 0.5-1.9% faster than the full loop
+at every rank count (`benchmarks/scaling/results/matrix_2026-11/`). The 13-21% penalty above is
+the `-O2` hidden build, not the schedule — read the table as a `-O2` versus `-O3` comparison. The
+`CommMode::Partial` variant of the schedule still carries the documented partial-exchange defect
+(README, "MPI communication"); the default `Full` exchange does not.
 
 ### 2.3 The hidden/Full step skips the receive-cell collision
 

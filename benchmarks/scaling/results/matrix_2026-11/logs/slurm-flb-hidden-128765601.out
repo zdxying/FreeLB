@@ -1,0 +1,50 @@
+== full vs hidden: N=512 B=8 steps=10 reps=1
+== 4 node(s), 32 ranks/node (128 total): a14r3n10 a18r1n17 j05r4n01 j06r2n14 
+== g++ 13.3.0, UCX_NET_DEVICES=mlx5_0:1
+
+== build full, 11:00:50
+lto-wrapper: warning: using serial compilation of 4 LTRANS jobs
+lto-wrapper: note: see the ‘-flto’ option documentation for more information
+== full binary: [build] scalar=8 cc=13.3.0
+
+== build hidden, 11:01:35
+lto-wrapper: warning: using serial compilation of 4 LTRANS jobs
+lto-wrapper: note: see the ‘-flto’ option documentation for more information
+== hidden binary: 337600 bytes
+
+== phase full: 11:01:54
+== strong scaling, 3d, engine=full, domain 512^3, RCB: one compact block per rank, 10 steps
+== threads/rank=1  schedule=full
+== host: Hygon C86 7185 32-core Processor, 128 slots, mpirun (Open MPI) 4.1.5
+== comm% is NormalFullCommunicate; collide% is ApplyCellDynamics; wait%/set% do not apply to this engine
+ranks  blocks  edge   cells/rank     MLUPS     eff   comm% collide%   wait%   set%
+32     32      -         4194304    196.35  100.0%     9.1     90.9       -      -
+64     64      -         2097152    358.53   91.3%    16.2     83.8       -      -
+128    128     -         1048576    689.07   87.7%    21.4     78.6       -      -
+
+CSV: /public/home/hpcuser/FreeLB/benchmarks/scaling/results/matrix_2026-11/hidden_N512_full_j128765601.csv
+
+== phase hidden: 11:06:48
+== strong scaling, 3d, engine=hidden, domain 512^3, RCB: one compact block per rank, 10 steps
+== host: Hygon C86 7185 32-core Processor, 128 slots, mpirun (Open MPI) 4.1.5
+== comm% is every non-collision share (send+recv+waitall+set+shared); collide% is collideFirst+collideLast
+ranks  blocks  edge   cells/rank     MLUPS     eff   comm% collide%   wait%   set%
+32     32      -         4194304    199.21  100.0%     9.4     90.7     4.6    2.4
+64     64      -         2097152    360.50   90.5%    17.2     82.8     9.9    3.8
+128    128     -         1048576    701.83   88.1%    19.9     80.1    10.3    4.8
+
+CSV: /public/home/hpcuser/FreeLB/benchmarks/scaling/results/matrix_2026-11/hidden_N512_hidden_j128765601.csv
+
+== finished 11:09:11
+-- /public/home/hpcuser/FreeLB/benchmarks/scaling/results/matrix_2026-11/hidden_N512_full_j128765601.csv
+# scaling 3d engine=full scalar=8 cc=13.3.0 N=512 B=8 steps=10 decomp=rcb threads=1 schedule=full base_ranks=32 host=Hygon C86 7185 32-core Processor slots=128 date=20261126-110154
+ranks,blocks,edge,cells_owned_per_rank,best_s,mlups_owned_agg,efficiency,comm_pct,collide_pct,send_pct,recv_pct,waitall_pct,set_pct,shared_pct
+32,32,-,4194304,6.835,196.354,100.0,9.1,90.9,-,-,-,-,-
+64,64,-,2097152,3.744,358.526,91.3,16.2,83.8,-,-,-,-,-
+128,128,-,1048576,1.948,689.073,87.7,21.4,78.6,-,-,-,-,-
+-- /public/home/hpcuser/FreeLB/benchmarks/scaling/results/matrix_2026-11/hidden_N512_hidden_j128765601.csv
+# scaling 3d engine=hidden scalar=- cc=- N=512 B=8 steps=10 decomp=rcb threads=1 schedule=full base_ranks=32 host=Hygon C86 7185 32-core Processor slots=128 date=20261126-110648
+ranks,blocks,edge,cells_owned_per_rank,best_s,mlups_owned_agg,efficiency,comm_pct,collide_pct,send_pct,recv_pct,waitall_pct,set_pct,shared_pct
+32,32,-,4194304,6.737,199.210,100.0,9.4,90.7,2.4,0.0,4.6,2.4,0.0
+64,64,-,2097152,3.723,360.500,90.5,17.2,82.8,3.5,0.0,9.9,3.8,0.0
+128,128,-,1048576,1.912,701.829,88.1,19.9,80.1,4.8,0.0,10.3,4.8,0.0

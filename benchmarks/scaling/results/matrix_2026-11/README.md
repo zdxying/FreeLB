@@ -1,7 +1,8 @@
-# cancon campaign, 2026-11: GCC 13.3.0, weak repeats
+# cancon campaign, 2026-11: GCC 13.3.0, weak repeats, hidden at matched flags
 
-The second cancon campaign. It differs from `cancon_2026-11/` in the
-toolchain: GCC 13.3.0, the version the workstation runs. The earlier directory
+The second cancon campaign. It differs from `cancon_2026-11/` in two ways: the
+toolchain is GCC 13.3.0, the version the workstation runs, and the hidden engine
+builds at `-O3` like the full engine instead of `-O2`. The earlier directory
 stays as the GCC 9.3.0 baseline; the two are not comparable point for point.
 
 ## Hardware
@@ -34,6 +35,7 @@ module load compiler/gcc/13.3.0
 | job | driver | files |
 |---|---|---|
 | 128765410 | `run_weak_soak.sbatch` | `weak_sweep{1,2,3}_j128765410.csv` |
+| 128765601 | `run_hidden.sbatch` | `hidden_N512_{full,hidden}_j128765601.csv` |
 
 ## Weak scaling: three sweeps, ~1M cells/rank
 
@@ -51,6 +53,23 @@ allocation.
 - Per-rank throughput is 5-13% above the GCC 9.3.0 curve (5.11 / 4.75 / 4.98
   MLUPS per rank become 5.53 / 5.35 / 5.29), which is also why the relative
   efficiency can fall while the absolute number rises.
+
+## full vs hidden, matched build flags
+
+N=512, RCB, both engines built from clean in one allocation.
+
+| ranks | full MLUPS | hidden MLUPS | hidden vs full | full comm % | hidden comm % |
+|---|---|---|---|---|---|
+| 32 | 196.35 | 199.21 | +1.45% | 9.1 | 9.4 |
+| 64 | 358.53 | 360.50 | +0.55% | 16.2 | 17.2 |
+| 128 | 689.07 | 701.83 | +1.85% | 21.4 | 19.9 |
+
+`docs/PERF.md` 2.2 reports the hidden schedule 13-21% slower, but that was
+measured against a `-O2` hidden build. With both at `-O3` the schedule is
+slightly faster at every rank count here, including the 32-rank (one-node)
+point. At 128 ranks its comm share is 19.9% against 21.4%, split into send 4.8,
+waitall 10.3 and set 4.8: the exchange is overlapped with the collision rather
+than removed.
 
 ## Fabric soak
 
