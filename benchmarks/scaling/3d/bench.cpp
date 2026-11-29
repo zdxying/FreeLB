@@ -248,6 +248,14 @@ struct Sim {
 };
 
 int main(int argc, char** argv) {
+  // --describe reports what this binary was built with, without an MPI world.
+  // The driver records the result in the CSV header: switching FLOAT_TYPE
+  // needs `make clean`, and a stale binary would otherwise write rows that
+  // look identical to the previous precision.
+  if (argc > 1 && std::strcmp(argv[1], "--describe") == 0) {
+    std::printf("[build] scalar=%zu cc=%s\n", sizeof(T), __VERSION__);
+    return 0;
+  }
   mpi().init(&argc, &argv);
   const int N = argc > 1 ? std::atoi(argv[1]) : 128;
   const int b = argc > 2 ? std::atoi(argv[2]) : 4;

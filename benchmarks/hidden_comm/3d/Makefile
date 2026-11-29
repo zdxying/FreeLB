@@ -1,7 +1,7 @@
 TARGET = hidden_comm_bench3d.exe
 ROOT := ../../..
 
-FLAGS += -O2
+FLAGS += -O3 -march=native -mtune=native
 FLAGS += -DFLOAT_TYPE=double
 FLAGS += -DThread_Num=1
 FLAGS += -DMPI_ENABLED

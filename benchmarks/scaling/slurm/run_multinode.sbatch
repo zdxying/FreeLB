@@ -63,7 +63,9 @@ TRANSPORT=${TRANSPORT:-ib}
 case "$TRANSPORT" in
   ucx) ;;
   ib)
-    export UCX_NET_DEVICES=${UCX_NET_DEVICES:-mlx5_0:1}
+    # Forced, not inherited: a login shell on this cluster exports the
+    # four-device list and sbatch propagates it, which is what times out.
+    export UCX_NET_DEVICES=${UCX_NET_DEVICES_FORCE:-mlx5_0:1}
     ;;
   rc)
     export UCX_TLS=rc

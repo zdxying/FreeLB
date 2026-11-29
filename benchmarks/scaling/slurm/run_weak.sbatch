@@ -36,7 +36,9 @@ TRANSPORT=${TRANSPORT:-ib}
 case "$TRANSPORT" in
   ucx) ;;
   ib)
-    export UCX_NET_DEVICES=${UCX_NET_DEVICES:-mlx5_0:1}
+    # Forced, not inherited: a login shell on this cluster exports the
+    # four-device list and sbatch propagates it, which is what times out.
+    export UCX_NET_DEVICES=${UCX_NET_DEVICES_FORCE:-mlx5_0:1}
     ;;
   rc)
     export UCX_TLS=rc
@@ -78,8 +80,18 @@ make -s -C benchmarks/scaling/3d
 
 is_pow2() { [ "$1" -gt 0 ] && [ $(( $1 & ($1 - 1) )) -eq 0 ]; }
 
+# What the binary was built with, from the binary itself: FLOAT_TYPE is not a
+# tracked make dependency, so a stale executable would otherwise write rows
+# that look identical to the previous precision.
+SCALAR=-; CCVER=-
+if [ -x "$EXE" ]; then
+  desc=$("$EXE" --describe 2>/dev/null || true)
+  SCALAR=$(printf '%s\n' "$desc" | sed -n 's/.*scalar=\([0-9]*\).*/\1/p' | head -1)
+  CCVER=$(printf '%s\n' "$desc" | sed -n 's/.*cc=\([^ ]*\).*/\1/p' | head -1)
+fi
+
 {
-  echo "# weak scaling 3d engine=full cells_per_rank=$CELLS steps=$STEPS B=$B decomp=rcb threads=1 transport=$TRANSPORT nodes=$NODES host=$(lscpu | sed -n 's/^Model name: *//p' | head -1) date=$(date +%Y%m%d-%H%M%S)"
+  echo "# weak scaling 3d engine=full scalar=${SCALAR:--} cc=${CCVER:--} cells_per_rank=$CELLS steps=$STEPS B=$B decomp=rcb threads=1 transport=$TRANSPORT nodes=$NODES host=$(lscpu | sed -n 's/^Model name: *//p' | head -1) date=$(date +%Y%m%d-%H%M%S)"
   echo "ranks,N,cells_owned_per_rank,best_s,mlups_owned_agg,weak_efficiency,comm_pct,collide_pct"
 } > "$OUT"
 

@@ -1,19 +1,24 @@
 # Performance measurements: one-node scaling
 
-Status: current, single node only | Updated: 2026-11-14 | Target: measured answers to "how does this solver scale, and where does the time go"
-Exit condition: a multi-node run, a change to the block-to-rank assignment, a change to the hidden-communication step, or a change to the full loop makes one of the tables below wrong.
+Status: current, one-node tables | Updated: 2026-11-23 | Target: measured answers to "how does this solver scale, and where does the time go"
+Exit condition: a change to the block-to-rank assignment, a change to the hidden-communication step, or a change to the full loop makes one of the tables below wrong.
 
 > Measurements only. One table is one session; points inside a table are comparable, the same
 > point across sessions is not (see §0). The committed `benchmarks/scaling/results/*.csv` are
-> the rows below.
+> the rows below; the multi-node curves are a separate set in
+> `benchmarks/scaling/results/cancon_2026-11/`.
 
 
 ## 0. Engines and method
 
 | engine | path | step measured | build | use it for |
 | --- | --- | --- | --- | --- |
-| **hidden** | `benchmarks/hidden_comm/3d` | `Stream` + `ApplyCellDynamicsWithHiddenComm` | `-O2` | exchange cost and its phase split |
+| **hidden** | `benchmarks/hidden_comm/3d` | `Stream` + `ApplyCellDynamicsWithHiddenComm` | `-O3 -march=native` | exchange cost and its phase split |
 | **full** | `benchmarks/scaling/3d` | `ApplyCellDynamics` + `Stream` + `NormalFullCommunicate` | `-O3 -march=native` | the solver's scaling curve |
+
+The hidden engine built at `-O2` until 2026-11-23. The §2 tables below predate that change, so their
+absolute MLUPS are not comparable with a current build; the full/hidden comparison is only valid
+when both come from one session.
 
 The full loop applies boundaries inside the collision, through the bounce-back tasks of the
 task selector, exactly as `examples/cavity3d` does (its `BM.Apply()` call is commented out);

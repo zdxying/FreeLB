@@ -10,8 +10,10 @@
 #           the curve that describes the solver; it builds at -O3 -march=native
 #           like the examples.
 #   hidden  benchmarks/hidden_comm: Stream() plus the hidden-communication step,
-#           without boundary application, at -O2.  Use it to attribute exchange
-#           cost; do not quote it as solver scalability (see docs/PERF.md).
+#           with the same boundary application and the same flags as the full
+#           engine (the boundaries ride inside the collision's task selector on
+#           both halves).  Use it to attribute exchange cost; do not quote it as
+#           solver scalability (see docs/PERF.md).
 #
 # Why the throughput is recomputed here instead of read from [result]:
 #   * both engines print a rank-0 MLUPS whose denominator includes the halo; the
@@ -127,17 +129,22 @@ launcher_args() {  # np -> flags for this launcher
 
 # one run -> "best base cf cl send recv wait shared set"
 run_once() {  # np
-  local np=$1 out best base cf cl send recv wait sh st
+  local np=$1 out best base cf cl send recv wait sh st err
+  err=$(mktemp)
   if [ "$ENGINE" = "hidden" ]; then
-    out=$("$MPIRUN" $(launcher_args "$np") -np "$np" "$EXE" "$N" "$B" "$STEPS" "$DECOMP" 2>/dev/null)
+    out=$("$MPIRUN" $(launcher_args "$np") -np "$np" "$EXE" "$N" "$B" "$STEPS" "$DECOMP" 2>"$err")
   else
     out=$("$MPIRUN" $(launcher_args "$np") -np "$np" "$EXE" "$N" "$B" "$STEPS" "$DECOMP" \
-      "$THREADS" "$SCHEDULE" 2>/dev/null)
+      "$THREADS" "$SCHEDULE" 2>"$err")
   fi
   if [ -z "$out" ]; then
+    echo "  np=$np: no result; first lines of stderr:" >&2
+    head -6 "$err" >&2
+    rm -f "$err"
     echo "0 0 0 0 0"
     return
   fi
+  rm -f "$err"
   best=$(printf '%s\n' "$out" | sed -n 's/.*\[result\] best=\([0-9.]*\) s.*/\1/p' | head -1)
   base=$(printf '%s\n' "$out" | sed -n 's/.*Base CellNum: *\([0-9]*\).*/\1/p' | head -1)
   if [ "$ENGINE" = "hidden" ]; then
@@ -200,8 +207,20 @@ fi
 printf '%-6s %-7s %-6s %10s %9s %7s %7s %8s %7s %6s\n' \
   "ranks" "blocks" "edge" "cells/rank" "MLUPS" "eff" "comm%" "collide%" "wait%" "set%"
 
+# What the binary was built with, from the binary itself: FLOAT_TYPE switching
+# needs `make clean` and the flags are not tracked, so a stale executable would
+# otherwise produce rows indistinguishable from the previous precision.
+# The hidden benchmark is a different source file and has no --describe.
+SCALAR=-
+CCVER=-
+if [ "$ENGINE" = "full" ] && [ -x "$EXE" ]; then
+  desc=$("$EXE" --describe 2>/dev/null || true)
+  SCALAR=$(printf '%s\n' "$desc" | sed -n 's/.*scalar=\([0-9]*\).*/\1/p' | head -1)
+  CCVER=$(printf '%s\n' "$desc" | sed -n 's/.*cc=\([^ ]*\).*/\1/p' | head -1)
+fi
+
 {
-  echo "# scaling $DIM engine=$ENGINE N=$N B=$B steps=$STEPS decomp=$DECOMP threads=$THREADS schedule=$SCHEDULE base_ranks=$BASE_RANKS host=$(lscpu | sed -n 's/^Model name: *//p' | head -1) slots=$SLOTS date=$STAMP"
+  echo "# scaling $DIM engine=$ENGINE scalar=${SCALAR:--} cc=${CCVER:--} N=$N B=$B steps=$STEPS decomp=$DECOMP threads=$THREADS schedule=$SCHEDULE base_ranks=$BASE_RANKS ucx_dev=${UCX_NET_DEVICES:-default} host=$(lscpu | sed -n 's/^Model name: *//p' | head -1) slots=$SLOTS date=$STAMP"
   echo "ranks,blocks,edge,cells_owned_per_rank,best_s,mlups_owned_agg,efficiency,comm_pct,collide_pct,send_pct,recv_pct,waitall_pct,set_pct,shared_pct"
 } > "$OUT"
 

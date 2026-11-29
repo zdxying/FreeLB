@@ -3,8 +3,8 @@
 #   make        build scaling_bench3d.exe
 #   make clean  remove it
 #
-# Flags match the examples (-O3 -march=native), so absolute throughput is not
-# comparable with benchmarks/hidden_comm, which builds at -O2.
+# Flags match the examples and benchmarks/hidden_comm (-O3 -march=native), so
+# the two engines' absolute throughput is comparable.
 
 TARGET = scaling_bench3d.exe
 ROOT := ../../..
