@@ -125,9 +125,11 @@ RCB, `N=317/400/504`, 1/2/4 nodes:
 | 2 | 64 | 400 | 1,000,000 | 303.75 | 92.9 | 4.746 | 19.1 |
 | 4 | 128 | 504 | 1,000,188 | 637.67 | 97.5 | 4.982 | 17.7 |
 
-`weak eff = (MLUPS(np) / MLUPS(32)) / (np/32)`. The 64-rank point is ~7% low;
-repeat it before treating the dip as real. The 128-rank per-rank throughput
-(4.982) agrees with the N=512 strong run (633.13/128 = 4.946).
+`weak eff = (MLUPS(np) / MLUPS(32)) / (np/32)`. The 64-rank point is ~7% low,
+but the GCC 13.3.0 campaign repeated this curve three times and read
+96.2/97.6/96.3% there, so the dip does not reproduce (`../matrix_2026-11/`).
+The 128-rank per-rank throughput (4.982) agrees with the N=512 strong run
+(633.13/128 = 4.946).
 
 ## Caveats
 
@@ -155,12 +157,30 @@ repeat it before treating the dip as real. The 128-rank per-rank throughput
 - `weak_j128539398_raw.csv`, `weak_j128539398_corrected.csv`
 - `logs/` - the three job stdout files
 
-Scripts used (working tree, uncommitted):
+The drivers are committed with this directory:
 
-- `benchmarks/scaling/scaling.sh` (`BASE_RANKS`)
+- `benchmarks/scaling/scaling.sh` (the `BASE_RANKS` override makes the 100% point
+  the 32-rank run instead of np=1)
 - `benchmarks/scaling/slurm/env.sh`
 - `benchmarks/scaling/slurm/run_multinode.sbatch`
 - `benchmarks/scaling/slurm/run_weak.sbatch`
+- `benchmarks/scaling/slurm/run_scaling.sbatch`, `benchmarks/scaling/slurm/run_portal.sh`
+
+## Jobs
+
+All three ran on 4 nodes x 32 ranks/node (`--exclusive`).
+
+| job | driver | N | steps | reps | outputs |
+|---|---|---|---|---|---|
+| 128381930 | `run_multinode.sbatch` | 256 | 20 | 2 | `strong_N256_*` |
+| 128463906 | `run_multinode.sbatch` | 512 | 10 | 1 | `strong_N512_*` |
+| 128539398 | `run_weak.sbatch` | cbrt(1e6)* | 10 | 1 | `weak_*` |
+
+`*` each weak point picks N for 1e6 cells/rank (317, 400, 504).
+
+The strong drivers name their output `cancon_3d_{rcb,blocks}_4n_j<jobid>.csv` and
+the weak driver `cancon_3d_weak_4n_j<jobid>.csv`; the CSVs here are those runs
+renamed so the domain and job id sit in the file name.
 
 ## Reproduce
 
@@ -168,13 +188,17 @@ Scripts used (working tree, uncommitted):
 cd ~/FreeLB
 source benchmarks/scaling/slurm/env.sh
 
-# strong N=512, 1/2/4 nodes (RCB and blocks)
-N=512 STEPS=10 REPS=1 TRANSPORT=ib \
-  sbatch benchmarks/scaling/slurm/run_multinode.sbatch
+# 128381930: strong N=256, RCB and blocks
+N=256 STEPS=20 REPS=2 sbatch benchmarks/scaling/slurm/run_multinode.sbatch
 
-# weak, ~1M cells/rank, 1/2/4 nodes (RCB)
+# 128463906: strong N=512, RCB and blocks
+N=512 STEPS=10 REPS=1 sbatch benchmarks/scaling/slurm/run_multinode.sbatch
+
+# 128539398: weak, ~1M cells/rank, RCB
 sbatch benchmarks/scaling/slurm/run_weak.sbatch
 ```
 
-`run_multinode.sbatch` skips RCB points whose rank count is not a power of two;
-`run_weak.sbatch` does the same.
+The `#SBATCH` headers pin 4 nodes and 32 ranks/node, so the three commands above
+reproduce the same placements without `--nodes`. `run_multinode.sbatch` skips
+RCB points whose rank count is not a power of two; `run_weak.sbatch` does the
+same.

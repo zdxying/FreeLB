@@ -5,9 +5,8 @@
 #   SOAK_STEPS=2000 sbatch benchmarks/scaling/slurm/run_weak_soak.sbatch
 #
 # Phase 1 repeats the ~1M cells/rank weak curve three times, each sweep writing
-# its own CSV.  The committed curve's 64-rank point is 7% low and one external
-# repeat cannot tell a real dip from noise; three sweeps in one allocation give
-# the spread at each rank count without a second queue wait.
+# its own CSV: one sweep per session cannot separate a real dip from session
+# noise, three in one allocation can, and they cost no extra queue wait.
 #
 # Phase 2 keeps 128 ranks busy for ~10 minutes.  The longest committed job was
 # 3:48, and this fabric already dropped a UD endpoint once under the cluster's

@@ -3,11 +3,10 @@
 #
 #   sbatch benchmarks/scaling/slurm/run_hidden.sbatch
 #
-# docs/PERF.md section 2.2 reports the hidden schedule 13-21% slower on one
-# node, but the two engines were built at different optimization levels then:
-# benchmarks/hidden_comm used -O2 while benchmarks/scaling used -O3.  This job
+# The hidden engine used to build at -O2 while the full engine built at -O3, so
+# earlier one-node comparisons mixed a build flag into the schedule.  This job
 # builds both from clean at -O3 -march=native in one allocation, so the
-# scheduling difference is the only difference left.
+# scheduling difference is the only one left.
 #
 # The hidden engine is a profiling build (-D_HIDDEN_PROFILE, which makes its
 # interior collision serial).  With one thread per rank that is the same work

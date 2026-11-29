@@ -6,8 +6,9 @@
 //
 // Prints the achieved GB/s of a triad (a = b + 2c) at a footprint far larger
 // than the last-level cache, so the number is the memory system's ceiling and
-// not a cache measurement.  docs/PERF.md uses it to turn "the solver reaches
-// 14 GB/s" into "14 of an achievable 28".
+// not a cache measurement.  It is the denominator for the solver's implied
+// traffic: "the solver reaches 14 GB/s" only means something against the
+// achievable ceiling this reports.
 
 #include <stdio.h>
 #include <stdlib.h>

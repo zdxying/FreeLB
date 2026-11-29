@@ -12,8 +12,9 @@
 #   hidden  benchmarks/hidden_comm: Stream() plus the hidden-communication step,
 #           with the same boundary application and the same flags as the full
 #           engine (the boundaries ride inside the collision's task selector on
-#           both halves).  Use it to attribute exchange cost; do not quote it as
-#           solver scalability (see docs/PERF.md).
+#           both halves).  Use it to attribute exchange cost; its numbers are not
+#           the solver's scaling curve, because the loop is the examples'
+#           schedule rather than the full benchmark's.
 #
 # Why the throughput is recomputed here instead of read from [result]:
 #   * both engines print a rank-0 MLUPS whose denominator includes the halo; the

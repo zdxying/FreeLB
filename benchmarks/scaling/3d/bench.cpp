@@ -1,6 +1,7 @@
 // full-loop scaling benchmark, 3D
 //
 //   ./scaling_bench3d.exe [N] [blocksPerSide] [steps] [blocks|rcb] [threads] [full|hidden] [poison|poisonpost]
+//   ./scaling_bench3d.exe --describe          print sizeof(FLOAT) and the compiler, no MPI
 //   mpirun -np 8 ./scaling_bench3d.exe 128 4 50 blocks 1 full
 //
 // One step is the whole solver loop:
@@ -13,9 +14,10 @@
 // commented out); there is no separate boundary manager in the loop.
 //
 // "full" refreshes every population, so the halo is correct and the run is
-// reproducible; it is the default.  "hidden" is the partial-exchange schedule
-// the 2-D/3-D examples use (known defect, see README "MPI communication") and is
-// here only for comparison.
+// reproducible; it is the default.  "hidden" is the schedule the 2-D/3-D
+// examples use and is here only for comparison: under its default Full exchange
+// it is correct, but its Partial variant refreshes a subset of populations and
+// no proper subset is closed under collision.
 //
 // The reported MLUPS uses owned cells (Base CellNum), not the allocated block
 // storage, so block sizes are comparable; the halo share is printed separately.

@@ -142,9 +142,9 @@ before `Stream()`, gives the same divergence.
   with the halo no longer collided, the outward subset (S2) differs from the full copy at
   **step 3** (3D: 23,819; 2D: 711).
 - diagnostic order `Stream -> collide -> copy`: S1 is bit-identical over 50 steps in both
-  dimensions. S1 is therefore valid **only** under the hidden schedule, which is 13-21% slower
-  than the full loop on one node (`docs/PERF.md` §2.2), so it is not an optimisation of the tax
-  measured in §0.
+  dimensions. S1 is therefore valid **only** under the hidden schedule, which measured 13-21%
+  slower than the full loop on one node in the -O2 build those numbers came from
+  (`docs/PERF.md` §2.2), so it is not an optimisation of the tax measured in §0.
 - S2 fails under both orders. The control (collide-all + partial copy, i.e. today's
   `NormalCommunicate`) is bit-identical in 2D over 50 steps and differs by 1e-17 at step 23 in 3D,
   matching the recorded partial-exchange defect (`docs/INTP_COMM_OVERFLOW_BUG.md` §18). The subset

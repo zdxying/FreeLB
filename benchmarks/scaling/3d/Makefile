@@ -9,9 +9,9 @@
 TARGET = scaling_bench3d.exe
 ROOT := ../../..
 
-# Precision is a knob so the traffic hypothesis can be tested: float stores 168
-# B/cell instead of 336.  Compiler flags are not tracked as dependencies, so
-# switching needs `make clean` first (AGENTS.md §2, build).
+# Precision is a knob so the traffic hypothesis can be tested: float halves the
+# population array's bytes per cell.  Compiler flags are not tracked as
+# dependencies, so switching needs `make clean` first.
 FLOAT_TYPE ?= double
 
 FLAGS += -O3 -march=native -mtune=native

@@ -12,8 +12,10 @@
 # 64 blocks, so 64 ranks is the natural top of the curve.  Use DECOMP=rcb to
 # go past it (one compact block per rank).
 #
-# The executable is built inside the job: the login and compute nodes are
-# different CPUs and the benchmark compiles with -march=native.
+# The executable is built inside the job so the run uses the binary that job's
+# toolchain produced.  It compiles with -march=native; the login and compute
+# nodes are the same CPU model, so the flag resolves to the same target either
+# way.
 #
 # Environment (all optional):
 #   DIM 3d|2d   ENGINE full|hidden   N B STEPS   DECOMP blocks|rcb

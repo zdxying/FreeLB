@@ -6,9 +6,8 @@
 #
 # All four combinations run RCB on N=512 at 32/64/128 ranks inside one 4-node
 # allocation, so the rows are one session and directly comparable.  That is the
-# point of the job: docs/PERF.md section 0 says a point measured in another
-# session is not comparable, and both the precision and the compiler change the
-# result by a few percent.
+# point of the job: a point measured in another session is not comparable, and
+# both the precision and the compiler change the result by a few percent.
 #
 # Every phase rebuilds from clean.  Compiler flags and FLOAT_TYPE are not
 # tracked as make dependencies (make.mk), so without `make clean` a phase
