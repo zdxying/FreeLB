@@ -1,0 +1,86 @@
+== matrix: N=512 B=8 steps=10 reps=1
+== 4 node(s), 32 ranks/node (128 total): a14r3n08 a19r1n14 j04r4n17 j05r4n13 
+== repo /public/home/hpcuser/FreeLB at not a git checkout
+== mpirun launch check on 128 ranks
+     32 a14r3n08
+     32 a19r1n14
+     32 j04r4n17
+     32 j05r4n13
+lto-wrapper: warning: using serial compilation of 4 LTRANS jobs
+lto-wrapper: note: see the ‘-flto’ option documentation for more information
+== probing mlx5_0:1 on 128 ranks
+== device picked: mlx5_0:1
+
+== phase gcc9.3.0: 08:56:06
+== g++ 9.3.0, mpicxx /public/software/mpi/openmpi/openmpi-4.1.5/bin/mpicxx
+== binary: scalar=8 cc=9.3.0
+== strong scaling, 3d, engine=full, domain 512^3, RCB: one compact block per rank, 10 steps
+== threads/rank=1  schedule=full
+== host: Hygon C86 7185 32-core Processor, 128 slots, mpirun (Open MPI) 4.1.5
+== comm% is NormalFullCommunicate; collide% is ApplyCellDynamics; wait%/set% do not apply to this engine
+ranks  blocks  edge   cells/rank     MLUPS     eff   comm% collide%   wait%   set%
+32     32      -         4194304    173.72  100.0%    11.5     88.5       -      -
+64     64      -         2097152    327.77   94.3%    13.6     86.4       -      -
+128    128     -         1048576    609.50   87.7%    23.4     76.6       -      -
+
+CSV: /public/home/hpcuser/FreeLB/benchmarks/scaling/results/matrix_2026-11/matrix_N512_double_gcc9.3.0_j129211043.csv
+== phase gcc9.3.0 done -> /public/home/hpcuser/FreeLB/benchmarks/scaling/results/matrix_2026-11/matrix_N512_double_gcc9.3.0_j129211043.csv
+# scaling 3d engine=full scalar=8 cc=9.3.0 N=512 B=8 steps=10 decomp=rcb threads=1 schedule=full base_ranks=32 ucx_dev=mlx5_0:1 host=Hygon C86 7185 32-core Processor slots=128 date=20261129-085629
+
+== phase gcc9.3.0: 08:58:30
+== g++ 9.3.0, mpicxx /public/software/mpi/openmpi/openmpi-4.1.5/bin/mpicxx
+== binary: scalar=4 cc=9.3.0
+== strong scaling, 3d, engine=full, domain 512^3, RCB: one compact block per rank, 10 steps
+== threads/rank=1  schedule=full
+== host: Hygon C86 7185 32-core Processor, 128 slots, mpirun (Open MPI) 4.1.5
+== comm% is NormalFullCommunicate; collide% is ApplyCellDynamics; wait%/set% do not apply to this engine
+ranks  blocks  edge   cells/rank     MLUPS     eff   comm% collide%   wait%   set%
+32     32      -         4194304    238.32  100.0%    10.3     89.7       -      -
+64     64      -         2097152    400.94   84.1%    23.9     76.1       -      -
+128    128     -         1048576    862.53   90.5%    18.9     81.1       -      -
+
+CSV: /public/home/hpcuser/FreeLB/benchmarks/scaling/results/matrix_2026-11/matrix_N512_float_gcc9.3.0_j129211043.csv
+== phase gcc9.3.0 done -> /public/home/hpcuser/FreeLB/benchmarks/scaling/results/matrix_2026-11/matrix_N512_float_gcc9.3.0_j129211043.csv
+# scaling 3d engine=full scalar=4 cc=9.3.0 N=512 B=8 steps=10 decomp=rcb threads=1 schedule=full base_ranks=32 ucx_dev=mlx5_0:1 host=Hygon C86 7185 32-core Processor slots=128 date=20261129-085847
+
+== phase gcc13.3.0: 09:00:43
+== g++ 13.3.0, mpicxx /public/software/mpi/openmpi/openmpi-4.1.5/bin/mpicxx
+lto-wrapper: warning: using serial compilation of 4 LTRANS jobs
+lto-wrapper: note: see the ‘-flto’ option documentation for more information
+== binary: scalar=8 cc=13.3.0
+== strong scaling, 3d, engine=full, domain 512^3, RCB: one compact block per rank, 10 steps
+== threads/rank=1  schedule=full
+== host: Hygon C86 7185 32-core Processor, 128 slots, mpirun (Open MPI) 4.1.5
+== comm% is NormalFullCommunicate; collide% is ApplyCellDynamics; wait%/set% do not apply to this engine
+ranks  blocks  edge   cells/rank     MLUPS     eff   comm% collide%   wait%   set%
+32     32      -         4194304    191.08  100.0%    11.5     88.5       -      -
+64     64      -         2097152    356.90   93.4%    15.8     84.2       -      -
+128    128     -         1048576    677.08   88.6%    23.8     76.2       -      -
+
+CSV: /public/home/hpcuser/FreeLB/benchmarks/scaling/results/matrix_2026-11/matrix_N512_double_gcc13.3.0_j129211043.csv
+== phase gcc13.3.0 done -> /public/home/hpcuser/FreeLB/benchmarks/scaling/results/matrix_2026-11/matrix_N512_double_gcc13.3.0_j129211043.csv
+# scaling 3d engine=full scalar=8 cc=13.3.0 N=512 B=8 steps=10 decomp=rcb threads=1 schedule=full base_ranks=32 ucx_dev=mlx5_0:1 host=Hygon C86 7185 32-core Processor slots=128 date=20261129-090102
+
+== phase gcc13.3.0: 09:03:06
+== g++ 13.3.0, mpicxx /public/software/mpi/openmpi/openmpi-4.1.5/bin/mpicxx
+lto-wrapper: warning: using serial compilation of 4 LTRANS jobs
+lto-wrapper: note: see the ‘-flto’ option documentation for more information
+== binary: scalar=4 cc=13.3.0
+== strong scaling, 3d, engine=full, domain 512^3, RCB: one compact block per rank, 10 steps
+== threads/rank=1  schedule=full
+== host: Hygon C86 7185 32-core Processor, 128 slots, mpirun (Open MPI) 4.1.5
+== comm% is NormalFullCommunicate; collide% is ApplyCellDynamics; wait%/set% do not apply to this engine
+ranks  blocks  edge   cells/rank     MLUPS     eff   comm% collide%   wait%   set%
+32     32      -         4194304    249.22  100.0%    11.1     88.9       -      -
+64     64      -         2097152    459.96   92.3%    16.4     83.6       -      -
+128    128     -         1048576    878.62   88.1%    19.1     80.9       -      -
+
+CSV: /public/home/hpcuser/FreeLB/benchmarks/scaling/results/matrix_2026-11/matrix_N512_float_gcc13.3.0_j129211043.csv
+== phase gcc13.3.0 done -> /public/home/hpcuser/FreeLB/benchmarks/scaling/results/matrix_2026-11/matrix_N512_float_gcc13.3.0_j129211043.csv
+# scaling 3d engine=full scalar=4 cc=13.3.0 N=512 B=8 steps=10 decomp=rcb threads=1 schedule=full base_ranks=32 ucx_dev=mlx5_0:1 host=Hygon C86 7185 32-core Processor slots=128 date=20261129-090325
+
+== matrix finished 09:05:13
+/public/home/hpcuser/FreeLB/benchmarks/scaling/results/matrix_2026-11/matrix_N512_double_gcc13.3.0_j129211043.csv
+/public/home/hpcuser/FreeLB/benchmarks/scaling/results/matrix_2026-11/matrix_N512_double_gcc9.3.0_j129211043.csv
+/public/home/hpcuser/FreeLB/benchmarks/scaling/results/matrix_2026-11/matrix_N512_float_gcc13.3.0_j129211043.csv
+/public/home/hpcuser/FreeLB/benchmarks/scaling/results/matrix_2026-11/matrix_N512_float_gcc9.3.0_j129211043.csv

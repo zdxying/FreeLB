@@ -367,6 +367,12 @@ session, RCB, 128^3, 50 steps for the sweep and 100 for the counters:
   28% of the ceiling in float. That is the latency story again.
 - **f32 is correct under MPI**: the fixed-grid checksum matches at np=1, 2 and 4.
 
+On the cluster at 1M cells/rank (N=512, 128 ranks) the same switch buys 29.8% and leaves the
+parallel efficiency where it was (88.6% double, 88.1% float). The working set there is about
+160 MB per rank, so that gain is DRAM traffic rather than the cache residency that explains the
+table above; the two are different regimes of the same lever
+(`benchmarks/scaling/results/matrix_2026-11/`).
+
 ### 3.5 Controls that rule out the machine
 
 SHA-256 over a 1 MB buffer keeps 93% of the single-process rate on 8 concurrent processes, so the
@@ -434,11 +440,15 @@ phases unconditionally and never defines `_HIDDEN_PROFILE`.
 
 ## 6. What these numbers do not show
 
-No multi-node run (one host, one MPI world over shared memory, so fabric scaling, weak scaling and
-interconnect cost are unmeasured); no GPU (the CUDA path is single-block); no DRAM counter and no
-L1 fill-buffer counter (the traffic figures are demand misses x 64 B, a lower bound); WSL2, whose
-virtualised memory path should cost efficiency against bare metal; and a full loop that is not the
-README's single-block 100^3 benchmark, so the two are not comparable.
+Every table above is one host, one MPI world over shared memory, so fabric scaling, weak scaling
+and interconnect cost are absent. The multi-node curves are a separate set
+(`benchmarks/scaling/results/cancon_2026-11/` at GCC 9.3.0 and `.../matrix_2026-11/` at GCC
+13.3.0, 1/2/4 nodes on InfiniBand) and are not comparable with these numbers. Neither set covers
+3-node points (RCB accepts only power-of-two rank counts) or an MPI+OpenMP hybrid. Also missing: no
+GPU (the CUDA path is single-block); no DRAM counter and no L1 fill-buffer counter (the traffic
+figures are demand misses x 64 B, a lower bound); WSL2, whose virtualised memory path should cost
+efficiency against bare metal; and a full loop that is not the README's single-block 100^3
+benchmark, so the two are not comparable.
 
 ## 7. Reproduce
 
@@ -455,10 +465,12 @@ measures np=1 as the baseline even when it is not listed.
    gains 10% at e32 (§2.3). The remaining lever on the full loop is fewer blocks per rank —
    decomposition, not a halo optimisation; any locality-aware assignment is still judged against
    the 56% number.
-2. **Multi-node strong and weak scaling.** §2.2 shows the hidden schedule losing on one node; it
-   exists to hide fabric latency, so the ranking can only be settled on a cluster — and the comm
-   plan's design intent (one message per peer) is unmeasured until then. This is the largest
-   remaining gap in the whole study.
+2. **The placements RCB cannot express, and threads versus ranks.** The hidden schedule is
+   settled: at matched `-O3` flags it is 0.5-1.9% faster than the full loop at 32/64/128 ranks
+   (`benchmarks/scaling/results/matrix_2026-11/`). Still open: an MPI+OpenMP A/B (16 ranks x 2
+   threads against 32 x 1, which needs `run_multinode.sbatch` to export `THREADS` instead of
+   pinning `OMP_NUM_THREADS=1`), and any 3-node point, which RCB cannot represent — a second
+   domain (N=384, B=24) would be its own curve.
 3. **FP16 POP storage on the CPU path is rejected; splitting the population array remains.**
    §3.4 says float bought +57% by halving the demand-miss rate, and 2 B per population attacks
    the same quantity, but the kernel is latency-bound, the MPI layer only specialises float/double
