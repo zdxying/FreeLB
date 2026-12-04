@@ -33,6 +33,8 @@
 
 #include "freelb.h"
 #include "freelb.hh"
+#include "config/common.h"
+#include "config/flow.h"
 
 using T = float;
 using LatSet = D2Q9<T>;
@@ -68,48 +70,34 @@ int CheckpointStep;
 std::string RestartDir;
 
 void readParam() {
-  iniReader param_reader("cavity2d.ini");
-  // mesh
-  work_dir = param_reader.getValue<std::string>("workdir", "workdir_");
-  // parallel
-  Thread_Num = param_reader.getValue<int>("parallel", "thread_num");
-
-  Ni = param_reader.getValue<int>("Mesh", "Ni");
-  Nj = param_reader.getValue<int>("Mesh", "Nj");
-  Cell_Len = param_reader.getValue<T>("Mesh", "Cell_Len");
-  // physical properties
-  rho_ref = param_reader.getValue<T>("Physical_Property", "rho_ref");
-  Dyna_Visc = param_reader.getValue<T>("Physical_Property", "Dyna_Visc");
-  Kine_Visc = param_reader.getValue<T>("Physical_Property", "Kine_Visc");
-  // init conditions
-  U_Ini[0] = param_reader.getValue<T>("Init_Conditions", "U_Ini0");
-  U_Ini[1] = param_reader.getValue<T>("Init_Conditions", "U_Ini1");
-  U_Max = param_reader.getValue<T>("Init_Conditions", "U_Max");
-  // bcs
-  U_Wall[0] = param_reader.getValue<T>("Boundary_Conditions", "Velo_Wall0");
-  U_Wall[1] = param_reader.getValue<T>("Boundary_Conditions", "Velo_Wall1");
-  // LB
-  RT = param_reader.getValue<T>("LB", "RT");
-  // Simulation settings
-  MaxStep = param_reader.getValue<int>("Simulation_Settings", "TotalStep");
-  OutputStep = param_reader.getValue<int>("Simulation_Settings", "OutputStep");
-  tol = param_reader.getValue<T>("tolerance", "tol");
-  // checkpoint / restart: off by default, so old .ini files keep working
-  Restart = param_reader.getValueOr<int>("Simulation_Settings", "Restart", 0);
-  CheckpointStep =
-    param_reader.getValueOr<int>("Simulation_Settings", "CheckpointStep", 0);
-  RestartDir =
-    param_reader.getValueOr<std::string>("Simulation_Settings", "RestartDir", "./ckpt");
-
+  iniReader reader("cavity2d.ini");
+  flbcfg::CommonConfig<T> common =
+    flbcfg::readCommon<T>(reader, 2);
+  flbcfg::FlowConfig<T> flow = flbcfg::readFlow<T>(reader, 2);
+  work_dir = common.work_dir;
+  Thread_Num = common.thread_num;
+  Ni = common.grid.N[0];
+  Nj = common.grid.N[1];
+  Cell_Len = common.grid.cell_len;
+  rho_ref = flow.rho_ref;
+  Dyna_Visc = reader.getValueOr<T>("Physical_Property", "Dyna_Visc", T(0));
+  Kine_Visc = flow.kine_visc;
+  U_Ini = flbcfg::toVector<LatSet::d>(flow.u_ini);
+  U_Max = flow.u_max;
+  U_Wall = flbcfg::toVector<LatSet::d>(flow.u_wall);
+  RT = flow.rt;
+  MaxStep = common.run.max_step;
+  OutputStep = common.run.output_step;
+  tol = flow.tol;
+  Restart = common.checkpoint.restart;
+  CheckpointStep = common.checkpoint.checkpoint_step;
+  RestartDir = common.checkpoint.restart_dir;
 
   std::cout << "------------Simulation Parameters:-------------\n" << std::endl;
-  std::cout << "[Simulation_Settings]:" << "TotalStep:         " << MaxStep << "\n"
-            << "OutputStep:        " << OutputStep << "\n"
-            << "Tolerance:         " << tol << "\n"
-            << "Restart:           " << (Restart ? "on" : "off") << "\n"
-            << "CheckpointStep:    " << CheckpointStep << "\n"
-            << "RestartDir:        " << RestartDir << "\n"
-            << "----------------------------------------------" << std::endl;
+  flbcfg::printCommon(common);
+  flbcfg::printFlow(flow);
+  std::cout << "----------------------------------------------" << std::endl;
+  IF_MPI_RANK(0) { reader.reportUnused(); }
 }
 
 int main() {

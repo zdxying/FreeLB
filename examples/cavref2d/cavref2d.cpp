@@ -31,6 +31,8 @@
 
 #include "freelb.h"
 #include "freelb.hh"
+#include "config/common.h"
+#include "config/flow.h"
 
 
 using T = FLOAT;
@@ -63,44 +65,34 @@ T tol;
 std::string work_dir;
 
 void readParam() {
-  iniReader param_reader("cavityref2d.ini");
-  // mesh
-  work_dir = param_reader.getValue<std::string>("workdir", "workdir_");
-  // parallel
-  Thread_Num = param_reader.getValue<int>("parallel", "thread_num");
-  // mesh
-  Ni = param_reader.getValue<int>("Mesh", "Ni");
-  Nj = param_reader.getValue<int>("Mesh", "Nj");
-  Cell_Len = param_reader.getValue<T>("Mesh", "Cell_Len");
-  BlockCellNx = param_reader.getValue<int>("Mesh", "BlockCellNx");
-  // physical properties
-  rho_ref = param_reader.getValue<T>("Physical_Property", "rho_ref");
-  Kine_Visc = param_reader.getValue<T>("Physical_Property", "Kine_Visc");
-  // init conditions
-  U_Ini[0] = param_reader.getValue<T>("Init_Conditions", "U_Ini0");
-  U_Ini[1] = param_reader.getValue<T>("Init_Conditions", "U_Ini1");
-  U_Max = param_reader.getValue<T>("Init_Conditions", "U_Max");
-  // bcs
-  U_Wall[0] = param_reader.getValue<T>("Boundary_Conditions", "Velo_Wall0");
-  U_Wall[1] = param_reader.getValue<T>("Boundary_Conditions", "Velo_Wall1");
-  // LB
-  RT = param_reader.getValue<T>("LB", "RT");
-  // Simulation settings
-  MaxStep = param_reader.getValue<int>("Simulation_Settings", "TotalStep");
-  OutputStep = param_reader.getValue<int>("Simulation_Settings", "OutputStep");
-  tol = param_reader.getValue<T>("tolerance", "tol");
+  iniReader reader("cavityref2d.ini");
+  flbcfg::CommonConfig<T> common =
+    flbcfg::readCommon<T>(reader, 2);
+  flbcfg::FlowConfig<T> flow = flbcfg::readFlow<T>(reader, 2);
+  work_dir = common.work_dir;
+  Thread_Num = common.thread_num;
+  Ni = common.grid.N[0];
+  Nj = common.grid.N[1];
+  Cell_Len = common.grid.cell_len;
+  BlockCellNx = common.grid.block_cell_nx;
+  flbcfg::require(BlockCellNx > 0, "[Mesh] BlockCellNx is required");
+  rho_ref = flow.rho_ref;
+  Kine_Visc = flow.kine_visc;
+  U_Ini = flbcfg::toVector<LatSet::d>(flow.u_ini);
+  U_Max = flow.u_max;
+  U_Wall = flbcfg::toVector<LatSet::d>(flow.u_wall);
+  RT = flow.rt;
+  MaxStep = common.run.max_step;
+  OutputStep = common.run.output_step;
+  tol = flow.tol;
 
   MPI_RANK(0)
 
   std::cout << "------------Simulation Parameters:-------------\n" << std::endl;
-  std::cout << "[Simulation_Settings]:"
-            << "TotalStep:         " << MaxStep << "\n"
-            << "OutputStep:        " << OutputStep << "\n"
-            << "Tolerance:         " << tol << "\n"
-#ifdef _OPENMP
-            << "Running on " << Thread_Num << " threads\n"
-#endif
-            << "----------------------------------------------" << std::endl;
+  flbcfg::printCommon(common);
+  flbcfg::printFlow(flow);
+  std::cout << "----------------------------------------------" << std::endl;
+  IF_MPI_RANK(0) { reader.reportUnused(); }
 }
 
 int main(int argc, char* argv[]) {

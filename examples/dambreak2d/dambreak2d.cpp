@@ -23,6 +23,11 @@
 
 #include "freelb.h"
 #include "freelb.hh"
+#include "config/common.h"
+#include "config/flow.h"
+#include "config/free_surface.h"
+#include "config/power_law.h"
+#include "config/les.h"
 #include "lbm/freeSurface.h"
 
 
@@ -71,52 +76,45 @@ int OutputStep;
 
 
 void readParam() {
-  iniReader param_reader("dambreak2d.ini");
-  // parallel
-  Thread_Num = param_reader.getValue<int>("parallel", "thread_num");
-
-  Ni = param_reader.getValue<int>("Mesh", "Ni");
-  Nj = param_reader.getValue<int>("Mesh", "Nj");
-  Cell_Len = param_reader.getValue<T>("Mesh", "Cell_Len");
-  BlockCellLen = param_reader.getValue<int>("Mesh", "BlockCellLen");
-  // physical properties
-  rho_ref = param_reader.getValue<T>("Physical_Property", "rho_ref");
-  Kine_Visc = param_reader.getValue<T>("Physical_Property", "Kine_Visc");
+  iniReader reader("dambreak2d.ini");
+  flbcfg::CommonConfig<T> common =
+    flbcfg::readCommon<T>(reader, 2);
+  flbcfg::FlowConfig<T> flow = flbcfg::readFlow<T>(reader, 2);
+  Thread_Num = common.thread_num;
+  Ni = common.grid.N[0];
+  Nj = common.grid.N[1];
+  Cell_Len = common.grid.cell_len;
+  BlockCellLen = common.grid.block_cell_len;
+  flbcfg::require(BlockCellLen > 0, "[Mesh] BlockCellLen is required");
+  rho_ref = flow.rho_ref;
+  Kine_Visc = flow.kine_visc;
 
   /*free surface*/
-  surface_tension_coefficient =
-    param_reader.getValue<T>("Free_Surface", "surface_tension_coefficient");
-  VOF_Trans_Threshold = param_reader.getValue<T>("Free_Surface", "VOF_Trans_Threshold");
-  LonelyThreshold = param_reader.getValue<T>("Free_Surface", "LonelyThreshold");
+  flbcfg::FreeSurfaceConfig<T> fs = flbcfg::readFreeSurface<T>(reader);
+  surface_tension_coefficient = fs.surface_tension_coefficient;
+  VOF_Trans_Threshold = fs.vof_trans_threshold;
+  LonelyThreshold = fs.lonely_threshold;
 
-  // power law
-  BehaviorIndex = param_reader.getValue<T>("PowerLaw", "BehaviorIndex");
-  MInViscCoef = param_reader.getValue<T>("PowerLaw", "MInViscCoef");
-  MaxViscCoef = param_reader.getValue<T>("PowerLaw", "MaxViscCoef");
+  /*power law*/
+  flbcfg::PowerLawConfig<T> pl = flbcfg::readPowerLaw<T>(reader);
+  BehaviorIndex = pl.behavior_index;
+  MInViscCoef = pl.min_visc_coef;
+  MaxViscCoef = pl.max_visc_coef;
 
-  // init conditions
-  U_Ini[0] = param_reader.getValue<T>("Init_Conditions", "U_Ini0");
-  U_Ini[1] = param_reader.getValue<T>("Init_Conditions", "U_Ini1");
-  U_Max = param_reader.getValue<T>("Init_Conditions", "U_Max");
-  // bcs
-  U_Wall[0] = param_reader.getValue<T>("Boundary_Conditions", "Velo_Wall0");
-  U_Wall[1] = param_reader.getValue<T>("Boundary_Conditions", "Velo_Wall1");
-  // LB
-  RT = param_reader.getValue<T>("LB", "RT");
-  // LES
-  Smagorinsky = param_reader.getValue<T>("LES", "Smagorinsky");
-  // Simulation settings
-  MaxStep = param_reader.getValue<int>("Simulation_Settings", "TotalStep");
-  OutputStep = param_reader.getValue<int>("Simulation_Settings", "OutputStep");
+  U_Ini = flbcfg::toVector<LatSet::d>(flow.u_ini);
+  U_Max = flow.u_max;
+  U_Wall = flbcfg::toVector<LatSet::d>(flow.u_wall);
+  RT = flow.rt;
+  Smagorinsky = flbcfg::readLes<T>(reader).smagorinsky;
+  MaxStep = common.run.max_step;
+  OutputStep = common.run.output_step;
 
   MPI_RANK(0)
   std::cout << "------------Simulation Parameters:-------------\n" << std::endl;
-  std::cout << "[Simulation_Settings]:" << "TotalStep:         " << MaxStep << "\n"
-            << "OutputStep:        " << OutputStep << "\n"
-#ifdef _OPENMP
-            << "Running on " << Thread_Num << " threads\n"
-#endif
-            << "----------------------------------------------" << std::endl;
+  flbcfg::printCommon(common);
+  flbcfg::printFlow(flow);
+  std::cout << "----------------------------------------------" << std::endl;
+  reader.reportUnused();
 }
 
 int getOutputStep(const Timer& timer) {

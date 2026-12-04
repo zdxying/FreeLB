@@ -114,9 +114,9 @@ silently.
   point to `docs/`. A comment carries its own reason.
 - `docs/ARCHITECTURE.md` — the present: layering, data model, module map, build, CUDA
   mirror. It must stay faithful to the architecture.
-- `docs/<TOPIC>_PLAN.md` — a decision: status/date/target on line 3, the choice, its
-  evidence, an explicit rejected-and-why section. A defect or todo lives in the doc that
-  owns the topic; there is no global TODO.
+- `docs/<TOPIC>_PLAN.md` (or `docs/<TOPIC>_RECORD.md` for a closed decision) — a decision:
+  status/date/target on line 3, the choice, its evidence, an explicit rejected-and-why section.
+  A defect or todo lives in the doc that owns the topic; there is no global TODO.
 - **A code change does not edit `docs/`.** Report the stale claim; the main agent decides
   whether to land it and a doc-scoped agent writes it. Code comments are part of the code.
 - A doc states the present, not its history — git carries the changelog. New material names

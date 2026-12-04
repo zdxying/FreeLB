@@ -32,11 +32,19 @@ simulation, prepare an `.ini` file with the parameters and write a `.cpp`/`.cu` 
 the methods and defines the initial and boundary conditions. See `./examples` for reference. The
 module map, data model and dependency direction are in `docs/ARCHITECTURE.md`.
 
+### Case input files
+
+A case is `<name>.ini` plus, for a non-box domain, `<name>.geo` → `<name>.flbgeo`. `iniReader`
+accepts `;`, `#` and `//` comments, matches names case-insensitively, and fails at `file:line`
+on a duplicate or unparseable key. `config/common.h` is the physics-free block;
+`config/flow.h` and the model blocks are optional, and each block owns its `tol`. A `.flbgeo`
+supplies the grid, so `[Mesh]` need not repeat it. Details: `docs/CONFIG_RECORD.md`.
+
 ### Umbrella headers: `freelb.h` / `freelb.hh`
 
 `freelb.h` (declarations) and `freelb.hh` (implementations) wrap all active modules (core LBM, free surface, STL, voxel geometry with its builder and geometry-file IO, BlockLattice CA, checkpoint, writers, field checksum); a simulation `.cpp` normally needs only these two includes (see `examples/cavity3d`).
 The legacy PopLattice path is not wrapped and is frozen; `examples/legacy/*` include its headers (`data_struct/lattice.h(hh)`, `lbm/buoyancy.h`, `lbm/legacy_collision.h`, `ca/zhu_stefanescu*_legacy.h(hh)`) directly.
-Every header compiles on its own except the single baseline entry in `tools/check_headers.sh` (`utils/cuda_device.h` needs `nvcc`); the host and MPI sweeps each report 98 headers with only that failure, and the script exits 0. File-by-file module map: `docs/ARCHITECTURE.md` §3.
+Every header compiles on its own except the single baseline entry in `tools/check_headers.sh` (`utils/cuda_device.h` needs `nvcc`); the host and MPI sweeps each report 104 headers with only that failure, and the script exits 0. File-by-file module map: `docs/ARCHITECTURE.md` §3.
 
 
 OpenMP and MPI is enabled through the code. Cuda for multi-block structure is not supported for now

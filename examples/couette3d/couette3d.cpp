@@ -34,6 +34,8 @@
 
 #include "freelb.h"
 #include "freelb.hh"
+#include "config/common.h"
+#include "config/flow.h"
 
 using T = FLOAT;
 using LatSet = D3Q19<T>;
@@ -61,22 +63,28 @@ int MaxStep;
 int OutputStep;
 T tol;
 
-void readParam() {
-  iniReader param_reader("couette3d.ini");
-  Thread_Num = param_reader.getValue<int>("parallel", "thread_num");
-  Ni = param_reader.getValue<int>("Mesh", "Ni");
-  Nj = param_reader.getValue<int>("Mesh", "Nj");
-  Nk = param_reader.getValue<int>("Mesh", "Nk");
-  Cell_Len = param_reader.getValue<T>("Mesh", "Cell_Len");
-  BlockCellLen = param_reader.getValue<int>("Mesh", "BlockCellLen");
-  RT = param_reader.getValue<T>("LB", "RT");
-  rho_ref = param_reader.getValue<T>("Physical_Property", "rho_ref");
-  Kine_Visc = param_reader.getValue<T>("Physical_Property", "Kine_Visc");
-  U_Max = param_reader.getValue<T>("Init_Conditions", "U_Max");
-  U_Wall = param_reader.getValue<T>("Boundary_Conditions", "U_Wall");
-  MaxStep = param_reader.getValue<int>("Simulation_Settings", "TotalStep");
-  OutputStep = param_reader.getValue<int>("Simulation_Settings", "OutputStep");
-  tol = param_reader.getValue<T>("tolerance", "tol");
+flbcfg::CommonConfig<T> readParam() {
+  // the grid comes from couette3d.flbgeo; [Mesh] only chooses the block cut
+  iniReader reader("couette3d.ini");
+  flbcfg::CommonConfig<T> common =
+    flbcfg::readCommon<T>(reader, 3, /*grid_required=*/false);
+  flbcfg::FlowConfig<T> flow = flbcfg::readFlow<T>(reader, 3);
+  Thread_Num = common.thread_num;
+  Ni = common.grid.N[0];
+  Nj = common.grid.N[1];
+  Nk = common.grid.N[2];
+  Cell_Len = common.grid.cell_len;
+  BlockCellLen = common.grid.block_cell_len;
+  RT = flow.rt;
+  rho_ref = flow.rho_ref;
+  Kine_Visc = flow.kine_visc;
+  U_Max = flow.u_max;
+  U_Wall = flow.u_wall[0];
+  MaxStep = common.run.max_step;
+  OutputStep = common.run.output_step;
+  tol = flow.tol;
+  IF_MPI_RANK(0) { flbcfg::printFlow(flow); reader.reportUnused(); }
+  return common;
 }
 
 }  // namespace
@@ -84,18 +92,24 @@ void readParam() {
 int main(int argc, char* argv[]) {
   mpi().init(&argc, &argv);
   MPI_DEBUG_WAIT;
-  readParam();
+  flbcfg::CommonConfig<T> common = readParam();
 
   flbgeo::GeometryFile<T> geometryFile =
     flbgeo::readGeometryFile<T>("couette3d.flbgeo");
   const flbgeo::VoxelGeometry<T>& record = geometryFile.Geometry;
-  if (Ni != record.getNx() || Nj != record.getNy() || Nk != record.getNz() ||
-      Cell_Len != record.getVoxelSize()) {
+  if (!flbcfg::reconcileGrid(common, record.getNx(), record.getNy(), record.getNz(),
+                             record.getVoxelSize())) {
     IF_MPI_RANK(0) {
-      std::cerr << "[couette3d] geometry file does not match [Mesh]" << std::endl;
+      std::cerr << "[couette3d] [Mesh] does not match the geometry file" << std::endl;
     }
     return 1;
   }
+  Ni = common.grid.N[0];
+  Nj = common.grid.N[1];
+  Nk = common.grid.N[2];
+  Cell_Len = common.grid.cell_len;
+  if (BlockCellLen <= 0) BlockCellLen = Ni > 4 ? Ni / 4 : 1;
+  IF_MPI_RANK(0) { flbcfg::printCommon(common); }
 
   BaseConverter<T> conv(LatSet::cs2);
   conv.ConvertFromRT(Cell_Len, RT, rho_ref, Ni * Cell_Len, U_Max, Kine_Visc);

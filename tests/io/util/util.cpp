@@ -22,6 +22,7 @@
 #include "io/ini_reader.h"
 
 #include <filesystem>
+#include <fstream>
 
 #include "../../test_util.h"
 
@@ -46,6 +47,46 @@ int main() {
     CHECK_EQ(vec[1], 2);
     CHECK_EQ(vec[2], 3);
   }
+
+  // Inline comments: `;`, `#`, and `//` (the latter only at a token
+  // boundary).  Values are trimmed, and a `//` inside a path survives.
+  CHECK_EQ(reader.getValue<int>("comments", "semi"), 3);
+  CHECK_EQ(reader.getValue<int>("comments", "hash"), 4);
+  CHECK_EQ(reader.getValue<int>("comments", "slash"), 5);
+  CHECK_EQ(reader.getValue<std::string>("comments", "path"), std::string("./out//box"));
+
+  // A section header may be indented and its name may be padded.
+  CHECK_EQ(reader.getValue<int>("spacing", "indented"), 6);
+  CHECK_EQ(reader.getValue<int>("indented_section", "key"), 8);
+
+  // getVector follows file order, not map key order.
+  std::vector<int> ordered;
+  reader.getVector<int>("vector_order", ordered);
+  CHECK_EQ(ordered.size(), std::size_t(2));
+  if (ordered.size() == 2) {
+    CHECK_EQ(ordered[0], 2);
+    CHECK_EQ(ordered[1], 1);
+  }
+
+  // Alias lookup: first section/name that exists wins.
+  CHECK(reader.hasAny({"missing", "legacy"}, {"new_key", "old_key"}));
+  CHECK(!reader.hasAny({"missing"}, {"new_key"}));
+  CHECK_EQ(reader.getValueAny<int>({"missing", "legacy"}, {"new_key", "old_key"}), 7);
+  CHECK_EQ(reader.getValueOrAny<int>({"missing"}, {"new_key"}, 9), 9);
+
+  // Section and key names are case-insensitive; values are not.
+  CHECK(reader.hasSection("MiXeDcAsE"));
+  CHECK_EQ(reader.getValue<int>("mixedcase", "keyname"), 12);
+  CHECK_EQ(reader.getValue<int>("MIXEDCASE", "KEYNAME"), 12);
+
+  // CRLF line endings must not leak a '\r' into a value or a section name.
+  {
+    std::ofstream crlf("crlf.ini", std::ios::binary);
+    crlf << "[crlf]\r\nkey = 11\r\n; comment\r\n";
+  }
+  iniReader crlf_reader("crlf.ini");
+  CHECK_EQ(crlf_reader.getValue<int>("crlf", "key"), 11);
+  std::filesystem::remove("crlf.ini");
 
   // ------------------------------- DirCreator ------------------------------
   // Make the section deterministic: a previous run without `make clean` may

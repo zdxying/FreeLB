@@ -41,6 +41,8 @@
 #include "ca/zhu_stefanescu2d.hh"
 #include "freelb.h"
 #include "freelb.hh"
+#include "config/common.h"
+#include "config/flow.h"
 
 using T = FLOAT;
 using LatSet0 = D2Q9<T>;
@@ -114,65 +116,68 @@ int RefineCheckStep;
 
 std::string work_dir;
 
-void readParam(std::vector<T>& refThold, std::vector<T>& coaThold) {
-  iniReader param_reader("cazsArefblock2dparam.ini");
-  // mesh
-  work_dir = param_reader.getValue<std::string>("workdir", "workdir_");
-  // parallel
-  Thread_Num = param_reader.getValue<int>("parallel", "thread_num");
-
-  Ni = param_reader.getValue<int>("Mesh", "Ni");
-  Nj = param_reader.getValue<int>("Mesh", "Nj");
-  Cell_Len = param_reader.getValue<T>("Mesh", "Cell_Len");
-  BlockCellNx = param_reader.getValue<int>("Mesh", "BlockCellNx");
+void readCazsArefCustom(const iniReader& reader, std::vector<T>& refThold,
+                        std::vector<T>& coaThold) {
   /*nucleation and growth*/
-  GT_Coeff = param_reader.getValue<T>("Nuc_and_Growth", "GT_Coeff");
-  Delta = param_reader.getValue<T>("Nuc_and_Growth", "Delta");
-  pref_Orine = param_reader.getValue<T>("Nuc_and_Growth", "pref_Orine");
+  GT_Coeff = reader.getValue<T>("Nuc_and_Growth", "GT_Coeff");
+  Delta = reader.getValue<T>("Nuc_and_Growth", "Delta");
+  pref_Orine = reader.getValue<T>("Nuc_and_Growth", "pref_Orine");
   /*Phase diagram*/
-  T_Melt = param_reader.getValue<T>("Phase_Diagram", "T_Melt");
-  T_Eute = param_reader.getValue<T>("Phase_Diagram", "T_Eute");
-  m_Liquidus = param_reader.getValue<T>("Phase_Diagram", "m_Liquidus");
-  m_Solidus = param_reader.getValue<T>("Phase_Diagram", "m_Solidus");
-  // physical properties
-  rho_ref = param_reader.getValue<T>("Phys_Prop", "rho_ref");
-  Solutal_Expan_Coeff = param_reader.getValue<T>("Phys_Prop", "Solutal_Expan_Coeff");
-  Thermal_Expan_Coeff = param_reader.getValue<T>("Phys_Prop", "Thermal_Expan_Coeff");
-  SHeatCap_Liq = param_reader.getValue<T>("Phys_Prop", "SHeatCap_Liq");
-  SHeatCap_Soli = param_reader.getValue<T>("Phys_Prop", "SHeatCap_Soli");
-  LatHeat = param_reader.getValue<T>("Phys_Prop", "LatHeat");
-  T_Cond_Liq = param_reader.getValue<T>("Phys_Prop", "T_Cond_Liq");
-  T_Cond_Soli = param_reader.getValue<T>("Phys_Prop", "T_Cond_Soli");
-  T_Cond_Amb = param_reader.getValue<T>("Phys_Prop", "T_Cond_Amb");
-  Diff_Soli = param_reader.getValue<T>("Phys_Prop", "Diff_Soli");
-  Diff_Liq = param_reader.getValue<T>("Phys_Prop", "Diff_Liq");
-  Dyna_Visc = param_reader.getValue<T>("Phys_Prop", "Dyna_Visc");
-  Kine_Visc = param_reader.getValue<T>("Phys_Prop", "Kine_Visc");
-  Ra = param_reader.getValue<T>("Phys_Prop", "Ra");
+  T_Melt = reader.getValue<T>("Phase_Diagram", "T_Melt");
+  T_Eute = reader.getValue<T>("Phase_Diagram", "T_Eute");
+  m_Liquidus = reader.getValue<T>("Phase_Diagram", "m_Liquidus");
+  m_Solidus = reader.getValue<T>("Phase_Diagram", "m_Solidus");
+  // physical properties beyond rho_ref / Kine_Visc, which the shared reader
+  // already filled from [Physical_Property]
+  Solutal_Expan_Coeff = reader.getValue<T>("Physical_Property", "Solutal_Expan_Coeff");
+  Thermal_Expan_Coeff = reader.getValue<T>("Physical_Property", "Thermal_Expan_Coeff");
+  SHeatCap_Liq = reader.getValue<T>("Physical_Property", "SHeatCap_Liq");
+  SHeatCap_Soli = reader.getValue<T>("Physical_Property", "SHeatCap_Soli");
+  LatHeat = reader.getValue<T>("Physical_Property", "LatHeat");
+  T_Cond_Liq = reader.getValue<T>("Physical_Property", "T_Cond_Liq");
+  T_Cond_Soli = reader.getValue<T>("Physical_Property", "T_Cond_Soli");
+  T_Cond_Amb = reader.getValue<T>("Physical_Property", "T_Cond_Amb");
+  Diff_Soli = reader.getValue<T>("Physical_Property", "Diff_Soli");
+  Diff_Liq = reader.getValue<T>("Physical_Property", "Diff_Liq");
+  Dyna_Visc = reader.getValue<T>("Physical_Property", "Dyna_Visc");
+  Ra = reader.getValue<T>("Physical_Property", "Ra");
   // Kine_Visc = Dyna_Visc / rho_ref;
-  TDiff = param_reader.getValue<T>("Phys_Prop", "TDiff");
-  // init conditions
-  Temp_Ini = param_reader.getValue<T>("ICs", "Temp_Ini");
-  Th = param_reader.getValue<T>("ICs", "Th");
-  Tl = param_reader.getValue<T>("ICs", "Tl");
-  Conc_Ini = param_reader.getValue<T>("ICs", "Conc_Ini");
-  U_Ini[0] = param_reader.getValue<T>("ICs", "U_Ini0");
-  U_Ini[1] = param_reader.getValue<T>("ICs", "U_Ini1");
-  U_Max = param_reader.getValue<T>("ICs", "U_Max");
-  // bcs
-  Conc_Wall = param_reader.getValue<T>("BCs", "Conc_Wall");
-  Temp_Wall = param_reader.getValue<T>("BCs", "Temp_Wall");
-  U_Wall[0] = param_reader.getValue<T>("BCs", "Velo_Wall0");
-  U_Wall[1] = param_reader.getValue<T>("BCs", "Velo_Wall1");
-  // LB
-  RT = param_reader.getValue<T>("LB", "RT");
-  // Simulation settings
-  MaxStep = param_reader.getValue<int>("Simulation_Settings", "TotalStep");
-  OutputStep = param_reader.getValue<int>("Simulation_Settings", "OutputStep");
-  RefineCheckStep = param_reader.getValue<int>("Simulation_Settings", "RefineCheckStep");
-  // threshold
-  param_reader.getVector<T>("RefTHOLD", refThold);
-  param_reader.getVector<T>("CoaTHOLD", coaThold);
+  TDiff = reader.getValue<T>("Physical_Property", "TDiff");
+  // init conditions (temperature and concentration; U is common)
+  Temp_Ini = reader.getValue<T>("Init_Conditions", "Temp_Ini");
+  Th = reader.getValue<T>("Init_Conditions", "Th");
+  Tl = reader.getValue<T>("Init_Conditions", "Tl");
+  Conc_Ini = reader.getValue<T>("Init_Conditions", "Conc_Ini");
+  // bcs (temperature and concentration; U is common)
+  Conc_Wall = reader.getValue<T>("Boundary_Conditions", "Conc_Wall");
+  Temp_Wall = reader.getValue<T>("Boundary_Conditions", "Temp_Wall");
+  RefineCheckStep = reader.getValue<int>("Simulation_Settings", "RefineCheckStep");
+  // AMR thresholds
+  reader.getVector<T>("RefTHOLD", refThold);
+  reader.getVector<T>("CoaTHOLD", coaThold);
+}
+
+void readParam(std::vector<T>& refThold, std::vector<T>& coaThold) {
+  iniReader reader("cazsArefblock2dparam.ini");
+  flbcfg::CommonConfig<T> common =
+    flbcfg::readCommon<T>(reader, 2);
+  flbcfg::FlowConfig<T> flow = flbcfg::readFlow<T>(reader, 2);
+  work_dir = common.work_dir;
+  Thread_Num = common.thread_num;
+  Ni = common.grid.N[0];
+  Nj = common.grid.N[1];
+  Cell_Len = common.grid.cell_len;
+  BlockCellNx = common.grid.block_cell_nx;
+  flbcfg::require(BlockCellNx > 0, "[Mesh] BlockCellNx is required");
+  rho_ref = flow.rho_ref;
+  Kine_Visc = flow.kine_visc;
+  readCazsArefCustom(reader, refThold, coaThold);
+  U_Ini = flbcfg::toVector<2>(flow.u_ini);
+  U_Max = flow.u_max;
+  U_Wall = flbcfg::toVector<2>(flow.u_wall);
+  RT = flow.rt;
+  MaxStep = common.run.max_step;
+  OutputStep = common.run.output_step;
 
   Cl = 0;
   Ch = (T_Melt - T_Eute) / m_Liquidus;
@@ -182,12 +187,10 @@ void readParam(std::vector<T>& refThold, std::vector<T>& coaThold) {
 #endif
 
   std::cout << "------------Simulation Parameters:-------------\n" << std::endl;
-  std::cout << "[Simulation_Settings]:" << "TotalStep:         " << MaxStep << "\n"
-            << "OutputStep:        " << OutputStep << "\n"
-#ifdef _OPENMP
-            << "Running on " << Thread_Num << " threads\n"
-#endif
-            << "----------------------------------------------" << std::endl;
+  flbcfg::printCommon(common);
+  flbcfg::printFlow(flow);
+  std::cout << "----------------------------------------------" << std::endl;
+  IF_MPI_RANK(0) { reader.reportUnused(); }
 }
 
 int main(int argc, char* argv[]) {

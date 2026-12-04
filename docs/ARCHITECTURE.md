@@ -1,10 +1,10 @@
 # FreeLB architecture and module map
 
-Status: current (factual; no implementation phase) | Updated: 2026-11-14 | Target: let a change find its place before any code is written
+Status: current (factual; no implementation phase) | Updated: 2026-12-05 | Target: let a change find its place before any code is written
 
 > This file records the present: where things are, which way dependencies point, how data is
 > organised. Judgement rules and gates are in `AGENTS.md`; the trade-offs, evidence and todos
-> of a topic are in `docs/<TOPIC>_PLAN.md`.
+> of a topic are in `docs/<TOPIC>_PLAN.md` (or `_RECORD.md` for a closed decision).
 > Exit condition: a `src/` change that makes §1 or §3 disagree with the code. The code wins;
 > fix this file in the same commit.
 
@@ -22,7 +22,7 @@ The intended order, bottom to top:
 
 ```
 shared vocabulary (leaves) -> data_struct -> geometry / boundary / lbm
-                           -> parallel glue -> io -> examples / tests
+                           -> parallel glue -> io / config -> examples / tests
 ```
 
 **Shared vocabulary** means the headers almost anything may include and that depend on no
@@ -51,6 +51,12 @@ silence a failure.
 **Header organisation**: `.h` declares, `.hh` implements; `src/freelb.h` + `src/freelb.hh`
 are the umbrella (active modules only, not the PopLattice path — see README "Umbrella
 headers"). Includes are always spelled from `src/` (`#include "lbm/moment.h"`).
+
+**Case parameters are a model, not a file format.** `config/common.h` is the physics-free block
+(grid, threads, run length, checkpoint, workdir); a physics block is composed beside it
+(`config/flow.h` or a case-defined struct), and `tol` belongs to the field it measures.
+`readCommon` is templated on a small Source concept and does not include `io/`; config headers
+are not part of `freelb.h`.
 
 **Geometry record and its readers.** `geometry/voxel_geometry.h` is a domain-sized record
 (role, entity, material, patches, band) depending only on `data_struct/Vector.h` and
@@ -203,7 +209,9 @@ Paths are relative to `src/`.
 | STL/primitive -> `VoxelGeometry` | `io/voxel_geometry_builder.h`, `io/voxel_geometry_builder.hh` |
 | `.flbgeo` geometry file and its build recipe | `io/geometry_file.h`, `io/geometry_file.hh` |
 | MPI runtime, `mpi()` | `parallel/mpi_manager.h`, `parallel/communicator.h` |
-| `.ini`, writer family, checkpoint | `io/ini_reader.h`, `io/vtkWriter.h`, `io/vtm_writer.h`, `io/vtu_writer.h`, `io/plot_writer.h`, `io/checkpoint.h` |
+| case parameter model (base + optional flow/model blocks) | `config/common.h`, `config/flow.h`, `config/free_surface.h`, `config/power_law.h`, `config/les.h` |
+| `.ini` reader, diagnostics, unused-key audit | `io/ini_reader.h` |
+| `.ini` writer family, checkpoint | `io/vtkWriter.h`, `io/vtm_writer.h`, `io/vtu_writer.h`, `io/plot_writer.h`, `io/checkpoint.h` |
 | CA solidification | `ca/zhu_stefanescu2d.h`, `ca/cazs.h` |
 | STL -> field | `offLattice/marchingCube.h` |
 | metaprogramming (`TypePack`, `TaskSelector`) | `utils/tmp.h` |

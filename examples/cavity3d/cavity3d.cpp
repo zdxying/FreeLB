@@ -29,6 +29,8 @@
 
 #include "freelb.h"
 #include "freelb.hh"
+#include "config/common.h"
+#include "config/flow.h"
 
 using T = FLOAT;
 using LatSet = D3Q19<T>;
@@ -61,53 +63,33 @@ int Restart;
 int CheckpointStep;
 std::string RestartDir;
 
-void readParam() {
-  iniReader param_reader("cavity3d.ini");
-  // parallel
-  Thread_Num = param_reader.getValue<int>("parallel", "thread_num");
-  // mesh
-  Ni = param_reader.getValue<int>("Mesh", "Ni");
-  Nj = param_reader.getValue<int>("Mesh", "Nj");
-  Nk = param_reader.getValue<int>("Mesh", "Nk");
-  Cell_Len = param_reader.getValue<T>("Mesh", "Cell_Len");
-  BlockCellLen = param_reader.getValue<int>("Mesh", "BlockCellLen");
-  // physical properties
-  rho_ref = param_reader.getValue<T>("Physical_Property", "rho_ref");
-  Kine_Visc = param_reader.getValue<T>("Physical_Property", "Kine_Visc");
-  // init conditions
-  U_Ini[0] = param_reader.getValue<T>("Init_Conditions", "U_Ini0");
-  U_Ini[1] = param_reader.getValue<T>("Init_Conditions", "U_Ini1");
-  U_Ini[2] = param_reader.getValue<T>("Init_Conditions", "U_Ini2");
-  U_Max = param_reader.getValue<T>("Init_Conditions", "U_Max");
-  // bcs
-  U_Wall[0] = param_reader.getValue<T>("Boundary_Conditions", "Velo_Wall0");
-  U_Wall[1] = param_reader.getValue<T>("Boundary_Conditions", "Velo_Wall1");
-  U_Wall[2] = param_reader.getValue<T>("Boundary_Conditions", "Velo_Wall2");
-  // LB
-  RT = param_reader.getValue<T>("LB", "RT");
-  // Simulation settings
-  MaxStep = param_reader.getValue<int>("Simulation_Settings", "TotalStep");
-  OutputStep = param_reader.getValue<int>("Simulation_Settings", "OutputStep");
-  tol = param_reader.getValue<T>("tolerance", "tol");
-  // checkpoint / restart: off by default, so old .ini files keep working
-  Restart = param_reader.getValueOr<int>("Simulation_Settings", "Restart", 0);
-  CheckpointStep =
-    param_reader.getValueOr<int>("Simulation_Settings", "CheckpointStep", 0);
-  RestartDir =
-    param_reader.getValueOr<std::string>("Simulation_Settings", "RestartDir", "./ckpt");
-
-  MPI_RANK(0)
-  std::cout << "------------Simulation Parameters:-------------\n" << std::endl;
-  std::cout << "[Simulation_Settings]:" << "TotalStep:         " << MaxStep << "\n"
-            << "OutputStep:        " << OutputStep << "\n"
-            << "Tolerance:         " << tol << "\n"
-            << "Restart:           " << (Restart ? "on" : "off") << "\n"
-            << "CheckpointStep:    " << CheckpointStep << "\n"
-            << "RestartDir:        " << RestartDir << "\n"
-#ifdef _OPENMP
-            << "Running on " << Thread_Num << " threads\n"
-#endif
-            << "----------------------------------------------" << std::endl;
+flbcfg::CommonConfig<T> readParam() {
+  // The grid is not required here: cavity3d.flbgeo already carries the extent
+  // and the voxel size, so [Mesh] only has to say how the blocks are cut.
+  iniReader reader("cavity3d.ini");
+  flbcfg::CommonConfig<T> common =
+    flbcfg::readCommon<T>(reader, 3, /*grid_required=*/false);
+  flbcfg::FlowConfig<T> flow = flbcfg::readFlow<T>(reader, 3);
+  Thread_Num = common.thread_num;
+  Ni = common.grid.N[0];
+  Nj = common.grid.N[1];
+  Nk = common.grid.N[2];
+  Cell_Len = common.grid.cell_len;
+  BlockCellLen = common.grid.block_cell_len;
+  rho_ref = flow.rho_ref;
+  Kine_Visc = flow.kine_visc;
+  U_Ini = flbcfg::toVector<LatSet::d>(flow.u_ini);
+  U_Max = flow.u_max;
+  U_Wall = flbcfg::toVector<LatSet::d>(flow.u_wall);
+  RT = flow.rt;
+  MaxStep = common.run.max_step;
+  OutputStep = common.run.output_step;
+  tol = flow.tol;
+  Restart = common.checkpoint.restart;
+  CheckpointStep = common.checkpoint.checkpoint_step;
+  RestartDir = common.checkpoint.restart_dir;
+  IF_MPI_RANK(0) { flbcfg::printFlow(flow); reader.reportUnused(); }
+  return common;
 }
 
 int main(int argc, char* argv[]) {
@@ -122,26 +104,32 @@ int main(int argc, char* argv[]) {
 
   Printer::Print_BigBanner(std::string("Initializing..."));
 
-  readParam();
+  flbcfg::CommonConfig<T> common = readParam();
 
   // ------------------ geometry file ------------------
-  // The grid/domain/voxel size come from the repository recipe; [Mesh] must
-  // agree, otherwise the converter and the block geometry would describe a
-  // different lattice than the mask.
+  // The grid/domain/voxel size come from the geometry record.  [Mesh] may
+  // repeat them for readability, but then it must agree with the file that
+  // actually defines the mask.
   flbgeo::GeometryFile<T> geometryFile =
     flbgeo::readGeometryFile<T>("cavity3d.flbgeo");
   const flbgeo::VoxelGeometry<T>& record = geometryFile.Geometry;
-  if (Ni != record.getNx() || Nj != record.getNy() || Nk != record.getNz() ||
-      Cell_Len != record.getVoxelSize()) {
+  if (!flbcfg::reconcileGrid(common, record.getNx(), record.getNy(), record.getNz(),
+                             record.getVoxelSize())) {
     IF_MPI_RANK(0) {
-      std::cerr << "[cavity3d] geometry file " << record.getNx() << "x"
+      std::cerr << "[cavity3d] [Mesh] " << common.grid.N[0] << "x" << common.grid.N[1] << "x"
+                << common.grid.N[2] << " (cell " << common.grid.cell_len
+                << ") does not match geometry file " << record.getNx() << "x"
                 << record.getNy() << "x" << record.getNz() << " (cell "
-                << record.getVoxelSize() << ") does not match [Mesh] " << Ni
-                << "x" << Nj << "x" << Nk << " (cell " << Cell_Len << ")"
-                << std::endl;
+                << record.getVoxelSize() << ")" << std::endl;
     }
     return 1;
   }
+  Ni = common.grid.N[0];
+  Nj = common.grid.N[1];
+  Nk = common.grid.N[2];
+  Cell_Len = common.grid.cell_len;
+  if (BlockCellLen <= 0) BlockCellLen = Ni > 4 ? Ni / 4 : 1;
+  IF_MPI_RANK(0) { flbcfg::printCommon(common); }
 
   // converters
   BaseConverter<T> BaseConv(LatSet::cs2);
