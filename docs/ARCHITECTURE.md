@@ -129,10 +129,9 @@ live in `BlockLatticeManager`; `BlockFieldManager` keeps a second stack for scal
 with its own tag range. A plan owns its buffers **and** its persistent requests: both are created
 together (`MPI_Send_init`/`MPI_Recv_init`) and only started per step, so an exchange allocates
 nothing and a rebuild must recreate both — a buffer outliving its request, or the reverse, is
-silent corruption. A plan also checks its own layout at build time (every
-`sender, receiver, tag, elements` link is hashed and XOR-reduced over the world), so a mismatch
-aborts instead of hanging; that is what makes "every rank builds the same plan in the same order"
-observable (`tests/block/plan_layout`).
+silent corruption. A plan also checks its links at build time — hash + world XOR, and the order
+key must be unique per peer — so a mismatch aborts instead of hanging, and an equal key set is one
+packing order (`buildGroups`, `tests/block/plan_layout`).
 
 **Plan stamps**: the generation a plan was built against lives on `flbcomm::CommPlan`, not on the
 manager. One manager owns plans for several depths and modes, and a manager-wide value let one

@@ -227,6 +227,18 @@ struct CommPlan {
 #endif
 };
 
+// First index whose order key repeats its predecessor's within one rank, or
+// refs.size() when there is none; `refs` must be sorted by (Rank, Order).  Keys
+// have to be unique: std::sort is not stable, so equal keys could order the two
+// ends' slices differently.
+inline std::size_t repeatedLinkKey(const std::vector<CommRef>& refs) {
+  for (std::size_t i = 1; i < refs.size(); ++i) {
+    if (refs[i].Rank != refs[i - 1].Rank) continue;
+    if (!(refs[i - 1].Order < refs[i].Order)) return i;
+  }
+  return refs.size();
+}
+
 // Sort the refs by (peer rank, packing order) and cut them into one group per
 // peer, packing the refs of a group back to back.  Each ref carries its own
 // Size; the group tag is the smallest tag in it, which is what both sides agree
@@ -237,6 +249,18 @@ void buildGroups(std::vector<CommRef>& refs,
   std::sort(refs.begin(), refs.end(), [](const CommRef& a, const CommRef& b) {
     return a.Rank != b.Rank ? a.Rank < b.Rank : a.Order < b.Order;
   });
+  const std::size_t repeated = repeatedLinkKey(refs);
+  if (repeated < refs.size()) {
+    std::cerr << "[flbcomm] two links to rank " << refs[repeated].Rank
+              << " share the order key (" << refs[repeated].Order.Receiver
+              << ", " << refs[repeated].Order.Sender << ", "
+              << refs[repeated].Order.Kind << ", " << refs[repeated].Order.Index
+              << "); the key must distinguish every link to one peer.\n";
+#ifdef MPI_ENABLED
+    MPI_Abort(MPI_COMM_WORLD, 1);
+#endif
+    std::exit(1);
+  }
   groups.clear();
   for (std::size_t i = 0; i < refs.size();) {
     std::size_t j = i + 1;
@@ -341,10 +365,10 @@ void preparePlan(Plan& plan, const char* owner) {
   }
 }
 
-// One link as both ends see it, FNV-1a over (sender, receiver, tag, elements);
-// only ever compared through the world XOR below.
+// FNV-1a over one link as both ends see it: (sender, receiver, tag, order key,
+// elements).
 inline std::uint64_t linkDigest(int sender, int receiver, int tag,
-                                std::size_t elements) {
+                                const LinkKey& order, std::size_t elements) {
   std::uint64_t h = 14695981039346656037ull;
   auto mix = [&h](std::uint64_t value) {
     h ^= value;
@@ -353,22 +377,22 @@ inline std::uint64_t linkDigest(int sender, int receiver, int tag,
   mix(static_cast<std::uint64_t>(static_cast<std::uint32_t>(sender)));
   mix(static_cast<std::uint64_t>(static_cast<std::uint32_t>(receiver)));
   mix(static_cast<std::uint64_t>(static_cast<std::uint32_t>(tag)));
+  mix(static_cast<std::uint64_t>(order.Receiver));
+  mix(static_cast<std::uint64_t>(order.Sender));
+  mix(static_cast<std::uint64_t>(order.Kind));
+  mix(static_cast<std::uint64_t>(order.Index));
   mix(static_cast<std::uint64_t>(elements));
   return h;
 }
 
-// Does every send of this plan have a matching receive on its peer?
-//
-// Nothing negotiates a plan: each rank derives both ends from its own geometry,
-// so a disagreement (other block set, other field-manager order and therefore
-// other tag base, other length) used to surface as a hang or a message in the
-// wrong buffer.  XOR-reducing every link over the world turns it into a startup
-// answer: a link both ends describe identically cancels, so the total is zero
-// exactly when every send has its matching receive.
-//
-// The collective needs every rank to build the same plan in the same order --
-// the premise tag allocation and the lazy per-depth build already rest on, which
-// this makes observable instead of adding a requirement.
+// Do both ends describe the same links?  Each rank derives its plan from its own
+// geometry, so a disagreement used to hang or to land in the wrong buffer.
+// XOR-reducing every link over the world turns it into a startup answer: identical
+// descriptions cancel, so the total is zero exactly when every send has its match.
+// That is order-insensitive, so it proves the link set; the order follows from
+// buildGroups() sorting by a key that has to be unique per peer.  The collective
+// assumes every rank builds this plan in the same order, which tag allocation
+// already requires.
 template <typename Plan>
 bool planLayoutMatches(const Plan& plan, std::uint64_t* worldHashOut = nullptr) {
   int self = 0;
@@ -379,12 +403,16 @@ bool planLayoutMatches(const Plan& plan, std::uint64_t* worldHashOut = nullptr) 
     MpiPayload<typename Plan::element_type>::scalarCount;
   std::uint64_t local = 0;
   for (const auto& group : plan.Send) {
-    local ^= linkDigest(self, group.TargetRank, group.Tag,
-                        group.Buffer.size() * scalarsPerElement);
+    for (const CommRef& ref : group.Refs) {
+      local ^= linkDigest(self, group.TargetRank, group.Tag, ref.Order,
+                          ref.Size * scalarsPerElement);
+    }
   }
   for (const auto& group : plan.Recv) {
-    local ^= linkDigest(group.TargetRank, self, group.Tag,
-                        group.Buffer.size() * scalarsPerElement);
+    for (const CommRef& ref : group.Refs) {
+      local ^= linkDigest(group.TargetRank, self, group.Tag, ref.Order,
+                          ref.Size * scalarsPerElement);
+    }
   }
   unsigned long long localHash = local;
   unsigned long long worldHash = 0;
@@ -394,8 +422,7 @@ bool planLayoutMatches(const Plan& plan, std::uint64_t* worldHashOut = nullptr) 
   return worldHash == 0;
 }
 
-// The consumer's form: report the disagreement and abort.  A plan whose two ends
-// disagree cannot be run; letting it through corrupts the field or hangs.
+// Report the disagreement and abort: such a plan cannot be run.
 template <typename Plan>
 void verifyPlanLayout(const Plan& plan, const char* owner) {
   std::uint64_t worldHash = 0;
@@ -403,13 +430,13 @@ void verifyPlanLayout(const Plan& plan, const char* owner) {
   int self = 0;
   MPI_Comm_rank(MPI_COMM_WORLD, &self);
   std::cerr << "[flbcomm] " << owner
-            << ": the send and receive layouts of this plan disagree across "
+            << ": the send and receive link sets of this plan disagree across "
                "ranks (world XOR = 0x"
             << std::hex << worldHash << std::dec << ", "
             << plan.Send.size() << " send groups and " << plan.Recv.size()
             << " receive groups on rank " << self
             << ").  Every rank must build the same plan, and the two ends of a "
-               "link must agree on (sender, receiver, tag, elements).\n";
+               "link must agree on (sender, receiver, tag, order key, elements).\n";
   MPI_Abort(MPI_COMM_WORLD, 1);
 }
 

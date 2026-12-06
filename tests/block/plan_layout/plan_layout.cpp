@@ -19,17 +19,17 @@
  */
 
 // plan_layout.cpp
-// A plan carries no negotiated layout: each rank derives both ends from its own
-// geometry, and `verifyPlanLayout` makes a disagreement visible at build time (a
-// hash of every link, XOR-reduced over the world) instead of a hang or a message
-// in the wrong buffer.
-//
-// buildPlan() runs that check, so the positive half here is just "the real plans
-// of a two-rank decomposition agree".  The negative half tampers with one end
-// through the same predicate, because the aborting path would kill the job.
-// Needs two ranks: a one-rank plan has no cross-rank link to disagree about.
+// The two ends of a link are compared at build time: `verifyPlanLayout` hashes
+// each link and XOR-reduces it over the world, and `buildGroups` requires the
+// order key to be unique per peer, so a mismatch aborts instead of hanging.
+// buildPlan() runs both, so the positive half here is just "the real plans of a
+// two-rank decomposition agree"; the negative half tampers with one end through
+// the same predicates, because the aborting path would kill the job.  Needs two
+// ranks: a one-rank plan has no cross-rank link to disagree about.
 
+#include <cstdint>
 #include <cstdio>
+#include <vector>
 
 #include "freelb.h"
 #include "freelb.hh"
@@ -71,22 +71,22 @@ int main(int argc, char* argv[]) {
 
   const std::size_t depth = static_cast<std::size_t>(geo.getMaxLevel());
 
-  // 1. Every same-level plan of a real decomposition verifies (planFor() already
-  //    ran the check; a disagreement would have aborted there).
-  CHECK(flbcomm::planLayoutMatches(lattice.planFor(flbcomm::CommMode::Partial, depth)));
-  CHECK(flbcomm::planLayoutMatches(lattice.planFor(flbcomm::CommMode::Full, depth)));
-  CHECK(flbcomm::planLayoutMatches(lattice.planFor(flbcomm::CommMode::All, depth)));
-
-  // 2. A real field exchange builds, verifies and runs the manager's own plans.
-  FlagFM.NormalCommunicate();
-
-  // 3. Only one end changes the tag: same links, different slot.
+  // 1. Real plans verify and their keys are unique (planFor() already ran the
+  //    check, so a disagreement would have aborted there).
   auto& full = lattice.planFor(flbcomm::CommMode::Full, depth);
+  CHECK(flbcomm::planLayoutMatches(lattice.planFor(flbcomm::CommMode::Partial, depth)));
+  CHECK(flbcomm::planLayoutMatches(full));
+  CHECK(flbcomm::planLayoutMatches(lattice.planFor(flbcomm::CommMode::All, depth)));
   if (full.Send.empty()) {
-    // No link to tamper with; report the assumption rather than index nothing.
-    CHECK(false);
+    CHECK(false);  // no link to tamper with
     return flbtest::summary("block/plan_layout");
   }
+  CHECK(flbcomm::repeatedLinkKey(full.Send[0].Refs) == full.Send[0].Refs.size());
+
+  // 2. A real field exchange builds and verifies the manager's own plans.
+  FlagFM.NormalCommunicate();
+
+  // 3. One end changes the tag: same links, different slot.
   const int tag = full.Send[0].Tag;
   if (mpi().getRank() == 0) full.Send[0].Tag = tag + 1;
   CHECK(!flbcomm::planLayoutMatches(full));
@@ -95,10 +95,22 @@ int main(int argc, char* argv[]) {
   if (mpi().getRank() == 0) full.Send[0].Tag = tag;
   CHECK(flbcomm::planLayoutMatches(full));
 
-  // 5. Only one end grows the payload.  Left tampered on purpose: no exchange
-  // runs after this, and freeing a request does not touch its buffer.
-  if (mpi().getRank() == 0) full.Send[0].Buffer.push_back(T{});
+  // 5. One end describes a longer link; left tampered, nothing runs after this.
+  if (mpi().getRank() == 0) full.Send[0].Refs[0].Size += 1;
   CHECK(!flbcomm::planLayoutMatches(full));
+
+  // 6. One end gives a link a different order key: the key sets differ.
+  const flbcomm::LinkKey key = full.Send[0].Refs[0].Order;
+  if (mpi().getRank() == 0) full.Send[0].Refs[0].Order.Index =
+    static_cast<std::uint16_t>(key.Index + 1);
+  CHECK(!flbcomm::planLayoutMatches(full));
+
+  // 7. A crafted repeat is what the build-time guard rejects.
+  std::vector<flbcomm::CommRef> repeated{
+    {0, 0, 0, 1, 2, flbcomm::LinkKey{0, 0, 0, 0}, 8},
+    {0, 1, 0, 1, 2, flbcomm::LinkKey{0, 0, 0, 0}, 8},
+  };
+  CHECK_EQ(flbcomm::repeatedLinkKey(repeated), std::size_t(1));
 
   return flbtest::summary("block/plan_layout");
 }
