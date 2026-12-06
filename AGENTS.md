@@ -128,7 +128,7 @@ silently.
 Commit: `[type] area: imperative summary` (lowercase, no trailing period), then
 bullets of why/what/how, then `Verified: <command> (<counts>)`. `type` follows the
 log (feat, fix, perf, refactor, test, bench, docs, build, tools); English, no AI
-trailer, subject under 80 characters. Longer reasoning goes in the linked PLAN doc.
+trailer, subject under 60 characters. Longer reasoning goes in the linked PLAN doc.
 
 **This file's own rule**: a line earns its place only if ignoring it produces a
 silent wrong result or an unmet gate; mechanism and narrative belong in the doc
