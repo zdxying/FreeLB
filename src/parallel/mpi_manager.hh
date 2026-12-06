@@ -943,6 +943,26 @@ void MpiManager::reduceAndBcast<std::size_t>(std::size_t& reductVal, MPI_Op op, 
   MPI_Bcast(&reductVal, 1, MPI_UNSIGNED_LONG, root, comm);
 }
 
+// In place: one buffer, one round, and every rank leaves with the value -- what
+// a tolerance used as a loop condition needs.
+template <>
+void MpiManager::allReduce<float>(float& value, MPI_Op op, MPI_Comm comm) {
+  if (!ok) return;
+  MPI_Allreduce(MPI_IN_PLACE, &value, 1, MPI_FLOAT, op, comm);
+}
+
+template <>
+void MpiManager::allReduce<double>(double& value, MPI_Op op, MPI_Comm comm) {
+  if (!ok) return;
+  MPI_Allreduce(MPI_IN_PLACE, &value, 1, MPI_DOUBLE, op, comm);
+}
+
+template <>
+void MpiManager::allReduce<long double>(long double& value, MPI_Op op, MPI_Comm comm) {
+  if (!ok) return;
+  MPI_Allreduce(MPI_IN_PLACE, &value, 1, MPI_LONG_DOUBLE, op, comm);
+}
+
 
 //
 

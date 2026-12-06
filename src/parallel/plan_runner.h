@@ -40,24 +40,21 @@ namespace flbcomm {
 inline constexpr int kParallelMinGroups = 2;
 inline constexpr std::size_t kParallelMinElements = 2048;
 
-// Post every receive of a plan.  Receives go first so the peers can make
-// progress while this rank is still packing its sends.
+// Start the receives.  Receives go first so the peers can make progress while
+// this rank is still packing; the persistent set is only started, never built.
 template <typename Plan>
-void postRecvs(Plan& plan, std::vector<MPI_Request>& recvRequests) {
-  recvRequests.resize(plan.Recv.size());
-  for (std::size_t g = 0; g < plan.Recv.size(); ++g) {
-    auto& group = plan.Recv[g];
-    mpi().iRecv(group.Buffer.data(), static_cast<int>(group.Buffer.size()),
-                group.TargetRank, &recvRequests[g], group.Tag);
-  }
+void startRecvs(Plan& plan) {
+  if (plan.Requests.Recv.empty()) return;
+  MPI_Startall(static_cast<int>(plan.Requests.Recv.size()),
+               plan.Requests.Recv.data());
 }
 
-// Pack every send group, then post the sends.  Packing is the expensive part
-// and touches only disjoint group buffers, so it runs in parallel; MPI itself
-// stays on the calling thread (MPI_THREAD_FUNNELED).
+// Pack every send group, then start the sends.  Packing is the expensive part and
+// touches only disjoint group buffers, so it runs in parallel; MPI stays on the
+// calling thread (MPI_THREAD_FUNNELED).  Packing between the started receives and
+// the started sends is the overlap window.
 template <typename Plan, typename PackFn>
-void postSends(Plan& plan, std::vector<MPI_Request>& sendRequests, PackFn&& pack) {
-  sendRequests.resize(plan.Send.size());
+void postSends(Plan& plan, PackFn&& pack) {
   const int groups = static_cast<int>(plan.Send.size());
   std::size_t total = 0;
   for (const auto& group : plan.Send) total += group.Buffer.size();
@@ -75,29 +72,26 @@ void postSends(Plan& plan, std::vector<MPI_Request>& sendRequests, PackFn&& pack
   } else {
     for (int g = 0; g < groups; ++g) packGroup(g);
   }
-  for (std::size_t g = 0; g < plan.Send.size(); ++g) {
-    auto& group = plan.Send[g];
-    mpi().iSend(group.Buffer.data(), static_cast<int>(group.Buffer.size()),
-                group.TargetRank, &sendRequests[g], group.Tag);
-  }
+  if (plan.Requests.Send.empty()) return;
+  MPI_Startall(static_cast<int>(plan.Requests.Send.size()),
+               plan.Requests.Send.data());
 }
 
-// Post receives first, then pack/post the sends.  The group buffers belong to
-// the plan and stay valid until finishRecvs()/finishPlan().
+// Start the receives, then pack and start the sends.  A plan must be finished
+// before it is started again.
 template <typename Plan, typename PackFn>
-void postPlan(Plan& plan, std::vector<MPI_Request>& sendRequests,
-              std::vector<MPI_Request>& recvRequests, PackFn&& pack) {
-  postRecvs(plan, recvRequests);
-  postSends(plan, sendRequests, pack);
+void postPlan(Plan& plan, PackFn&& pack) {
+  startRecvs(plan);
+  postSends(plan, pack);
 }
 
 // Wait for every send of a posted plan.  Kept separate so the hidden step can
 // wait after the interior collision and before the shared-memory halo copy.
-inline void waitSends(std::vector<MPI_Request>& sendRequests) {
-  if (!sendRequests.empty()) {
-    MPI_Waitall(static_cast<int>(sendRequests.size()), sendRequests.data(),
-                MPI_STATUSES_IGNORE);
-  }
+template <typename Plan>
+void waitSends(Plan& plan) {
+  if (plan.Requests.Send.empty()) return;
+  MPI_Waitall(static_cast<int>(plan.Requests.Send.size()),
+              plan.Requests.Send.data(), MPI_STATUSES_IGNORE);
 }
 
 // Wait for the receives and unpack them.  For small plans, keep the old
@@ -105,15 +99,15 @@ inline void waitSends(std::vector<MPI_Request>& sendRequests) {
 // for larger plans, wait all and unpack the groups in parallel.  MPI waits
 // stay outside the parallel region.
 template <typename Plan, typename UnpackFn>
-void finishRecvs(Plan& plan, std::vector<MPI_Request>& recvRequests, UnpackFn&& unpack) {
+void finishRecvs(Plan& plan, UnpackFn&& unpack) {
   const int groups = static_cast<int>(plan.Recv.size());
   std::size_t total = 0;
   for (const auto& group : plan.Recv) total += group.Buffer.size();
   const bool parallel = groups >= kParallelMinGroups && total >= kParallelMinElements;
   if (parallel) {
-    if (!recvRequests.empty()) {
-      MPI_Waitall(static_cast<int>(recvRequests.size()), recvRequests.data(),
-                  MPI_STATUSES_IGNORE);
+    if (!plan.Requests.Recv.empty()) {
+      MPI_Waitall(static_cast<int>(plan.Requests.Recv.size()),
+                  plan.Requests.Recv.data(), MPI_STATUSES_IGNORE);
     }
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(Thread_Num) schedule(static)
@@ -126,24 +120,23 @@ void finishRecvs(Plan& plan, std::vector<MPI_Request>& recvRequests, UnpackFn&& 
     }
   } else {
     for (int g = 0; g < groups; ++g) {
-      MPI_Wait(&recvRequests[g], MPI_STATUS_IGNORE);
+      if (!plan.Requests.Recv.empty()) {
+        MPI_Wait(&plan.Requests.Recv[g], MPI_STATUS_IGNORE);
+      }
       const auto& group = plan.Recv[g];
       for (const CommRef& ref : group.Refs) {
         unpack(ref, group.Buffer, ref.Offset);
       }
     }
   }
-  recvRequests.clear();
 }
 
 // The synchronous form: post, wait for the sends, wait/unpack the receives.
 template <typename Plan, typename PackFn, typename UnpackFn>
 void runPlan(Plan& plan, PackFn&& pack, UnpackFn&& unpack) {
-  std::vector<MPI_Request> sendRequests;
-  std::vector<MPI_Request> recvRequests;
-  postPlan(plan, sendRequests, recvRequests, pack);
-  waitSends(sendRequests);
-  finishRecvs(plan, recvRequests, unpack);
+  postPlan(plan, pack);
+  waitSends(plan);
+  finishRecvs(plan, unpack);
 }
 
 }  // namespace flbcomm

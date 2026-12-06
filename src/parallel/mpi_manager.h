@@ -305,6 +305,11 @@ class MpiManager {
     MPI_Bcast(&reductVal, 1, MPI_BYTE, root, comm);
   }
 
+  /// All-reduce a scalar to every process: one collective, and no barrier in
+  /// front of it (the reduction already synchronises its participants).
+  template <typename T>
+  void allReduce(T& value, MPI_Op op, MPI_Comm comm = MPI_COMM_WORLD);
+
   /// Complete a non-blocking MPI operation
   void wait(MPI_Request* request, MPI_Status* status) {
     if (!ok) return;

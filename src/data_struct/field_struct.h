@@ -186,15 +186,9 @@ class BlockFieldManager {
   const std::vector<DistributedComm>& crossComms(flbcomm::CrossMode mode,
                                                  std::size_t block, bool send);
   // Split form used by PostNormalCommunicate() / FinishNormalCommunicate() and
-  // the All variants.  The request vectors stay alive between the two calls.
-  void postFieldPlan(flbcomm::CommPlan<buffer_type>& plan, bool all,
-                     std::vector<MPI_Request>& sendRequests,
-                     std::vector<MPI_Request>& recvRequests);
-  void finishFieldPlan(flbcomm::CommPlan<buffer_type>& plan, bool all,
-                       std::vector<MPI_Request>& sendRequests,
-                       std::vector<MPI_Request>& recvRequests);
-  std::vector<MPI_Request> _normalSendRequests, _normalRecvRequests;
-  std::vector<MPI_Request> _allSendRequests, _allRecvRequests;
+  // the All variants; the requests are the plan's, so only it has to persist.
+  void postFieldPlan(flbcomm::CommPlan<buffer_type>& plan, bool all);
+  void finishFieldPlan(flbcomm::CommPlan<buffer_type>& plan, bool all);
   bool _normalPosted = false;
   bool _allPosted = false;
   // The plans index into _Fields, so any rebuild invalidates them.
@@ -205,10 +199,6 @@ class BlockFieldManager {
     _intpPlans.clear();
     _allAverPlans.clear();
     _allIntpPlans.clear();
-    _normalSendRequests.clear();
-    _normalRecvRequests.clear();
-    _allSendRequests.clear();
-    _allRecvRequests.clear();
     _normalPosted = false;
     _allPosted = false;
   }

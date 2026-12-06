@@ -692,7 +692,7 @@ void BlockFieldManager<FieldType, FloatType, Dim>::initFieldPlan(bool all,
           comms[ci].Cells.size() * FieldType::array_dim});
       }
     },
-    plan);
+    plan, all ? "BlockFieldManager all plan" : "BlockFieldManager normal plan");
 }
 
 // Same lazy per-depth lookup as the lattice: grow the vector up to `depth` on
@@ -712,10 +712,9 @@ BlockFieldManager<FieldType, FloatType, Dim>::planFor(bool all, std::size_t dept
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::postFieldPlan(
-  flbcomm::CommPlan<buffer_type>& plan, bool all,
-  std::vector<MPI_Request>& sendRequests, std::vector<MPI_Request>& recvRequests) {
+  flbcomm::CommPlan<buffer_type>& plan, bool all) {
   flbcomm::postPlan(
-    plan, sendRequests, recvRequests,
+    plan,
     [&](const flbcomm::CommRef& r, buffer_type& buffer, std::size_t offset) {
       _Fields[r.Block].packSend(r.Comm, buffer, offset, all);
     });
@@ -723,23 +722,20 @@ void BlockFieldManager<FieldType, FloatType, Dim>::postFieldPlan(
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::finishFieldPlan(
-  flbcomm::CommPlan<buffer_type>& plan, bool all,
-  std::vector<MPI_Request>& sendRequests, std::vector<MPI_Request>& recvRequests) {
-  flbcomm::waitSends(sendRequests);
+  flbcomm::CommPlan<buffer_type>& plan, bool all) {
+  flbcomm::waitSends(plan);
   flbcomm::finishRecvs(
-    plan, recvRequests,
+    plan,
     [&](const flbcomm::CommRef& r, const buffer_type& buffer, std::size_t offset) {
       _Fields[r.Block].unpackRecv(r.Comm, buffer, offset, all);
     });
-  sendRequests.clear();
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::runFieldPlan(
   flbcomm::CommPlan<buffer_type>& plan, bool all) {
-  std::vector<MPI_Request> sendRequests, recvRequests;
-  postFieldPlan(plan, all, sendRequests, recvRequests);
-  finishFieldPlan(plan, all, sendRequests, recvRequests);
+  postFieldPlan(plan, all);
+  finishFieldPlan(plan, all);
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
@@ -809,7 +805,9 @@ void BlockFieldManager<FieldType, FloatType, Dim>::initCrossPlan(flbcomm::CrossM
                : _Fields[bi].crossRecvSize(comms[ci])});
       }
     },
-    plan);
+    plan,
+    aver ? (all ? "BlockFieldManager all-aver plan" : "BlockFieldManager aver plan")
+         : (all ? "BlockFieldManager all-intp plan" : "BlockFieldManager intp plan"));
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
@@ -940,8 +938,8 @@ void BlockFieldManager<FieldType, FloatType, Dim>::PostNormalCommunicate() {
 
 #ifdef MPI_ENABLED
   assert(!_normalPosted);
-  postFieldPlan(planFor(false, static_cast<std::size_t>(_BlockGeo.getMaxLevel())), false,
-                _normalSendRequests, _normalRecvRequests);
+  const std::size_t depth = static_cast<std::size_t>(_BlockGeo.getMaxLevel());
+  postFieldPlan(planFor(false, depth), false);
   _normalPosted = true;
 #endif
 }
@@ -950,8 +948,8 @@ template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::FinishNormalCommunicate() {
 #ifdef MPI_ENABLED
   assert(_normalPosted);
-  finishFieldPlan(planFor(false, static_cast<std::size_t>(_BlockGeo.getMaxLevel())), false,
-                  _normalSendRequests, _normalRecvRequests);
+  const std::size_t depth = static_cast<std::size_t>(_BlockGeo.getMaxLevel());
+  finishFieldPlan(planFor(false, depth), false);
   _normalPosted = false;
 #endif
 }
@@ -1186,8 +1184,8 @@ void BlockFieldManager<FieldType, FloatType, Dim>::PostAllNormalCommunicate() {
 
 #ifdef MPI_ENABLED
   assert(!_allPosted);
-  postFieldPlan(planFor(true, static_cast<std::size_t>(_BlockGeo.getMaxLevel())), true,
-                _allSendRequests, _allRecvRequests);
+  const std::size_t depth = static_cast<std::size_t>(_BlockGeo.getMaxLevel());
+  postFieldPlan(planFor(true, depth), true);
   _allPosted = true;
 #endif
 }
@@ -1196,8 +1194,8 @@ template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::FinishAllNormalCommunicate() {
 #ifdef MPI_ENABLED
   assert(_allPosted);
-  finishFieldPlan(planFor(true, static_cast<std::size_t>(_BlockGeo.getMaxLevel())), true,
-                  _allSendRequests, _allRecvRequests);
+  const std::size_t depth = static_cast<std::size_t>(_BlockGeo.getMaxLevel());
+  finishFieldPlan(planFor(true, depth), true);
   _allPosted = false;
 #endif
 }

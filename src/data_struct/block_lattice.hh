@@ -1133,7 +1133,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::initDirPlan(std::size_t depth) {
                : BlockLats[bi].normalRecvSize(ci)});
       }
     },
-    plan);
+    plan, "BlockLatticeManager dir plan");
 }
 
 // Build the coalesced plan for NormalFullCommunicate() (all == false) or
@@ -1167,7 +1167,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::initFullPlan(bool all, std::size_
                : BlockLats[bi].fullRecvSize(ci, all)});
       }
     },
-    plan);
+    plan, all ? "BlockLatticeManager all plan" : "BlockLatticeManager full plan");
 }
 
 // Cross-level plans.  One message per peer; the refs are keyed by the
@@ -1220,7 +1220,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::initCrossPlan(flbcomm::CrossMode 
                : BlockLats[bi].crossRecvSize(comms[ci])});
       }
     },
-    plan);
+    plan, aver ? "BlockLatticeManager aver plan" : "BlockLatticeManager intp plan");
 }
 
 template <typename T, typename LatSet, typename TypePack>
@@ -1259,17 +1259,13 @@ void BlockLatticeManager<T, LatSet, TypePack>::runCrossPlan(flbcomm::CrossMode m
     });
 }
 
-// Post a plan: pack every ref into its peer's buffer, one message per peer,
-// then wait and unpack.  Mode only selects the packers -- the schedule is the
-// same for the three exchanges, which differ in which cells and populations
-// they carry.
+// Post a plan: start the receives, pack each ref into its peer's buffer, start
+// the sends.  Mode only selects the packers.
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::postPlanExchange(
-  flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode,
-  std::vector<MPI_Request>& sendRequests,
-  std::vector<MPI_Request>& recvRequests) {
+  flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode) {
   flbcomm::postPlan(
-    plan, sendRequests, recvRequests,
+    plan,
     [&](const flbcomm::CommRef& r, buffer_type& buffer, std::size_t offset) {
       if (Mode == flbcomm::CommMode::Partial) {
         BlockLats[r.Block].packNormalSend(r.Comm, buffer, offset);
@@ -1282,10 +1278,9 @@ void BlockLatticeManager<T, LatSet, TypePack>::postPlanExchange(
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::finishPlanExchange(
-  flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode,
-  std::vector<MPI_Request>& recvRequests) {
+  flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode) {
   flbcomm::finishRecvs(
-    plan, recvRequests,
+    plan,
     [&](const flbcomm::CommRef& r, const buffer_type& buffer, std::size_t offset) {
       if (Mode == flbcomm::CommMode::Partial) {
         BlockLats[r.Block].unpackNormalRecv(r.Comm, buffer, offset);
@@ -1335,21 +1330,18 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
       typename FieldType::array_type>(BFM.getBlockField(i).getField(0));
   }
 
-  // --- 1b. post receives first, then pack/post this rank's sends ---
-  // postSends() packs in parallel and posts the sends serially; the plan owns
-  // the buffers until the wait below.
-  std::vector<MPI_Request> SendRequests;
-  std::vector<MPI_Request> RecvRequests;
+  // --- 1b. start the receives first, then pack and start this rank's sends ---
+  // The plan owns the buffers and the persistent requests until the wait below.
 #ifdef _HIDDEN_PROFILE
   const double _r0 = MPI_Wtime();
 #endif
-  flbcomm::postRecvs(planRef, RecvRequests);
+  flbcomm::startRecvs(planRef);
 #ifdef _HIDDEN_PROFILE
   g_hiddenCommProfile.recv += MPI_Wtime() - _r0;
   const double _p0 = MPI_Wtime();
 #endif
   flbcomm::postSends(
-    planRef, SendRequests,
+    planRef,
     [&](const flbcomm::CommRef& r, buffer_type& buffer, std::size_t offset) {
       if constexpr (Mode == flbcomm::CommMode::Partial) {
         BlockLats[r.Block].packNormalSend(r.Comm, buffer, offset);
@@ -1376,10 +1368,10 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
 #ifdef _HIDDEN_PROFILE
   const double _w0 = MPI_Wtime();
 #endif
-  flbcomm::waitSends(SendRequests);
+  flbcomm::waitSends(planRef);
 #ifdef _HIDDEN_PROFILE
   g_hiddenCommProfile.waitall += MPI_Wtime() - _w0;
-  g_hiddenCommProfile.sendRequests += static_cast<long>(SendRequests.size());
+  g_hiddenCommProfile.sendRequests += static_cast<long>(planRef.Send.size());
   ++g_hiddenCommProfile.calls;
   const double _h0 = MPI_Wtime();
 #endif
@@ -1409,7 +1401,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
 
   // 3b. neighbours on other ranks: wait for the coalesced messages and unpack
   flbcomm::finishRecvs(
-    planRef, RecvRequests,
+    planRef,
     [&](const flbcomm::CommRef& r, const buffer_type& buffer, std::size_t offset) {
       if constexpr (Mode == flbcomm::CommMode::Partial) {
         BlockLats[r.Block].unpackNormalRecv(r.Comm, buffer, offset);
@@ -1435,9 +1427,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::normalCommunicateOverlapped(
   std::size_t depth) {
 #ifdef MPI_ENABLED
   flbcomm::CommPlan<buffer_type>& plan = planFor(Mode, depth);
-  std::vector<MPI_Request> sendRequests;
-  std::vector<MPI_Request> recvRequests;
-  postPlanExchange(plan, Mode, sendRequests, recvRequests);
+  postPlanExchange(plan, Mode);
 #endif
 #ifndef SingleBlock_OMP
 #pragma omp parallel for num_threads(Thread_Num)
@@ -1456,8 +1446,8 @@ void BlockLatticeManager<T, LatSet, TypePack>::normalCommunicateOverlapped(
     }
   }
 #ifdef MPI_ENABLED
-  flbcomm::waitSends(sendRequests);
-  finishPlanExchange(plan, Mode, recvRequests);
+  flbcomm::waitSends(plan);
+  finishPlanExchange(plan, Mode);
 #endif
 }
 
@@ -1633,8 +1623,9 @@ T BlockLatticeManager<T, LatSet, TypePack>::getToleranceRho(int shift) {
     maxres = std::max(temp, maxres);
   }
 #ifdef MPI_ENABLED
-  mpi().barrier();
-  mpi().reduceAndBcast(maxres, MPI_MAX);
+  // MPI_Allreduce synchronises its participants; a barrier before it would only
+  // add a second round.
+  mpi().allReduce(maxres, MPI_MAX);
 #endif
   return maxres;
 }
@@ -1658,8 +1649,7 @@ T BlockLatticeManager<T, LatSet, TypePack>::getToleranceU(int shift) {
     maxres = std::max(temp, maxres);
   }
 #ifdef MPI_ENABLED
-  mpi().barrier();
-  mpi().reduceAndBcast(maxres, MPI_MAX);
+  mpi().allReduce(maxres, MPI_MAX);
 #endif
   return maxres;
 }

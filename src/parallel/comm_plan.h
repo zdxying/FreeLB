@@ -27,12 +27,14 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <vector>
 
 #ifdef MPI_ENABLED
 #include <mpi.h>
 #endif
 
+#include "data_struct/Vector.h"
 #include "parallel/link_key.h"
 
 namespace flbcomm {
@@ -163,11 +165,54 @@ struct CommGroup {
   buffer_type Buffer;  // owned here so it outlives the non-blocking call
 };
 
+#ifdef MPI_ENABLED
+
+// Persistent request handles of one plan: the message is described once
+// (preparePlan()) and each step only starts the stored set, so the exchange
+// path allocates nothing.  They must die with the buffers they point at.
+class PlanRequests {
+ public:
+  PlanRequests() = default;
+  // Owning the handles: a copy would double-free them.
+  PlanRequests(const PlanRequests&) = delete;
+  PlanRequests& operator=(const PlanRequests&) = delete;
+  // The destructor is user-declared, so the moves have to be stated as well.
+  PlanRequests(PlanRequests&&) noexcept = default;
+  PlanRequests& operator=(PlanRequests&&) noexcept = default;
+  ~PlanRequests() { release(); }
+
+  // Legal on an inactive persistent request, and planning happens only between
+  // steps.  The MPI_Finalized guard covers a manager that outlives main.
+  void release() {
+    int finalized = 0;
+    MPI_Finalized(&finalized);
+    if (!finalized) {
+      for (MPI_Request& request : Send) {
+        if (request != MPI_REQUEST_NULL) MPI_Request_free(&request);
+      }
+      for (MPI_Request& request : Recv) {
+        if (request != MPI_REQUEST_NULL) MPI_Request_free(&request);
+      }
+    }
+    Send.clear();
+    Recv.clear();
+  }
+
+  std::vector<MPI_Request> Send;
+  std::vector<MPI_Request> Recv;
+};
+
+#endif  // MPI_ENABLED
+
 // Send and receive plans for one communication path.  The buffers live in the
 // plan, so a step only resizes them instead of allocating a buffer per block
 // per communicator.
 template <typename buffer_type>
 struct CommPlan {
+  using buffer_t = buffer_type;
+  // Element type of a message, i.e. the MPI datatype (see MpiDatatype).
+  using element_type = typename buffer_t::value_type;
+
   std::vector<CommGroup<buffer_type>> Send;
   std::vector<CommGroup<buffer_type>> Recv;
   bool Ready = false;
@@ -175,6 +220,11 @@ struct CommPlan {
   // not per manager: one manager owns plans for several depths and exchange
   // kinds, and a single rebuild must not vouch for the plans it did not touch.
   std::uint64_t Generation{};
+#ifdef MPI_ENABLED
+  // One request per coalesced message, created with the buffers: a request that
+  // outlives its buffer writes into freed memory instead of failing in MPI.
+  PlanRequests Requests;
+#endif
 };
 
 // Sort the refs by (peer rank, packing order) and cut them into one group per
@@ -207,14 +257,173 @@ void buildGroups(std::vector<CommRef>& refs,
   }
 }
 
+#ifdef MPI_ENABLED
+
+// MPI datatype of a plan buffer element.  A group posts one contiguous typed
+// array, so the element type is the datatype: an unlisted type is a compile
+// error instead of a message whose type disagrees with the receiver's.
+template <typename T>
+struct MpiDatatype;
+
+// The flag field is the byte-valued one, on the same plan machinery as the rest.
+template <>
+struct MpiDatatype<std::uint8_t> {
+  static MPI_Datatype get() { return MPI_BYTE; }
+};
+
+template <>
+struct MpiDatatype<float> {
+  static MPI_Datatype get() { return MPI_FLOAT; }
+};
+
+template <>
+struct MpiDatatype<double> {
+  static MPI_Datatype get() { return MPI_DOUBLE; }
+};
+
+template <>
+struct MpiDatatype<long double> {
+  static MPI_Datatype get() { return MPI_LONG_DOUBLE; }
+};
+
+// Scalars per buffer element and where the payload starts.  Vector<T,D> is only
+// T[D] (no padding, no heap), so the same bytes are one message of D scalars --
+// the reduction the Vector overload of iSend() makes, kept so a plan posts typed
+// native data.
+template <typename T>
+struct MpiPayload {
+  using scalar_type = T;
+  static constexpr std::size_t scalarCount = 1;
+  static scalar_type* data(T* elements) { return elements; }
+};
+
+template <typename T, unsigned int D>
+struct MpiPayload<Vector<T, D>> {
+  using scalar_type = T;
+  static constexpr std::size_t scalarCount = D;
+  static scalar_type* data(Vector<T, D>* elements) { return elements->data(); }
+};
+
+// MPI takes an int count; a larger message would be silently truncated and the
+// two ends would disagree about it.
+inline int messageCount(std::size_t elements, const char* owner) {
+  if (elements > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+    std::cerr << "[flbcomm] " << owner << ": a coalesced message is "
+              << elements << " elements, above the int count MPI accepts.\n";
+    MPI_Abort(MPI_COMM_WORLD, 1);
+  }
+  return static_cast<int>(elements);
+}
+
+// Create a plan's persistent requests.  Only buildPlan() calls it, right after
+// the group buffers exist, so a rebuilt plan never keeps a request that points
+// at a buffer the rebuild replaced.
+template <typename Plan>
+void preparePlan(Plan& plan, const char* owner) {
+  plan.Requests.release();
+  using payload_t = MpiPayload<typename Plan::element_type>;
+  const MPI_Datatype type = MpiDatatype<typename payload_t::scalar_type>::get();
+  plan.Requests.Send.resize(plan.Send.size(), MPI_REQUEST_NULL);
+  plan.Requests.Recv.resize(plan.Recv.size(), MPI_REQUEST_NULL);
+  for (std::size_t g = 0; g < plan.Send.size(); ++g) {
+    CommGroup<typename Plan::buffer_t>& group = plan.Send[g];
+    MPI_Send_init(payload_t::data(group.Buffer.data()),
+                  messageCount(group.Buffer.size() * payload_t::scalarCount, owner),
+                  type, group.TargetRank, group.Tag, MPI_COMM_WORLD,
+                  &plan.Requests.Send[g]);
+  }
+  for (std::size_t g = 0; g < plan.Recv.size(); ++g) {
+    CommGroup<typename Plan::buffer_t>& group = plan.Recv[g];
+    MPI_Recv_init(payload_t::data(group.Buffer.data()),
+                  messageCount(group.Buffer.size() * payload_t::scalarCount, owner),
+                  type, group.TargetRank, group.Tag, MPI_COMM_WORLD,
+                  &plan.Requests.Recv[g]);
+  }
+}
+
+// One link as both ends see it, FNV-1a over (sender, receiver, tag, elements);
+// only ever compared through the world XOR below.
+inline std::uint64_t linkDigest(int sender, int receiver, int tag,
+                                std::size_t elements) {
+  std::uint64_t h = 14695981039346656037ull;
+  auto mix = [&h](std::uint64_t value) {
+    h ^= value;
+    h *= 1099511628211ull;
+  };
+  mix(static_cast<std::uint64_t>(static_cast<std::uint32_t>(sender)));
+  mix(static_cast<std::uint64_t>(static_cast<std::uint32_t>(receiver)));
+  mix(static_cast<std::uint64_t>(static_cast<std::uint32_t>(tag)));
+  mix(static_cast<std::uint64_t>(elements));
+  return h;
+}
+
+// Does every send of this plan have a matching receive on its peer?
+//
+// Nothing negotiates a plan: each rank derives both ends from its own geometry,
+// so a disagreement (other block set, other field-manager order and therefore
+// other tag base, other length) used to surface as a hang or a message in the
+// wrong buffer.  XOR-reducing every link over the world turns it into a startup
+// answer: a link both ends describe identically cancels, so the total is zero
+// exactly when every send has its matching receive.
+//
+// The collective needs every rank to build the same plan in the same order --
+// the premise tag allocation and the lazy per-depth build already rest on, which
+// this makes observable instead of adding a requirement.
+template <typename Plan>
+bool planLayoutMatches(const Plan& plan, std::uint64_t* worldHashOut = nullptr) {
+  int self = 0;
+  MPI_Comm_rank(MPI_COMM_WORLD, &self);
+  // Count what MPI posts (scalars), not buffer elements: a vector payload is
+  // several scalars per element.
+  constexpr std::size_t scalarsPerElement =
+    MpiPayload<typename Plan::element_type>::scalarCount;
+  std::uint64_t local = 0;
+  for (const auto& group : plan.Send) {
+    local ^= linkDigest(self, group.TargetRank, group.Tag,
+                        group.Buffer.size() * scalarsPerElement);
+  }
+  for (const auto& group : plan.Recv) {
+    local ^= linkDigest(group.TargetRank, self, group.Tag,
+                        group.Buffer.size() * scalarsPerElement);
+  }
+  unsigned long long localHash = local;
+  unsigned long long worldHash = 0;
+  MPI_Allreduce(&localHash, &worldHash, 1, MPI_UNSIGNED_LONG_LONG, MPI_BXOR,
+                MPI_COMM_WORLD);
+  if (worldHashOut) *worldHashOut = worldHash;
+  return worldHash == 0;
+}
+
+// The consumer's form: report the disagreement and abort.  A plan whose two ends
+// disagree cannot be run; letting it through corrupts the field or hangs.
+template <typename Plan>
+void verifyPlanLayout(const Plan& plan, const char* owner) {
+  std::uint64_t worldHash = 0;
+  if (planLayoutMatches(plan, &worldHash)) return;
+  int self = 0;
+  MPI_Comm_rank(MPI_COMM_WORLD, &self);
+  std::cerr << "[flbcomm] " << owner
+            << ": the send and receive layouts of this plan disagree across "
+               "ranks (world XOR = 0x"
+            << std::hex << worldHash << std::dec << ", "
+            << plan.Send.size() << " send groups and " << plan.Recv.size()
+            << " receive groups on rank " << self
+            << ").  Every rank must build the same plan, and the two ends of a "
+               "link must agree on (sender, receiver, tag, elements).\n";
+  MPI_Abort(MPI_COMM_WORLD, 1);
+}
+
+#endif  // MPI_ENABLED
+
 // Per-side variant for exchanges whose send and receive sets are filtered
 // differently (the cross-level Aver/Intp sub-cycling).  `active(block, send)`
-// decides whether that side of the block contributes refs.  `generation` is
-// the geometry generation the caller is building against and is stored on the
-// plan, so every plan carries the stamp of its own build.
+// decides whether that side of the block contributes refs.  `generation` is the
+// geometry generation the caller builds against and is stored on the plan, so
+// every plan carries the stamp of its own build.  `owner` labels diagnostics.
 template <typename buffer_type, typename ActiveFn, typename LinkFn>
 void buildPlan(std::size_t blockCount, std::uint64_t generation, ActiveFn&& active,
-               LinkFn&& linksForBlock, CommPlan<buffer_type>& plan) {
+               LinkFn&& linksForBlock, CommPlan<buffer_type>& plan,
+               const char* owner = "plan") {
   std::vector<CommRef> sendRefs;
   std::vector<CommRef> recvRefs;
   for (std::size_t bi = 0; bi < blockCount; ++bi) {
@@ -225,6 +434,11 @@ void buildPlan(std::size_t blockCount, std::uint64_t generation, ActiveFn&& acti
   buildGroups(recvRefs, plan.Recv);
   plan.Generation = generation;
   plan.Ready = true;
+#ifdef MPI_ENABLED
+  // Report a mismatch before allocating requests for it.
+  verifyPlanLayout(plan, owner);
+  preparePlan(plan, owner);
+#endif
 }
 
 // Same-level variant: a block takes part on both sides when it is within
@@ -232,14 +446,14 @@ void buildPlan(std::size_t blockCount, std::uint64_t generation, ActiveFn&& acti
 template <typename buffer_type, typename LevelFn, typename LinkFn>
 void buildPlan(std::size_t blockCount, std::size_t maxLevel, std::size_t depth,
                std::uint64_t generation, LevelFn&& levelOf, LinkFn&& linksForBlock,
-               CommPlan<buffer_type>& plan) {
+               CommPlan<buffer_type>& plan, const char* owner = "plan") {
   buildPlan<buffer_type>(
     blockCount, generation,
     [&](std::size_t bi, bool) {
       const std::size_t level = static_cast<std::size_t>(levelOf(bi));
       return level <= maxLevel && maxLevel - level <= depth;
     },
-    linksForBlock, plan);
+    linksForBlock, plan, owner);
 }
 
 // A plan indexes cell lists built by the geometry, so a rebuild of that

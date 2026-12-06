@@ -377,12 +377,10 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
                                                  std::size_t block, bool send);
   // Post the receives/sends of a plan, and wait/unpack the receives.  Split so
   // the plain path can run the shared-memory copy while the messages are in
-  // flight; hidden uses the same pieces around its collision split.
-  void postPlanExchange(flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode,
-                        std::vector<MPI_Request>& sendRequests,
-                        std::vector<MPI_Request>& recvRequests);
-  void finishPlanExchange(flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode,
-                          std::vector<MPI_Request>& recvRequests);
+  // flight; hidden uses the same pieces around its collision split.  The plan's
+  // own persistent requests, so neither call allocates.
+  void postPlanExchange(flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode);
+  void finishPlanExchange(flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode);
 #endif
 
   // Shared copy + MPI exchange.  The plan is posted first, then the local halo
