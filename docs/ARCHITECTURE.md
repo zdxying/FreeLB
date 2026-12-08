@@ -1,6 +1,6 @@
 # FreeLB architecture and module map
 
-Status: current (factual; no implementation phase) | Updated: 2026-12-05 | Target: let a change find its place before any code is written
+Status: current (factual; no implementation phase) | Updated: 2026-12-08 | Target: let a change find its place before any code is written
 
 > This file records the present: where things are, which way dependencies point, how data is
 > organised. Judgement rules and gates are in `AGENTS.md`; the trade-offs, evidence and todos
@@ -233,8 +233,8 @@ Outside `src/`:
 | `tools/geometry_build/` | `.geo` recipe -> `.flbgeo`; its own `Makefile`, no library target |
 | `tools/casegen/` | `.case` -> case scaffold, incl. `[geometry]`/`[geometry.source.*]`; see `tools/casegen/README.md` |
 
-The geometry path is pinned by `tests/io/geometry_file`, `feature/voxel_entity`,
-`feature/voxel_mask`, `feature/casegen_geo_box3d`, and `block/compact_mpi`; the Python
+The geometry path is pinned by `tests/io/geometry_file`, `feature/voxel_geometry`,
+`feature/casegen_geo_box3d`, and `block/compact_mpi`; the Python
 generator has no C++ target and is run by `make test-casegen`.
 
 ## 4. Assembly shape

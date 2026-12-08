@@ -20,7 +20,7 @@
 
 // geo_decomp_util.h
 //
-// Shared fixture for feature/geo_bulk, geo_thick and geo_thin: rebuild a
+// Shared fixture for feature/geo_fixtures: rebuild a
 // FillAwareDecomposition from a voxel record and measure its dense footprint.
 // The helper is rebuilt on every call so the result is a function of the
 // record and the limits only.

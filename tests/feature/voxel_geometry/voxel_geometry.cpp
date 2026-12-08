@@ -18,11 +18,13 @@
  *
  */
 
-// voxel_entity.cpp
-// B1a: VoxelGeometryBuilder combines a domain box and the closed helical-duct STL
-// into one voxel record, keeps the solid's entity/material under a repeated
-// domain box, and overlays a wall patch without changing occupancy.  The STL is
-// the shared fixture of feature/geo_stl; no private asset is used.
+// voxel_geometry.cpp
+// B1a: VoxelGeometryBuilder combines a domain box and the closed helical-duct
+// STL into one voxel record, keeps the solid's entity/material under a repeated
+// domain box, and overlays a wall patch without changing occupancy.  The same
+// fixture then bridges the record to the active mask: the helper flag path and
+// the writeVoxelFlags path must agree cell by cell, overlap halo included.  The
+// STL is the shared fixture of feature/geo_stl; no private asset is used.
 
 #include <algorithm>
 #include <cmath>
@@ -41,6 +43,9 @@ using T = FLOAT;
 int Thread_Num = 1;
 
 namespace {
+
+constexpr std::uint8_t VoidFlag = std::uint8_t(1);
+constexpr std::uint8_t InsideFlag = std::uint8_t(2);
 
 struct VoxelCounts {
   std::size_t domain{};
@@ -77,7 +82,7 @@ void checkSameCounts(const VoxelCounts& got, const VoxelCounts& expected) {
 }
 
 void printCounts(const char* label, const VoxelCounts& counts) {
-  std::cout << "[feature/voxel_entity] " << label << " domain=" << counts.domain
+  std::cout << "[feature/voxel_geometry] " << label << " domain=" << counts.domain
             << " solid=" << counts.solid << " outside=" << counts.outside
             << " entity1=" << counts.entity1 << " entity2=" << counts.entity2
             << " material1=" << counts.material1 << " material2=" << counts.material2
@@ -197,5 +202,73 @@ int main() {
     CHECK_EQ(geo.findCellId(geo.getPosition(id)), id);
   }
 
-  return flbtest::summary("feature/voxel_entity");
+  // ---- record -> active mask (the former feature/voxel_mask) -------------
+  // Reference path: the helper flag field used by feature/geo_stl.
+  BlockGeometryHelper3D<T> helper(reader, 8, 1, 1, true);
+  helper.getFlagField().Init(reader, 1, InsideFlag, VoidFlag);
+  helper.TagBlockCells(VoidFlag);
+  helper.CreateBlocks(true, false);
+  helper.RemoveUnusedCells(VoidFlag, false);
+  helper.LoadBalancing(1);
+
+  BlockGeometry3D<T> blockgeo(helper);
+  BlockFieldManager<FLAG, T, 3> helperFM(blockgeo, VoidFlag);
+  helperFM.forEach([&](auto& blockField, std::size_t id) {
+    blockField.SetField(
+      id, helper.getFlagField()[blockField.getBlock().getLoc_t(id)]);
+  });
+
+  // Voxel record on the same lattice.  The helper stores its voxel centers at
+  // mesh.min - h/2 + loc * h, so the record's lower corner is one voxel below
+  // mesh.min and its cell centers land on the helper's centers.  The grid size
+  // mirrors GeometryFlagField::Init with ext = 1.
+  const T mask_h = reader.getVoxelSize();
+  const Vector<T, 3> meshMin = reader.getMin();
+  const Vector<T, 3> meshMax = reader.getMax();
+  const Vector<T, 3> lo = meshMin - Vector<T, 3>{mask_h};
+  const int mnx = static_cast<int>(std::ceil((meshMax[0] - meshMin[0]) / mask_h)) + 2;
+  const int mny = static_cast<int>(std::ceil((meshMax[1] - meshMin[1]) / mask_h)) + 2;
+  const int mnz = static_cast<int>(std::ceil((meshMax[2] - meshMin[2]) / mask_h)) + 2;
+  const AABB<T, 3> mask_domain(
+    lo, lo + Vector<T, 3>{T(mnx) * mask_h, T(mny) * mask_h, T(mnz) * mask_h});
+
+  flbgeo::VoxelGeometryBuilder<T> mask_builder(mnx, mny, mnz, mask_domain, mask_h,
+                                              T(1.5));
+  mask_builder.addStl(reader, 1, 1, flbgeo::VoxelRole::Domain);
+  const flbgeo::VoxelGeometry<T> vgeo = mask_builder.build();
+
+  BlockFieldManager<FLAG, T, 3> geoFM(blockgeo, VoidFlag);
+  flbgeo::writeVoxelFlags(vgeo, geoFM, InsideFlag, VoidFlag);
+
+  std::size_t cells = 0;
+  std::size_t mismatch = 0;
+  std::size_t activeHelper = 0;
+  std::size_t activeGeo = 0;
+  for (std::size_t ib = 0; ib < helperFM.size(); ++ib) {
+    const auto& hfield = helperFM.getBlockField(static_cast<int>(ib)).getField(0);
+    const auto& gfield = geoFM.getBlockField(static_cast<int>(ib)).getField(0);
+    cells += hfield.size();
+    for (std::size_t id = 0; id < hfield.size(); ++id) {
+      if (hfield[id] == InsideFlag) ++activeHelper;
+      if (gfield[id] == InsideFlag) ++activeGeo;
+      if (hfield[id] != gfield[id]) ++mismatch;
+    }
+  }
+
+  std::cout << "[feature/voxel_geometry] mask cells=" << cells
+            << " mismatch=" << mismatch << " active_helper=" << activeHelper
+            << " active_geo=" << activeGeo
+            << " voxel_domain=" << vgeo.countRole(flbgeo::VoxelRole::Domain)
+            << " voxel_solid=" << vgeo.countRole(flbgeo::VoxelRole::Solid)
+            << std::endl;
+
+  CHECK_EQ(mismatch, std::size_t{0});
+  CHECK_EQ(activeGeo, activeHelper);
+  CHECK(activeHelper > 0);
+
+  // End to end: the voxel mask is a valid source for the active-cell map.
+  blockgeo.InitVoxelMap(geoFM, VoidFlag);
+  CHECK_EQ(blockgeo.getTotalActiveCellNum(geoFM, VoidFlag), activeHelper);
+
+  return flbtest::summary("feature/voxel_geometry");
 }

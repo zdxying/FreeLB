@@ -1,4 +1,4 @@
-TARGET = voxel_mask.exe
+TARGET = voxel_geometry.exe
 
 ROOT := ../../..
 

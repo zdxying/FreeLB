@@ -73,8 +73,9 @@ flbgeo::VoxelGeometry<T> makeRecord(const Fixture& fixture) {
                    2, 2, flbgeo::VoxelRole::Solid);
   } else {
     const T thickness = std::string(fixture.name) == "thin" ? T(1) : T(4);
-    // Match tests/feature/geo_thick (16-cell plates) and geo_thin (24-cell
-    // plates) so the B5 numbers are the same fixtures as the B3 tests.
+    // Match the thick/thin fixtures of tests/feature/geo_fixtures (16-cell
+    // and 24-cell plates) so the B5 numbers are the same fixtures as the B3
+    // tests.
     const T lo = std::string(fixture.name) == "thick" ? T(8) : T(4);
     const T hi = std::string(fixture.name) == "thick" ? T(24) : T(28);
     builder.addBox(AABB<T, 3>(Vector<T, 3>{T(8), lo, lo},

@@ -1,5 +1,6 @@
 TARGET = halo_subset.exe
-ROOT := ../../..
+
+ROOT := ../..
 
 FLAGS += -O2
 FLAGS += -DFLOAT_TYPE=double

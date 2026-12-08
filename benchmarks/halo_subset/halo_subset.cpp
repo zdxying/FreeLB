@@ -19,6 +19,9 @@
  */
 
 // halo_subset.cpp
+// Decision-evidence measurement for docs/HALO_TAX_PLAN.md.  It used to be a
+// test target; the decision is closed, so it now lives under benchmarks/ and
+// is not part of the test gate.
 //
 // Is the outward population subset closed?  This is the go/no-go for copying
 // only the populations that flow outward through a face instead of all q.
@@ -95,7 +98,9 @@
 
 #include "freelb.h"
 #include "freelb.hh"
-#include "../../test_util.h"
+// The measurement still uses the test assertion helpers; it is not part of the
+// test gate.
+#include "../../tests/test_util.h"
 
 using T = FLOAT;
 
@@ -648,5 +653,5 @@ int main(int argc, char* argv[]) {
   // 2D: the configuration where the partial copy is recorded as consistent.
   runCase<D2Q9<T>>(64, 2, 2, 0, "2D", "D2Q9", strict);
 
-  return flbtest::summary("halo_subset");
+  return flbtest::summary("benchmarks/halo_subset");
 }

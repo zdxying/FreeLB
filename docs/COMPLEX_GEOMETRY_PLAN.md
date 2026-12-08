@@ -1,6 +1,6 @@
 # Complex-geometry support: branch plan
 
-Status: B0–B1b, B3, B4 (decision record in §2), B5 (memo recorded in §2), the B7a checkpoint identity and the patch binding are landed (2026-11-07); B6a–c and B7b remain deferred | Updated: 2026-11-10 | Target: split complex-geometry support into independently mergeable feature branches
+Status: B0–B1b, B3, B4 (decision record in §2), B5 (memo recorded in §2), the B7a checkpoint identity and the patch binding are landed (2026-11-07); B6a–c and B7b remain deferred | Updated: 2026-12-08 | Target: split complex-geometry support into independently mergeable feature branches
 
 > Exit condition: a complex-geometry case runs from a repository geometry file with measured fill ratio,
 > entity-bound boundary conditions, link-accurate walls, and an agreed memory budget; every non-spike
@@ -43,23 +43,25 @@ The fixture is measured by `tests/feature/geo_stl`; owned fill is owned active /
   `compact_mpi` (12 checks) and `plan_stamp` (5 checks) cover the compact and stale sequences.
 - **B1a**: `VoxelGeometry` plus its builder; `writeVoxelFlags` fills the field manager without a
   geometry-to-field include; `InitVoxelMap` derives the active map. On 27 x 27 x 36 the record has
-  Domain 24950, Solid 1294, band 3947, and 2724 patch cells. `voxel_entity` (20299 checks) and
-  `voxel_mask` (5 checks, 0 mismatches) cover the record and the mask equivalence.
+  Domain 24950, Solid 1294, band 3947, and 2724 patch cells. `feature/voxel_geometry`
+  (20303 checks, 0 mask mismatches) covers the record and the mask equivalence.
 - **B1b**: FLBGEO v1 is the geometry file; the round-trip is covered by `io/geometry_file`
   (105455 checks). casegen renders a `.geo` recipe from `[geometry.source.*]` and
   `tools/geometry_build` rebuilds the `.flbgeo`; the `casegen_geo_box3d` golden runs 100 steps.
 - **B3**: `FillAwareDecomposition` cuts a block only when its whole split subtree lowers the
   dense footprint (base box plus overlap halo); the table is geometry-derived and independent of
-  the rank count. `geo_bulk` goes from owned fill 0.406 (8 blocks) to 0.453 (16) and 0.511 (24);
-  `geo_thick` stays at 0.658 (8 blocks) because no cut lowers its footprint. The helical duct
-  reaches only 0.210 (h=0.5, 32 blocks) and 0.126 (h=1.0, 24 blocks), below the hard floors
+  the rank count. The `geo_bulk` fixture goes from owned fill 0.406 (8 blocks) to 0.453 (16) and
+  0.511 (24); the `geo_thick` fixture stays at 0.658 (8 blocks) because no cut lowers its
+  footprint. The helical duct reaches only 0.210 (h=0.5, 32 blocks) and 0.126 (h=1.0, 24
+  blocks), below the hard floors
   0.25/0.14. RCB on the same flag field is worse (0.074-0.081), so the thin limit is the dense
   AABB shape, not the cut order; B5 compared the storage layouts at this point. `block/decompose_coverage` (58 checks, serial and two
   ranks) requires one owner per active cell and a rank-identical layout.
   `BlockLayoutEntry`/`GetBlockLayout` record the table.
 - **B3 fixtures**: `geo_bulk` (32^3 domain, 24^3 solid) has raw fluid 0.578 and a one-block
   owned fill 0.482; `geo_thick` has two 4-cell plates with entities 2/3; `geo_thin` has two
-  1-cell plates with entities 2/3. All three go through `writeVoxelFlags` and `InitVoxelMap`.
+  1-cell plates with entities 2/3. All three are run by `feature/geo_fixtures` and go through
+  `writeVoxelFlags` and `InitVoxelMap`.
 - **Thin-gate merge pass (time-boxed)**: after the split, a greedy pass was tried that merges a
   flush pair only when the union's dense footprint shrinks.  On the helical duct it never fires:
   each split block is already trimmed to its active extent, so a union spans the void between the
@@ -95,8 +97,8 @@ The fixture is measured by `tests/feature/geo_stl`; owned fill is owned active /
   1.4-3.3x seam traffic; brick 8^3 is cheaper to communicate but loses fill on the bulk shell
   (0.66). Seam bytes/step is the first-layer `Comm`/`MPIComm` cell count times `q * sizeof(T)`;
   the all-layer communicator and the packed plan are excluded. The benchmark `thin` fixture is
-  the two-plate `geo_thin`, not the helical duct: the duct's owned fill is 0.210 against the
-  0.25 floor, a block-shape limit (B3) that a storage rewrite does not move. No storage
+  the two-plate `geo_thin` fixture, not the helical duct: the duct's owned fill is 0.210 against
+  the 0.25 floor, a block-shape limit (B3) that a storage rewrite does not move. No storage
   alternative was measured for process RSS, so the budget's RSS row stays open.
 
   Rejected: **active-slot as a drop-in** (a field-layout rewrite with no measured speed headroom
@@ -187,7 +189,7 @@ Only a same-block-table restart is promised, but any rank assignment of that tab
 | Branch | Scope | Depends on | Exit | Gate |
 | --- | --- | --- | --- | --- |
 | `feat/geo-observe` (B0) | fill ratio, active/allocated counts, effective MLUPS, peak RSS, synthetic STL fixture, safe opt-in compaction | — | fixture polarity/fill measured; fixture and compact-path tests pass | `make test-cpu`; `tools/check_headers.sh`; landed |
-| `feat/voxel-entity` (B1a) | in-memory geometry, builder, entities, materials, boundary patches, surface band | B0 | two entities/materials coexist; patches select cells; 2D keeps the existing path | `make test-cpu`; `feature/voxel_entity`, `feature/voxel_mask`; landed |
+| `feat/voxel-entity` (B1a) | in-memory geometry, builder, entities, materials, boundary patches, surface band | B0 | two entities/materials coexist; patches select cells; 2D keeps the existing path | `make test-cpu`; `feature/voxel_geometry`; landed |
 | `feat/voxel-io` (B1b) | FLBGEO read/write, casegen spec, `tools/geometry_build`, golden case; example migration landed in `examples/cavity3d` | B1a | file round-trip; one case driven from the file | `make test-casegen`; `make test-cpu`; landed |
 | `feat/active-index` (B2a) | owned/active counts, inverse map, owned metrics, derived-state invalidation | B0 | owned/active metrics and pointer-table invalidation covered by tests | `make test-cpu`; `feature/brick_seam`; landed |
 | `feat/active-comm` (B2b) | joint shared pair mask, per-plan generation stamp, `InitVoxelMap` invalidation, 2-rank compact smoke test | B2a | plan stamp aborts on mismatch; shared pairs require both endpoints active; compact MPI test passes | block MPI suite; `tests/block/compact_mpi`; `tests/block/plan_stamp`; landed |
@@ -279,8 +281,8 @@ at this size.
 | Blocks, one-rank fixture | 22 / 11 | 16–24 / 8–16 per rank | ≤ 32; ≥ 4 for MPI | 32 / 24 — cap respected, thin target not met; bulk 16 / 24 |
 
 The allocated-cell ranges are the owned-fill targets expressed against the current allocation; the
-hard limit is the fill floor. Uniform baseline (one rank, 32^3, h=1, overlap 1): `geo_bulk` at
-8/16/27/64 blocks has owned fill 0.406/0.365/0.345/0.296; `geo_thick` has
+hard limit is the fill floor. Uniform baseline (one rank, 32^3, h=1, overlap 1): the `geo_bulk`
+fixture at 8/16/27/64 blocks has owned fill 0.406/0.365/0.345/0.296; the `geo_thick` fixture has
 0.658/0.593/0.560/0.480. B3's split reaches 0.453 at 16 blocks and 0.511 at 24 against the
 8-block 0.406, so the bulk target is met; `geo_thick` stays at 0.658 because no cut lowers its
 footprint. The thin duct stays at 0.210/0.126, and RCB on the same flag field is worse
@@ -290,8 +292,8 @@ the thin limit is still the block shape, not the field layout. Peak RSS is the `
 value (9.66 MB); it is not a B3 storage result and B5 did not measure an alternative.
 
 - CUDA scope and whether GPU complex geometry is required with the CPU feature.
-- Thin-wall fixture: `tests/feature/geo_thin` (two 1-cell plates) is now tracked; bulk/thick and
-  multi-entity remain in `tests/feature/geo_bulk` and `tests/feature/geo_thick`.
+- Thin-wall fixture: `tests/feature/geo_fixtures` runs the two 1-cell plates together with the
+  bulk (32^3 domain, 24^3 solid) and thick (two 4-cell plates) fixtures.
 - B3 implements a split pass with a four-level subtree lookahead. A merge pass was not needed for
   bulk/thick; B5 did not choose a storage change, so merge stays a B3 follow-up only if the thin
   gate is reopened.
