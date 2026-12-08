@@ -318,6 +318,20 @@ __global__ void CuDevApplyCellDynamicsKernel(
   cell.flush();
 }
 
+// One fused launch for every same-rank halo link.  The table is built per
+// geometry generation and invalidated on a block rebuild.
+template <typename T, typename LatSet, typename TypePack, typename Pair>
+__global__ void CuDevCopyHaloPairKernel(const Pair* pairs, std::size_t pairCount) {
+  const std::size_t total = pairCount * LatSet::q;
+  std::size_t idx = blockIdx.x * blockDim.x + threadIdx.x;
+  if (idx >= total) return;
+  const unsigned int d = static_cast<unsigned int>(idx / pairCount);
+  const std::size_t p = idx % pairCount;
+  cudev::Cell<T, LatSet, TypePack> srcCell(pairs[p].srcCell, pairs[p].src);
+  cudev::Cell<T, LatSet, TypePack> dstCell(pairs[p].dstCell, pairs[p].dst);
+  dstCell[d] = srcCell[d];
+}
+
 #endif
 
 // block lattice manager
@@ -335,9 +349,27 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
 
   using GenericRho = typename GetGenericRhoType<T, FIELDS>::type;
 
+#ifdef __CUDACC__
+  struct DevHaloPair {
+    typename BLOCKLATTICE::cudev_BlockLattice* src;
+    typename BLOCKLATTICE::cudev_BlockLattice* dst;
+    std::size_t srcCell;
+    std::size_t dstCell;
+  };
+#endif
+
  private:
   std::vector<BlockLattice<T, LatSet, ALLFIELDS>> BlockLats;
   AbstractConverter<T>& Conv;
+
+#ifdef __CUDACC__
+  DevHaloPair* _devHaloPairs = nullptr;
+  std::size_t _devHaloPairCount = 0;
+  std::uint64_t _devHaloGeneration = 0;
+  bool _devHaloValid = false;
+  void InvalidateDeviceHalo();
+  void EnsureDeviceHalo();
+#endif
 
   using buffer_type = ::buffer_type<T>;
 
@@ -399,6 +431,9 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
                       AbstractConverter<T>& conv, FIELDPTRTYPES*... fieldptrs);
 
   void Init();
+#ifdef __CUDACC__
+  ~BlockLatticeManager() { InvalidateDeviceHalo(); }
+#endif
   template <typename... InitValues>
   void Init(BlockGeometryHelper<T, LatSet::d>& GeoHelper,
             const std::tuple<InitValues...>& initvalues);
@@ -502,6 +537,19 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
 
   template <typename CELLDYNAMICS, typename CELLTYPE>
   void CuDevApplyCellDynamics();
+
+  // Host-staged reference: full POP through the host exchange.  Not a
+  // performance path.
+  template <typename CELLDYNAMICS, typename CELLTYPE, typename FieldType>
+  void CuDevHostStagedStep(BlockFieldManager<FieldType, T, LatSet::d>& BFM);
+
+  // Same-rank multi-block: all local blocks collide/stream, then one fused
+  // halo launch.  Additive to the single-block entry points.
+  template <typename CELLDYNAMICS, typename CELLTYPE, typename FieldType>
+  void CuDevMultiBlockStep(BlockFieldManager<FieldType, T, LatSet::d>& BFM);
+
+  // Build (if stale) and run the fused halo only.
+  void CuDevLocalFullCommunicate();
 
 #endif
 

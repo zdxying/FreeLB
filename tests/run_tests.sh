@@ -84,6 +84,10 @@ for i in "${!DIRS[@]}"; do
   RANKS[$i]="$(sed -n 's/^MPI_RANKS[[:space:]]*=[[:space:]]*//p' "$d/Makefile" | head -1 | tr -d '[:space:]')"
   is_cuda=0; grep -qE '^CXXC[[:space:]]*:?=[[:space:]]*nvcc' "$d/Makefile" && is_cuda=1
   is_mpi=0;  grep -qE '^CXXC[[:space:]]*:?=[[:space:]]*mpic\+\+' "$d/Makefile" && is_mpi=1
+  # A CUDA target may get MPI flags from mpic++; detect the switch too.
+  if [ "$is_mpi" = 0 ] && grep -qE '^[[:space:]]*FLAGS[[:space:]]*\+?=.*-DMPI_ENABLED' "$d/Makefile"; then
+    is_mpi=1
+  fi
   if [ -z "${TARGETS[$i]}" ]; then
     KIND[$i]=bad
   elif [ "$is_cuda" = 1 ] && { [ "$NO_CUDA" = 1 ] || ! have nvcc; }; then

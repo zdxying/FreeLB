@@ -760,6 +760,9 @@ BlockLatticeManager<T, LatSet, TypePack>::BlockLatticeManager(
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::Init() {
+#ifdef __CUDACC__
+  InvalidateDeviceHalo();
+#endif
   BlockLats.clear();
 #ifdef MPI_ENABLED
   // The coalesced-communication plans refer to blocks and communicators that
@@ -806,6 +809,9 @@ void BlockLatticeManager<T, LatSet, TypePack>::Init(
         // field.NonFieldInit(initvalues.template get<int_const.value>());
       }
     });
+#ifdef __CUDACC__
+  InvalidateDeviceHalo();
+#endif
   BlockLats.clear();
 #ifdef MPI_ENABLED
   // Same as the other overload: every depth, not just the unfiltered plan.
@@ -1053,6 +1059,107 @@ void BlockLatticeManager<T, LatSet, TypePack>::CuDevApplyCellDynamics(){
   // for (std::size_t i = 0; i < BlockLats.size(); ++i) {
   //   BlockLats[i].template CuDevApplyCellDynamics<CELLDYNAMICS, CELLTYPE>();
   // }
+}
+
+// Host-staged reference: only POP crosses the device boundary; rotation state
+// travels with copyToHost()/copyToDevice().
+template <typename T, typename LatSet, typename TypePack>
+template <typename CELLDYNAMICS, typename CELLTYPE, typename FieldType>
+void BlockLatticeManager<T, LatSet, TypePack>::CuDevHostStagedStep(
+  BlockFieldManager<FieldType, T, LatSet::d>& BFM) {
+  if (BFM.getBlockFields().size() != BlockLats.size()) {
+    std::cerr << "[cuda] CuDevHostStagedStep: field manager has "
+              << BFM.getBlockFields().size() << " blocks, lattice has "
+              << BlockLats.size() << std::endl;
+    std::exit(1);
+  }
+  for (std::size_t i = 0; i < BlockLats.size(); ++i) {
+    BlockLats[i].template CuDevApplyCellDynamics<CELLDYNAMICS, CELLTYPE>(
+      BFM.getBlockField(static_cast<int>(i)).getField(0));
+    BlockLats[i].CuDevStream();
+  }
+  cudaError_t sync = cudaDeviceSynchronize();
+  if (sync != cudaSuccess) {
+    std::cerr << "[cuda] CuDevHostStagedStep: " << cudaGetErrorString(sync)
+              << std::endl;
+    std::exit(1);
+  }
+  for (auto& blocklat : BlockLats) {
+    blocklat.template getField<POP<T, LatSet::q>>().copyToHost();
+  }
+  NormalFullCommunicate();
+  for (auto& blocklat : BlockLats) {
+    blocklat.template getField<POP<T, LatSet::q>>().copyToDevice();
+  }
+}
+
+template <typename T, typename LatSet, typename TypePack>
+void BlockLatticeManager<T, LatSet, TypePack>::InvalidateDeviceHalo() {
+  if (_devHaloPairs) cuda_free(_devHaloPairs);
+  _devHaloPairs = nullptr;
+  _devHaloPairCount = 0;
+  _devHaloGeneration = 0;
+  _devHaloValid = false;
+}
+
+template <typename T, typename LatSet, typename TypePack>
+void BlockLatticeManager<T, LatSet, TypePack>::EnsureDeviceHalo() {
+  const std::uint64_t generation = this->BlockGeo.getGeometryGeneration();
+  if (_devHaloValid && _devHaloGeneration == generation) return;
+  InvalidateDeviceHalo();
+
+  std::vector<DevHaloPair> pairs;
+  for (std::size_t bi = 0; bi < BlockLats.size(); ++bi) {
+    BlockLattice<T, LatSet, ALLFIELDS>& bl = BlockLats[bi];
+    for (const SharedComm& comm : bl.getBlock().getCommunicator().Comm.Comms) {
+      const std::size_t srcIdx = this->BlockGeo.findBlockIndex(comm.SendBlockId);
+      typename BLOCKLATTICE::cudev_BlockLattice* src = BlockLats[srcIdx].get_devObj();
+      typename BLOCKLATTICE::cudev_BlockLattice* dst = bl.get_devObj();
+      const std::size_t pairCount = comm.SendRecvCells.size() / 2;
+      for (std::size_t i = 0; i < pairCount; ++i) {
+        pairs.push_back(DevHaloPair{src, dst, comm.SendRecvCells[2 * i],
+                                    comm.SendRecvCells[2 * i + 1]});
+      }
+    }
+  }
+  _devHaloPairCount = pairs.size();
+  if (_devHaloPairCount) {
+    _devHaloPairs = cuda_malloc<DevHaloPair>(_devHaloPairCount);
+    host_to_device(_devHaloPairs, pairs.data(), _devHaloPairCount);
+  }
+  _devHaloGeneration = generation;
+  _devHaloValid = true;
+}
+
+template <typename T, typename LatSet, typename TypePack>
+void BlockLatticeManager<T, LatSet, TypePack>::CuDevLocalFullCommunicate() {
+  EnsureDeviceHalo();
+  if (_devHaloPairCount == 0) return;
+  const std::size_t total = _devHaloPairCount * LatSet::q;
+  const unsigned int threads = 128;
+  const unsigned int blocks =
+    static_cast<unsigned int>((total + threads - 1) / threads);
+  CuDevCopyHaloPairKernel<T, LatSet, typename BLOCKLATTICE::cudev_TypePack>
+    <<<blocks, threads>>>(_devHaloPairs, _devHaloPairCount);
+}
+
+template <typename T, typename LatSet, typename TypePack>
+template <typename CELLDYNAMICS, typename CELLTYPE, typename FieldType>
+void BlockLatticeManager<T, LatSet, TypePack>::CuDevMultiBlockStep(
+  BlockFieldManager<FieldType, T, LatSet::d>& BFM) {
+  if (BFM.getBlockFields().size() != BlockLats.size()) {
+    std::cerr << "[cuda] CuDevMultiBlockStep: field manager has "
+              << BFM.getBlockFields().size() << " blocks, lattice has "
+              << BlockLats.size() << std::endl;
+    std::exit(1);
+  }
+  if (BlockLats.empty()) return;
+  for (std::size_t i = 0; i < BlockLats.size(); ++i) {
+    BlockLats[i].template CuDevApplyCellDynamics<CELLDYNAMICS, CELLTYPE>(
+      BFM.getBlockField(static_cast<int>(i)).getField(0));
+    BlockLats[i].CuDevStream();
+  }
+  CuDevLocalFullCommunicate();
 }
 
 #endif

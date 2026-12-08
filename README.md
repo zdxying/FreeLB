@@ -47,7 +47,9 @@ The legacy PopLattice path is not wrapped and is frozen; `examples/legacy/*` inc
 Every header compiles on its own except the single baseline entry in `tools/check_headers.sh` (`utils/cuda_device.h` needs `nvcc`); the host and MPI sweeps each report 104 headers with only that failure, and the script exits 0. File-by-file module map: `docs/ARCHITECTURE.md` §3.
 
 
-OpenMP and MPI is enabled through the code. Cuda for multi-block structure is not supported for now
+OpenMP and MPI are enabled through the code. The CUDA path supports one block per process through
+the legacy entry points; `BlockLatticeManager::CuDevMultiBlockStep` adds same-rank multi-block
+(2/4 blocks) with a fused halo. Multi-rank and multi-GPU block exchange are not supported.
 
 If you have any suggestions, please contact the author by email: ymmanyuan@outlook.com
 
