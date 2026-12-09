@@ -74,6 +74,9 @@ int main() {
   ValuePack initValues(BaseConv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
   BlockLatticeManager<T, LatSet, FIELDS> NSLattice(Geo, initValues, BaseConv);
 
+  CHECK_EQ(Geo.getOwnedCellNum(), Geo.getBaseCellNum());
+  CHECK(Geo.getOwnedCellNum() < Geo.getTotalCellNum());
+
   // --- thin plate: one plane in the extended block -------------------------
   resetFlags();
   std::size_t expected = 0;
@@ -92,6 +95,8 @@ int main() {
   CHECK_EQ(Geo.getTotalActiveCellNum(FlagFM, VoidFlag), expected);
   CHECK_EQ(Geo.getTotalOwnedCellNum(FlagFM, VoidFlag), std::size_t(Ny * Nz));
   CHECK_EQ(block.getVoxelMap().getOwnedNum(), std::size_t(Ny * Nz));
+  CHECK_EQ(Geo.getOwnedCellNum(), Geo.getTotalOwnedCellNum(FlagFM, VoidFlag));
+  CHECK(Geo.getOwnedCellNum() < Geo.getBaseCellNum());
   CHECK_NEAR(Geo.getFillRatio(FlagFM, VoidFlag),
              static_cast<double>(expected) / static_cast<double>(allocated), 1e-12);
   CHECK_NEAR(Geo.getOwnedFillRatio(FlagFM, VoidFlag),
@@ -159,6 +164,8 @@ int main() {
   CHECK_EQ(block.getVoxNum(), allocated);
   CHECK_EQ(block.getVoxelMap().getOwnedNum(), std::size_t(Nx * Ny * Nz));
   CHECK_EQ(Geo.getTotalOwnedCellNum(FlagFM, VoidFlag), std::size_t(Nx * Ny * Nz));
+  CHECK_EQ(Geo.getOwnedCellNum(), Geo.getBaseCellNum());
+  CHECK(Geo.getOwnedCellNum() < Geo.getTotalCellNum());
   CHECK_NEAR(Geo.getFillRatio(FlagFM, VoidFlag), 1., 1e-12);
   CHECK_NEAR(Geo.getOwnedFillRatio(FlagFM, VoidFlag),
              static_cast<double>(Nx * Ny * Nz) / static_cast<double>(allocated), 1e-12);
@@ -180,11 +187,13 @@ int main() {
       ++expected2;
     }
   }
+  CHECK_EQ(Geo2.getOwnedCellNum(), Geo2.getBaseCellNum());
   Geo2.InitVoxelMap(FlagFM2);
   CHECK_EQ(block2.getVoxNum(), expected2);
   CHECK_EQ(Geo2.getTotalActiveCellNum(FlagFM2, VoidFlag), expected2);
   CHECK_EQ(block2.getVoxelMap().getOwnedNum(), std::size_t(8));
   CHECK_EQ(Geo2.getTotalOwnedCellNum(FlagFM2, VoidFlag), std::size_t(8));
+  CHECK_EQ(Geo2.getOwnedCellNum(), std::size_t(8));
   CHECK_NEAR(Geo2.getFillRatio(FlagFM2, VoidFlag),
              static_cast<double>(expected2) / static_cast<double>(block2.getN()), 1e-12);
   CHECK_NEAR(Geo2.getOwnedFillRatio(FlagFM2, VoidFlag),

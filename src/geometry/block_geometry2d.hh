@@ -497,6 +497,25 @@ std::size_t BlockGeometry2D<T>::getBaseCellNum() const {
 }
 
 template <typename T>
+std::size_t BlockGeometry2D<T>::getOwnedCellNum() const {
+  std::size_t sum{};
+  for (const Block2D<T> &block : _Blocks) {
+#ifdef _VOX_ENABLED
+    const VoxelMap &map = block.getVoxelMap();
+    if (map.isInitialized()) {
+      sum += map.getOwnedNum();
+      continue;
+    }
+#endif
+    sum += block.getBaseBlock().getN();
+  }
+#ifdef MPI_ENABLED
+  mpi().reduceAndBcast(sum, MPI_SUM);
+#endif
+  return sum;
+}
+
+template <typename T>
 void BlockGeometry2D<T>::DivideBlocks(int blocknum, int blockXNum, int blockYNum) {
   _BlockAABBs.clear();
   _BlockAABBs.reserve(blocknum);

@@ -248,7 +248,7 @@ int main() {
 
   NCWriter.Write(MainLoopTimer());
   Printer::Print_BigBanner(std::string("Calculation Complete!"));
-  MainLoopTimer.Print_MainLoopPerformance(Ni * Nj);
+  MainLoopTimer.Print_MainLoopPerformance(Ni * Nj, Ni * Nj);
 
   return 0;
 }

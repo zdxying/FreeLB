@@ -205,7 +205,7 @@ int main(int argc, char* argv[]) {
       NSLattice.getBlockLat(0).getField<RHO<T>>().copyToHost();
       NSLattice.getBlockLat(0).getField<VELOCITY<T, LatSet::d>>().copyToHost();
       res = NSLattice.getToleranceU(-1);
-      OutputTimer.Print_InnerLoopPerformance(Geo.getTotalCellNum(), OutputStep);
+      OutputTimer.Print_InnerLoopPerformance(Geo.getOwnedCellNum(), OutputStep);
       Printer::Print_Res<T>(res);
       Printer::Endl();
       NSWriter.WriteBinary(MainLoopTimer());
@@ -235,7 +235,7 @@ int main(int argc, char* argv[]) {
   xcore::MemoryPool::getInstance().print_status();
 #endif
   Printer::Print_BigBanner(std::string("Calculation Complete!"));
-  MainLoopTimer.Print_MainLoopPerformance(Geo.getTotalCellNum());
+  MainLoopTimer.Print_MainLoopPerformance(Geo.getOwnedCellNum(), Geo.getTotalCellNum());
   Printer::Print("Total PhysTime", BaseConv.getPhysTime(MainLoopTimer()));
   Printer::Endl();
 

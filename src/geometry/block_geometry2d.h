@@ -197,6 +197,8 @@ class BlockGeometry2D : public BasicBlock<T, 2> {
   std::size_t getTotalCellNum() const;
   // get total number of cells, overlapped cells not included
   std::size_t getBaseCellNum() const;
+  // ghost cells excluded; void cells too once a voxel map is active
+  std::size_t getOwnedCellNum() const;
 
   // first divide blockgeometry into blocks, stored in _BlockAABBs
   void DivideBlocks(int blocknum, int blockXNum = 0, int blockYNum = 0);

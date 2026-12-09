@@ -300,7 +300,7 @@ int main() {
   }
   NCWriter.Write(MainLoopTimer());
   Printer::Print_BigBanner(std::string("Calculation Complete!"));
-  MainLoopTimer.Print_MainLoopPerformance(Ni * Nj);
+  MainLoopTimer.Print_MainLoopPerformance(Ni * Nj, Ni * Nj);
   Printer::Print("Total PhysTime", BaseConv.getPhysTime(MainLoopTimer()));
   Printer::Endl();
   return 0;

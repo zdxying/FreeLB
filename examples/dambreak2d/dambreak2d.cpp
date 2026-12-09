@@ -276,7 +276,7 @@ int main(int argc, char* argv[]) {
     olbfs::FreeSurfaceApply<NSBlockLatMan>::Apply(NSLattice, MainLoopTimer());
 
     if (MainLoopTimer() % OutputStep == 0) {
-      OutputTimer.Print_InnerLoopPerformance(Geo.getTotalCellNum(), OutputStep);
+      OutputTimer.Print_InnerLoopPerformance(Geo.getOwnedCellNum(), OutputStep);
       Printer::Print("Average Rho", RhoStat.getAverage());
       Printer::Print("Average Mass", MassStat.getAverage());
       Printer::Print("Max Mass", MassStat.getMax());
@@ -287,7 +287,7 @@ int main(int argc, char* argv[]) {
   }
 
   Printer::Print_BigBanner(std::string("Calculation Complete!"));
-  MainLoopTimer.Print_MainLoopPerformance(Geo.getTotalCellNum());
+  MainLoopTimer.Print_MainLoopPerformance(Geo.getOwnedCellNum(), Geo.getTotalCellNum());
 
   return 0;
 }

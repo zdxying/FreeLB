@@ -296,7 +296,7 @@ int main(int argc, char* argv[]) {
     olbfs::FreeSurfaceApply<BlockLatticeManager<T, LatSet, ALLFIELDS>>::Apply(NSLattice);
 
     if (MainLoopTimer() % OutputStep == 0) {
-      OutputTimer.Print_InnerLoopPerformance(Geo.getTotalCellNum(), OutputStep);
+      OutputTimer.Print_InnerLoopPerformance(Geo.getOwnedCellNum(), OutputStep);
 
       // shear rate
       NSLattice.ApplyCellDynamics<shearRateTaskSelector>(NSLattice.getField<olbfs::STATE>());
@@ -326,7 +326,7 @@ int main(int argc, char* argv[]) {
   }
 
   Printer::Print_BigBanner(std::string("Calculation Complete!"));
-  MainLoopTimer.Print_MainLoopPerformance(Geo.getTotalCellNum());
+  MainLoopTimer.Print_MainLoopPerformance(Geo.getOwnedCellNum(), Geo.getTotalCellNum());
 
   return 0;
 }

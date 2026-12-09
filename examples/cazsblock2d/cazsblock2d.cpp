@@ -393,7 +393,7 @@ int main(int argc, char* argv[]) {
 
   //   if (MainLoopTimer() % OutputStep == 0) {
   //     res = NSLattice.getToleranceU(-1);
-  //     OutputTimer.Print_InnerLoopPerformance(Geo.getTotalCellNum(), OutputStep);
+  //     OutputTimer.Print_InnerLoopPerformance(Geo.getOwnedCellNum(), OutputStep);
   //     Printer::Print_Res<T>(res);
   //     Printer::Endl();
   //   }
@@ -444,7 +444,7 @@ int main(int argc, char* argv[]) {
       SOLattice.getField<CONC<T>>().Communicate();
       CA.Communicate();
 
-      OutputTimer.Print_InnerLoopPerformance(Geo.getTotalCellNum(), OutputStep);
+      OutputTimer.Print_InnerLoopPerformance(Geo.getOwnedCellNum(), OutputStep);
       Printer::Print<std::size_t>("Interface", CA.getInterfaceNum());
       Printer::Print<T>("Solid%", T(CA.getSolidCount()) * 100 / Geo.getTotalCellNum());
       Printer::Endl();
@@ -454,7 +454,7 @@ int main(int argc, char* argv[]) {
 
   MainWriter.WriteBinary(MainLoopTimer());
   Printer::Print_BigBanner(std::string("Calculation Complete!"));
-  MainLoopTimer.Print_MainLoopPerformance(Geo.getTotalCellNum());
+  MainLoopTimer.Print_MainLoopPerformance(Geo.getOwnedCellNum(), Geo.getTotalCellNum());
   Printer::Print("Total PhysTime", BaseConv.getPhysTime(MainLoopTimer()));
   Printer::Endl();
   return 0;

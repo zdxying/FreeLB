@@ -1537,7 +1537,7 @@ def _render_cpp(spec: CaseSpec) -> str:
         lines.append("      NSLattice.ApplyCellDynamics<TaskSelectorRhoU>(FlagFM);")
     lines.append("      res = NSLattice.getToleranceU(-1);")
     lines.append(
-        "      OutputTimer.Print_InnerLoopPerformance(Geo.getTotalCellNum(), OutputStep);"
+        "      OutputTimer.Print_InnerLoopPerformance(Geo.getOwnedCellNum(), OutputStep);"
     )
     lines.append("      Printer::Print_Res<T>(res);")
     lines.append("      Printer::Endl();")
@@ -1581,7 +1581,10 @@ def _render_cpp(spec: CaseSpec) -> str:
     lines.append("  xcore::MemoryPool::getInstance().print_status();")
     lines.append("#endif")
     lines.append('  Printer::Print_BigBanner(std::string("Calculation Complete!"));')
-    lines.append("  MainLoopTimer.Print_MainLoopPerformance(Geo.getTotalCellNum());")
+    lines.append(
+        "  MainLoopTimer.Print_MainLoopPerformance(Geo.getOwnedCellNum(), "
+        "Geo.getTotalCellNum());"
+    )
     lines.append('  Printer::Print("Total PhysTime", BaseConv.getPhysTime(MainLoopTimer()));')
     lines.append("  Printer::Endl();")
     lines.append("")

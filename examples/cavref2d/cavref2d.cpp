@@ -231,7 +231,7 @@ int main(int argc, char* argv[]) {
     }
   }
   Printer::Print_BigBanner(std::string("Calculation Complete!"));
-  MainLoopTimer.Print_MainLoopPerformance(GeoHelper.getTotalBaseCellNum());
+  MainLoopTimer.Print_MainLoopPerformance(GeoHelper.getTotalBaseCellNum(), GeoHelper.getTotalBaseCellNum());
   Printer::Print("Total PhysTime", BaseConv.getPhysTime(MainLoopTimer()));
   Printer::Endl();
 

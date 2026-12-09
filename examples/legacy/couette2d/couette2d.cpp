@@ -206,7 +206,7 @@ int main() {
   }
   NSWriter.Write(MainLoopTimer());
   Printer::Print_BigBanner(std::string("Calculation Complete!"));
-  MainLoopTimer.Print_MainLoopPerformance(NSLattice.getN());
+  MainLoopTimer.Print_MainLoopPerformance(NSLattice.getN(), NSLattice.getN());
 
   return 0;
 }
