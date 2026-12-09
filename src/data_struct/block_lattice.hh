@@ -1523,6 +1523,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
   #else
 
   ApplyCellDynamics<CELLDYNAMICS, FieldType>(BFM);
+  normalCommunicateOverlapped<Mode>(static_cast<std::size_t>(this->getMaxLevel()));
 
   #endif
 
