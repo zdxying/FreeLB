@@ -13,16 +13,14 @@ tell you: the process (§1, §5), what fails silently, what must pass.
 - Author: what to build, the acceptance criterion, the trade-offs. Agent: plan,
   code and evidence (quote real command output). Before a non-trivial edit, state
   the plan in at most five lines: which files change, which §3 row you will run.
-- Change what the task needs and nothing else: no drive-by refactors, no
-  reformatting, no renaming sprees. A genuinely needed abstraction is fine —
-  justify it in the plan. Every line of the diff should be explainable by the
-  task; if you cannot say which requirement it serves, revert it.
+- Change what the task needs and nothing else: no drive-by refactors or renaming
+  sprees. A needed abstraction is fine if justified in the plan; every diff line
+  must serve the task, so revert what you cannot trace to a requirement.
 - When asked why something fails, find the cause before naming it; a familiar
   error can have a different cause. Separate confirmed from hypothesis, and fix
   it only if asked.
 - Say what you could not verify. "Not tested" is fine; "should work" is not.
-- Code, comments and commit messages in English; answer the author in the
-  language of the question. Documentation is written in English.
+- Code, comments, commit messages and docs in English; answer in the author's language.
 - Done means: exercised by a real run (not just compiled), the §3 row run, new
   behaviour covered by a test or checksum, comments updated, stale docs reported.
 - If this file or a doc disagrees with the code, the code wins for local style;
@@ -54,8 +52,7 @@ branch on `Thread_Num`). Comments explain *why*; new modules get their own names
   *every* depth, else stale block indices are read (silent corruption, not a crash).
   Rebuild rule: `docs/ARCHITECTURE.md` §2.
 - Send buffers must outlive `MPI_Waitall`; the plan owns them for that reason.
-- `MPI_ENABLED` must pair with `mpic++`, not `g++`. `MPI_RANK(x)` expands to an
-  early `return` (void only); use `IF_MPI_RANK` in `main` (`utils/mpi_macros.h:46`).
+- `MPI_RANK(x)` expands to an early `return` (void only); use `IF_MPI_RANK` in `main` (`utils/mpi_macros.h:46`).
 
 **CUDA**
 - `copyToDevice()` does not push container rotation state: after `normalize()`
@@ -78,7 +75,7 @@ is the verdict. Categories: `block`, `cuda`, `feature`, `io`, `regression`.
 | --- | --- |
 | `docs/`, `README.md` | no regression run; make sure commands and links resolve |
 | one example, test, or local fix | that target builds and runs |
-| `src/` (not CUDA/MPI/IO) | `make test-cpu`, or `make test` with a GPU; quote the summary line, never a fixed count |
+| `src/` (not CUDA/MPI/IO) | `make test-cpu`, or `make test` with a GPU; quote the summary line in the reply, never a fixed count |
 | `src/parallel`, MPI paths | above + `block/plain_comm_mpi`, `block/refblock`, `block/amr_comm`, `block/comm_index`, `block/checkpoint_decomp`, `feature/hidden_comm`, `block/normal_comm_correctness` |
 | numerics, boundaries, equilibrium | above + `regression/cavity2d`, checksum change explained |
 | `InitComm()` / `SharedComm` cell lists | above + `block/normal_comm_correctness --strict`; red by construction — record the count; defect: `docs/INTP_COMM_OVERFLOW_BUG.md` |
@@ -108,10 +105,8 @@ silently.
 - **Architecture, not implementation**: the invariant, the boundary, the reason. Mechanism
   lives in the code. A paragraph that needs the source
   to parse is implementation detail — keep the pointer.
-- **Docs are for humans**: readability is the first requirement; being parseable by an agent
-  is not.
-- **References go one way**: docs point to code (file, symbol, test); code comments never
-  point to `docs/`. A comment carries its own reason.
+- **Docs are for humans**: readability is the first requirement, not agent parseability.
+- **References go one way**: docs point to code (file, symbol, test); code comments never point to `docs/`.
 - `docs/ARCHITECTURE.md` — the present: layering, data model, module map, build, CUDA
   mirror. It must stay faithful to the architecture.
 - `docs/<TOPIC>_PLAN.md` (or `docs/<TOPIC>_RECORD.md` for a closed decision) — a decision:
@@ -125,14 +120,17 @@ silently.
 - README is user-facing, not a changelog; fix a claim your change invalidates in the same
   commit. No new `*.md` for a one-off task.
 
-Commit: `[type] area: imperative summary` (lowercase, no trailing period), then
-bullets of why/what/how, then `Verified: <command> (<counts>)`. `type` follows the
-log (feat, fix, perf, refactor, test, bench, docs, build, tools); English, no AI
-trailer, subject under 60 characters. Longer reasoning goes in the linked PLAN doc.
+Commit: `[type] area: imperative summary`, lowercase, no period, under 60 characters;
+then say why and what changed — one line, a short paragraph or bullets, whichever
+fits; mention what remains open only if something does. Types: feat, fix, perf,
+refactor, test, bench, docs, build, tools; no AI trailer. A change with no
+behaviour effect may be a bare subject; longer reasoning goes in the linked PLAN doc.
 
-**This file's own rule**: a line earns its place only if ignoring it produces a
-silent wrong result or an unmet gate; mechanism and narrative belong in the doc
-it points to. Keep under 150 lines — when it grows, delete before adding.
+**This file's own rule**: a line earns its place only if ignoring it changes
+behaviour — a silent wrong result, an unmet gate, or a format the log depends
+on; templates and commands are the densest form. Target 150 lines, hard ceiling
+160: above 150, only new gate rows, commands or silent-failure invariants may
+add lines; prune narrative first.
 
 ## 6. Ask the author first
 
