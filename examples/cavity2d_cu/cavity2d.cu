@@ -225,11 +225,9 @@ int main() {
   while (MainLoopTimer() < MaxStep && res > tol) {
 
     // NSLattice.ApplyCellDynamics<NSTask>(FlagFM);
-    NSLattice.CuDevApplyCellDynamics<NSTask, CELL>(FlagFM);
+    NSLattice.CuDevMultiBlockStep<NSTask, CELL>(FlagFM);
     // NSLattice.CuDevApplyCellDynamics<collision::BGK<moment::rhoU<CELL>, equilibrium::SecondOrder<CELL>>>();
     
-    // NSLattice.Stream();
-    NSLattice.CuDevStream();
     // BM.Apply(MainLoopTimer());
 
     // NSLattice.Communicate(MainLoopTimer());

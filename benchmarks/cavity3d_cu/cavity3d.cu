@@ -272,12 +272,10 @@ int main(int argc, char** argv) {
   for(int i = 0; i < 10; ++i){
     // NSLattice.ApplyCellDynamics<NSTask>(FlagFM);
     if (g_UseRegCell) {
-      NSLattice.CuDevApplyCellDynamics<NSRegTask, RegCELL>(FlagFM);
+      NSLattice.CuDevMultiBlockStep<NSRegTask, RegCELL>(FlagFM);
     } else {
-      NSLattice.CuDevApplyCellDynamics<NSTask, CELL>(FlagFM);
+      NSLattice.CuDevMultiBlockStep<NSTask, CELL>(FlagFM);
     }
-    // NSLattice.Stream();
-    NSLattice.CuDevStream();
   }
   cudaDeviceSynchronize();
   MainLoopTimer.START_TIMER();
@@ -285,12 +283,10 @@ int main(int argc, char** argv) {
 
     // NSLattice.ApplyCellDynamics<NSTask>(FlagFM);
     if (g_UseRegCell) {
-      NSLattice.CuDevApplyCellDynamics<NSRegTask, RegCELL>(FlagFM);
+      NSLattice.CuDevMultiBlockStep<NSRegTask, RegCELL>(FlagFM);
     } else {
-      NSLattice.CuDevApplyCellDynamics<NSTask, CELL>(FlagFM);
+      NSLattice.CuDevMultiBlockStep<NSTask, CELL>(FlagFM);
     }
-    // NSLattice.Stream();
-    NSLattice.CuDevStream();
     // BM.Apply(MainLoopTimer());
     // NSLattice.Communicate(MainLoopTimer());
 
@@ -331,7 +327,10 @@ int main(int argc, char** argv) {
 
   // macroscopic fields: compute rho/u from pops on device, pull velocity
   // back, and dump the full u vector for CPU/GPU profile comparison
-  NSLattice.CuDevApplyCellDynamics<TaskSelectorRhoU, CELL>(FlagFM);
+  for (int b = 0; b < Geo.getBlockNum(); ++b) {
+    NSLattice.getBlockLat(b).template CuDevApplyCellDynamics<TaskSelectorRhoU, CELL>(
+      FlagFM.getBlockField(b).getField(0));
+  }
   cudaDeviceSynchronize();
   NSLattice.getBlockLat(0).getField<VELOCITY<T, LatSet::d>>().copyToHost();
   {
