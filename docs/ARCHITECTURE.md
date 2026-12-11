@@ -303,8 +303,9 @@ them is the remaining step. `CuDevHostStagedStep` remains the host-staged refere
 `refreshDeviceObject()` rule is `AGENTS.md` §2 (CUDA); the stale `start[]` cached in
 `cudev::CyclicArray` is why.
 
-`check_cuda_status()` covers memcpy/malloc, **not kernel launches**; the launch/status rule
-is `AGENTS.md` §2 (CUDA).
+`check_cuda_status()` covers memcpy/malloc, **not kernel launches**: a launch that fails
+surfaces at the next `check_cuda_status()` or at the timed loop's `cudaDeviceSynchronize()` +
+check, which every CUDA example and benchmark has after its main loop.
 
 **Not mirrored**: `flbgeo::VoxelGeometry`, `VoxelGeometryBuilder` and `GeometryFile` are
 host-only. They have no `cudev::` twin and no device copy, so a CUDA case builds its flag field on

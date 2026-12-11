@@ -57,8 +57,6 @@ branch on `Thread_Num`). Comments explain *why*; new modules get their own names
 **CUDA**
 - `copyToDevice()` does not push container rotation state: after `normalize()`
   (checkpoint load, swap, remap) call `refreshDeviceObject()` (`io/checkpoint.hh` `loadOneBlock()`).
-- `check_cuda_status()` is called around memcpy/malloc in the existing code; a launch
-  path needs `cudaGetLastError()` at its end, a timed one `cudaDeviceSynchronize()` too.
 
 **IO**
 - `;` starts a comment only at line start (`io/ini_reader.h` `iniReader`); an inline `;` is
