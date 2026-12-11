@@ -1098,6 +1098,9 @@ void BlockLatticeManager<T, LatSet, TypePack>::InvalidateDeviceHalo() {
   if (_devHaloPairs) cuda_free(_devHaloPairs);
   _devHaloPairs = nullptr;
   _devHaloPairCount = 0;
+  if (_devBlockLats) cuda_free(_devBlockLats);
+  _devBlockLats = nullptr;
+  _devBlockLatCount = 0;
   _devHaloGeneration = 0;
   _devHaloValid = false;
 }
@@ -1107,6 +1110,17 @@ void BlockLatticeManager<T, LatSet, TypePack>::EnsureDeviceHalo() {
   const std::uint64_t generation = this->BlockGeo.getGeometryGeneration();
   if (_devHaloValid && _devHaloGeneration == generation) return;
   InvalidateDeviceHalo();
+
+  std::vector<typename BLOCKLATTICE::cudev_BlockLattice*> blocklats;
+  blocklats.reserve(BlockLats.size());
+  for (BlockLattice<T, LatSet, ALLFIELDS>& bl : BlockLats) {
+    blocklats.push_back(bl.get_devObj());
+  }
+  _devBlockLatCount = blocklats.size();
+  if (_devBlockLatCount) {
+    _devBlockLats = cuda_malloc<typename BLOCKLATTICE::cudev_BlockLattice*>(_devBlockLatCount);
+    host_to_device(_devBlockLats, blocklats.data(), _devBlockLatCount);
+  }
 
   std::vector<DevHaloPair> pairs;
   for (std::size_t bi = 0; bi < BlockLats.size(); ++bi) {
@@ -1135,12 +1149,23 @@ template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::CuDevLocalFullCommunicate() {
   EnsureDeviceHalo();
   if (_devHaloPairCount == 0) return;
-  const std::size_t total = _devHaloPairCount * LatSet::q;
+  const std::size_t pairs = _devHaloPairCount;
   const unsigned int threads = 128;
-  const unsigned int blocks =
-    static_cast<unsigned int>((total + threads - 1) / threads);
-  CuDevCopyHaloPairKernel<T, LatSet, typename BLOCKLATTICE::cudev_TypePack>
-    <<<blocks, threads>>>(_devHaloPairs, _devHaloPairCount);
+  // The crossover is bracketed, not measured: 1536 pairs (2-D 512x256, 4
+  // blocks) is faster with one direction per thread, 32768 pairs (3-D 128^3,
+  // 2 blocks) with q.  Nothing in between was measured.
+  constexpr std::size_t qPerThreadFrom = 8192;
+  if (pairs >= qPerThreadFrom) {
+    const unsigned int blocks = static_cast<unsigned int>((pairs + threads - 1) / threads);
+    CuDevCopyHaloPairKernel<T, LatSet, typename BLOCKLATTICE::cudev_TypePack, DevHaloPair,
+                            LatSet::q>
+      <<<blocks, threads>>>(_devHaloPairs, pairs);
+  } else {
+    const std::size_t total = pairs * LatSet::q;
+    const unsigned int blocks = static_cast<unsigned int>((total + threads - 1) / threads);
+    CuDevCopyHaloPairKernel<T, LatSet, typename BLOCKLATTICE::cudev_TypePack, DevHaloPair, 1>
+      <<<blocks, threads>>>(_devHaloPairs, pairs);
+  }
 }
 
 template <typename T, typename LatSet, typename TypePack>
@@ -1154,11 +1179,17 @@ void BlockLatticeManager<T, LatSet, TypePack>::CuDevMultiBlockStep(
     std::exit(1);
   }
   if (BlockLats.empty()) return;
+  EnsureDeviceHalo();
   for (std::size_t i = 0; i < BlockLats.size(); ++i) {
     BlockLats[i].template CuDevApplyCellDynamics<CELLDYNAMICS, CELLTYPE>(
       BFM.getBlockField(static_cast<int>(i)).getField(0));
-    BlockLats[i].CuDevStream();
   }
+  // one launch rotates every block, then the fused halo
+  const std::size_t rotTotal = _devBlockLatCount * LatSet::q;
+  const unsigned int rotThreads = 128;
+  CuDevStreamAllKernel<T, LatSet, typename BLOCKLATTICE::cudev_TypePack>
+    <<<static_cast<unsigned int>((rotTotal + rotThreads - 1) / rotThreads), rotThreads>>>(
+      _devBlockLats, _devBlockLatCount);
   CuDevLocalFullCommunicate();
 }
 

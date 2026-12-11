@@ -320,16 +320,38 @@ __global__ void CuDevApplyCellDynamicsKernel(
 
 // One fused launch for every same-rank halo link.  The table is built per
 // geometry generation and invalidated on a block rebuild.
-template <typename T, typename LatSet, typename TypePack, typename Pair>
+//
+// DPT is how many directions one thread copies.  DPT == q reads the 32-byte
+// link struct once; DPT == 1 spreads the same copy over q times more threads
+// and re-reads that struct q times.  Neither wins everywhere: a small table
+// leaves DPT == q too few threads to hide memory latency, a large one makes
+// the repeated struct reads cost more than the extra threads buy.  The
+// launcher picks by pair count.
+template <typename T, typename LatSet, typename TypePack, typename Pair, unsigned int DPT>
 __global__ void CuDevCopyHaloPairKernel(const Pair* pairs, std::size_t pairCount) {
-  const std::size_t total = pairCount * LatSet::q;
-  std::size_t idx = blockIdx.x * blockDim.x + threadIdx.x;
+  static_assert(LatSet::q % DPT == 0, "directions per thread must divide q");
+  const std::size_t total = pairCount * (LatSet::q / DPT);
+  const std::size_t idx = blockIdx.x * blockDim.x + threadIdx.x;
   if (idx >= total) return;
-  const unsigned int d = static_cast<unsigned int>(idx / pairCount);
+  const unsigned int chunk = static_cast<unsigned int>(idx / pairCount);
   const std::size_t p = idx % pairCount;
   cudev::Cell<T, LatSet, TypePack> srcCell(pairs[p].srcCell, pairs[p].src);
   cudev::Cell<T, LatSet, TypePack> dstCell(pairs[p].dstCell, pairs[p].dst);
-  dstCell[d] = srcCell[d];
+#pragma unroll
+  for (unsigned int d = chunk * DPT; d < (chunk + 1) * DPT; ++d) dstCell[d] = srcCell[d];
+}
+
+// One launch rotates every block (q threads per block).  Rotating block by
+// block with CuDevStreamKernel costs one launch each: 0.054 ms/step at eight
+// blocks against 0.007 here.  A block's rotation only has to follow its own
+// collision, and no collision reads another block, so rotating all of them
+// after all collisions have been enqueued is the same result.
+template <typename T, typename LatSet, typename TypePack>
+__global__ void CuDevStreamAllKernel(cudev::BlockLattice<T, LatSet, TypePack>** blocklats,
+                                     std::size_t blockCount) {
+  const std::size_t t = blockIdx.x * blockDim.x + threadIdx.x;
+  if (t >= blockCount * LatSet::q) return;
+  blocklats[t / LatSet::q]->Stream(static_cast<unsigned int>(t % LatSet::q));
 }
 
 #endif
@@ -365,6 +387,9 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
 #ifdef __CUDACC__
   DevHaloPair* _devHaloPairs = nullptr;
   std::size_t _devHaloPairCount = 0;
+  // Device handles of every local block, for the single rotation launch.
+  typename BLOCKLATTICE::cudev_BlockLattice** _devBlockLats = nullptr;
+  std::size_t _devBlockLatCount = 0;
   std::uint64_t _devHaloGeneration = 0;
   bool _devHaloValid = false;
   void InvalidateDeviceHalo();

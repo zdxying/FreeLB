@@ -292,11 +292,12 @@ The mirror is `__device__`-only except for host-facing constructors, which are `
 (e.g. `FieldPtrCollection`, `BlockLatticeBase`, `BlockLattice` in `cuda_block_lattice.h`,
 and the same pattern in `cuda_field.h`/`cuda_field_struct.h`); it holds pointers only.
 
-`BlockLatticeManager::CuDevMultiBlockStep` is the same-rank multi-block path: it advances every
-local block and then runs one fused `CuDevCopyHaloPairKernel` launch over a generation-stamped link
-table. The legacy `CuDevStream` / `CuDevApplyCellDynamics` entry points still advance
-`BlockLats[0]` only; switching them is the remaining step. `CuDevHostStagedStep` remains the
-host-staged reference.
+`BlockLatticeManager::CuDevMultiBlockStep` is the same-rank multi-block path: every local block
+collides, then one launch rotates all of them and one fused `CuDevCopyHaloPairKernel` launch
+refreshes every same-rank link. The block-handle and link tables are built together and stamped
+with the geometry generation, so a rebuild that invalidates one invalidates both. The legacy
+`CuDevStream` / `CuDevApplyCellDynamics` entry points still advance `BlockLats[0]` only; switching
+them is the remaining step. `CuDevHostStagedStep` remains the host-staged reference.
 
 `copyToDevice()` **does not push container rotation state**: the `normalize()`/
 `refreshDeviceObject()` rule is `AGENTS.md` §2 (CUDA); the stale `start[]` cached in
