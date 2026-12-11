@@ -27,7 +27,7 @@ tell you: the process (§1, §5), what fails silently, what must pass.
   report the mismatch instead of choosing silently.
 - No bare `MPI_Barrier` "to be safe": it synchronises without taking part in matching.
   If a call needs one, say what it matches.
-- The PopLattice path is frozen (README "Umbrella headers"): do not extend it, fix it
+- The PopLattice path is frozen (README, legacy path): do not extend it, fix it
   for a new feature, or let an active header include it.
 
 **Style**: match the file you edit; `.clang-format` is the fallback, not a licence
@@ -76,7 +76,7 @@ is the verdict. Categories: `block`, `cuda`, `feature`, `io`, `regression`.
 | `src/` (not CUDA/MPI/IO) | `make test-cpu`, or `make test` with a GPU; quote the summary line in the reply, never a fixed count |
 | `src/parallel`, MPI paths | above + `block/plain_comm_mpi`, `block/refblock`, `block/amr_comm`, `block/comm_index`, `block/checkpoint_decomp`, `feature/hidden_comm`, `block/normal_comm_correctness` |
 | numerics, boundaries, equilibrium | above + `regression/cavity2d`, checksum change explained |
-| `InitComm()` / `SharedComm` cell lists | above + `block/normal_comm_correctness --strict`; red by construction — record the count; defect: `docs/INTP_COMM_OVERFLOW_BUG.md` |
+| `InitComm()` / `SharedComm` cell lists | above + `block/normal_comm_correctness --strict`; red by construction — record the count; defect: `docs/COMM_DEFECTS.md` |
 | CUDA, FP16, containers | `make test` all green (`--no-cuda` without a GPU) + the manual FP16 run |
 | checkpoint / restart | `feature/checkpoint`, `block/checkpoint_decomp`, `cuda/checkpoint` |
 | headers, includes | `tools/check_headers.sh` |

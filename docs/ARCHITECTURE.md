@@ -1,10 +1,9 @@
 # FreeLB architecture and module map
 
-Status: current (factual; no implementation phase) | Updated: 2026-12-08 | Target: let a change find its place before any code is written
+Status: current (factual; no implementation phase) | Updated: 2026-12-11 | Target: let a change find its place before any code is written
 
 > This file records the present: where things are, which way dependencies point, how data is
-> organised. Judgement rules and gates are in `AGENTS.md`; the trade-offs, evidence and todos
-> of a topic are in `docs/<TOPIC>_PLAN.md` (or `_RECORD.md` for a closed decision).
+> organised. It records no open work; a defect or todo belongs to the topic that owns it.
 > Exit condition: a `src/` change that makes §1 or §3 disagree with the code. The code wins;
 > fix this file in the same commit.
 
@@ -44,19 +43,21 @@ dependency**; when you meet an existing one, check whether it is part of the
 
 The tooling guarantees exactly one thing: **every header is self-contained** (compiles on its
 own). `tools/check_headers.sh` sweeps with g++ and `mpic++ -DMPI_ENABLED`; its exit semantics
-are "do not add a failure". Why the single baseline header (`utils/cuda_device.h`) fails is
-stated at the top of that script. Fix it and delete its baseline line; never add a line to
-silence a failure.
+are "do not add a failure". The single baseline header (`utils/cuda_device.h`) needs `nvcc`;
+fix it and delete its baseline line, never add a line to silence a failure.
 
 **Header organisation**: `.h` declares, `.hh` implements; `src/freelb.h` + `src/freelb.hh`
-are the umbrella (active modules only, not the PopLattice path — see README "Umbrella
-headers"). Includes are always spelled from `src/` (`#include "lbm/moment.h"`).
+are the umbrella (active modules only, not the PopLattice path). Includes are always spelled
+from `src/` (`#include "lbm/moment.h"`).
 
 **Case parameters are a model, not a file format.** `config/common.h` is the physics-free block
 (grid, threads, run length, checkpoint, workdir); a physics block is composed beside it
 (`config/flow.h` or a case-defined struct), and `tol` belongs to the field it measures.
-`readCommon` is templated on a small Source concept and does not include `io/`; config headers
-are not part of `freelb.h`.
+`CommonConfig<T>` is a member of a case's config, never a base class. `readCommon` is templated
+on a small Source concept and does not include `io/`; `config/` does not include `io/`, `lbm/`,
+`geometry/` or `boundary/`. Config headers are not part of `freelb.h`. The model is deliberately
+not one mega-config or JSON: a case must not carry fields it never reads, and unit/provenance
+comments and ordered sections matter.
 
 **Geometry record and its readers.** `geometry/voxel_geometry.h` is a domain-sized record
 (role, entity, material, patches, band) depending only on `data_struct/Vector.h` and
@@ -98,7 +99,8 @@ invalidate the plans** for every depth — a missed site reads stale block indic
 just a wrong number.
 
 The basic-block pointer table is the same kind of derived state: `LoadBalancing` builds it at the
-call site, so every block replacement must be followed by it before `BlockGeometry3D` is constructed.
+call site, so every block replacement must be followed by it before `BlockGeometry3D` is
+constructed.
 
 **Voxel geometry** is an input to the flag field, sized by the domain rather than by the block
 decomposition:
@@ -115,8 +117,8 @@ For the decomposition the record can also fill a `GeometryFlagField` directly
 `BlockGeometryHelper3D::FillAwareDecomposition` counts; `writeVoxelFlags` remains the field-layer
 path. The split is a helper method, not a storage policy: it accepts a cut only when the whole
 split subtree lowers the dense footprint (base box plus overlap halo), so the block table is
-derived from the geometry and is the same for every rank count. `GetBlockLayout()` records it in
-memory and `ValidateActiveCoverage()` enforces one owner per active cell.
+derived from the geometry and is the same for every rank count. `GetBlockLayout()` records it in memory and `ValidateActiveCoverage()` enforces one
+owner per active cell.
 
 **POP storage and policy**: `POP<T,q>` wraps `FREELB_POP_ARRAY<PopStorage<T>>`, where
 `PopStorage` is `__half` under FP16. The policies are `DirectPop` (recompute the address from
@@ -129,64 +131,34 @@ live in `BlockLatticeManager`; `BlockFieldManager` keeps a second stack for scal
 with its own tag range. A plan owns its buffers **and** its persistent requests: both are created
 together (`MPI_Send_init`/`MPI_Recv_init`) and only started per step, so an exchange allocates
 nothing and a rebuild must recreate both — a buffer outliving its request, or the reverse, is
-silent corruption. A plan also checks its links at build time — hash + world XOR, and the order
-key must be unique per peer — so a mismatch aborts instead of hanging, and an equal key set is one
+silent corruption. A plan also checks its links at build time (hash + world XOR, and the order
+key must be unique per peer), so a mismatch aborts instead of hanging; an equal key set is one
 packing order (`buildGroups`, `tests/block/plan_layout`).
 
 **Plan stamps**: the generation a plan was built against lives on `flbcomm::CommPlan`, not on the
-manager. One manager owns plans for several depths and modes, and a manager-wide value let one
-build vouch for the others. The generation advances on block-set creation/rebuild and on
-`InitVoxelMap`; every exchange checks its own plan. Runtime free-surface reclassification is not a
-geometry rebuild and does not advance it.
+manager, so one depth's build cannot vouch for another. It advances on block-set creation/rebuild
+and on `InitVoxelMap`; every exchange checks its own plan. Runtime free-surface reclassification
+is not a geometry rebuild and does not advance it.
 
 **One message per peer, receives first.** A plan merges every link to one peer rank into one
-message, so the message count is `O(peer rank)`, not `O(block x neighbour)`. `runPlan()` and the
-hidden step post every receive before packing and posting sends: the handshake overlaps the pack,
-and a receive that is already posted cannot depend on a send completing. Packing runs per group,
-and group buffers are disjoint, so groups are the unit of parallelism; above a group-count/size
-threshold pack and unpack run under OpenMP, with every MPI call kept outside the parallel region.
-Below the threshold receives are waited per group, so the first group can be unpacked before the
-last arrives. The hidden step schedules adjacent-cell collision, post-receive + pack/send, interior
-collision, wait for sends, same-rank halo copy, then wait/unpack for remote halos. Under the
-default `CommMode::Full` the interior collision omits the neighbour-supplied receive cells, because
-the full copy/unpack rewrites every population of those cells before the next `Stream`; `Partial`
-and `All` keep the full cell set.
+message, so the message count is `O(peer rank)`, not `O(block x neighbour)`. Receives are posted
+before packing and sending, and pack/unpack run per group under OpenMP with every MPI call
+outside the parallel region. Under the default `CommMode::Full` the hidden step's interior
+collision omits the neighbour-supplied receive cells, because the full copy/unpack rewrites every
+population of those cells before the next `Stream`; `Partial` and `All` keep the full cell set.
 
-**Tags: fixed slots, receiver-derived order.** Every exchange uses one of seven constant slots in
-`parallel/comm_plan.h`: `DirTag/FullTag/AllTag/AverTag/IntpTag/AllAverTag/AllIntpTag`. A
-`BlockFieldManager` draws a per-manager base from `allocateFieldTagBase()` above
-`FieldTagBase = 1 << 14`, and its normal/all messages use base +0/+1. Tags only have to be unique
-among messages in flight on one communicator between one pair of ranks, so a constant per exchange
-kind is enough. Order *inside* a coalesced message is a `flbcomm::LinkKey{Receiver, Sender, Kind,
-Index}` (`parallel/link_key.h`), a lexicographic total order that both sides derive from geometry
-alone. `checkTagBudget()` therefore only checks that `MPI_TAG_UB` covers the reserved field range.
-
-- Rejected: **block-id tags**. They couple tag width to block-id width, and two field managers
-  exchanging concurrently can collide; the same argument rejects `MPI_Comm_dup` per subsystem
-  (extra communicator lifetime for no matching benefit).
-- Rejected: **splitmix64 hash for `Order`**. Its only gain was dropping a width assumption that
-  the tag check already enforces, at the cost of a silent collision surface. A 64-bit packed key
-  would be smaller but ties the sort key to `FieldTagBase`'s width; four fields need no bit budget.
-
-The premise is that every rank constructs the same field-manager set in the same order. Violating
-it hangs or errors; it does not silently mismatch data.
+**Tags**: seven constant slots (`DirTag/FullTag/AllTag/AverTag/IntpTag/AllAverTag/AllIntpTag` in
+`parallel/comm_plan.h`) plus a per-field-manager base above `FieldTagBase = 1 << 14`. Order
+inside a coalesced message is `flbcomm::LinkKey{Receiver, Sender, Kind, Index}`
+(`parallel/link_key.h`), which both sides derive from geometry alone. Every rank must construct
+the same field-manager set in the same order; violating that hangs or errors.
 
 **MPI thread level and the hybrid build.** `MpiManager::init()` calls
 `MPI_Init_thread(..., MPI_THREAD_FUNNELED, &provided)` and aborts unless the returned level is at
 least `MPI_THREAD_FUNNELED` (`parallel/mpi_manager.hh`). Every MPI call is made by the thread that
-enters the step; OpenMP wraps only the pack/unpack bodies, which contain no MPI calls. `make hybrid`
-in `make.mk` is the first-class `mpic++ + -DMPI_ENABLED + -fopenmp` target; `make mpi` and
+enters the step; OpenMP wraps only the pack/unpack bodies, which contain no MPI calls. `make
+hybrid` in `make.mk` is the first-class `mpic++ + -DMPI_ENABLED + -fopenmp` target; `make mpi` and
 `make omp` remain the single-mode builds.
-
-**Open maintenance items.** The sub-cycling level test is still written inline as
-`count % static_cast<int>(std::pow(2, deLevel))` at each call site
-(`data_struct/block_lattice.hh`), while plans are selected through `flbcomm::activeDepth()`.
-There is no single `isActive(level, count, role)`, so changing the filter means touching every
-site. Separately, `BasicCommSet`/`LatticeCommSet` still live in `parallel/communicator.h` beside
-the plan stack: they serve the periodic boundary (`boundary/periodic_boundary.h`), a local-only
-path with no MPI exchange. They should either fold into the plan structures or be marked
-explicitly legacy/local-only; `tools/check_headers.sh` is the build gate. `block/refblock` only
-pins legacy block construction (block count and cell total), not an exchange.
 
 **Unit conversion** is in `lbm/unit_converter.h`: `BaseConverter` (mechanical quantities),
 `TempConverter` (thermal), `ConcConverter` (concentration), and the phase-diagram converters
@@ -226,16 +198,16 @@ Outside `src/`:
 | --- | --- |
 | `examples/<name>/` | one case = `main.cpp/.cu` + `Makefile` + `.ini`; reference for assembly and loop |
 | `tests/<category>/<name>/` | self-contained test targets, built and run by `tests/run_tests.sh` |
-| `benchmarks/<name>/` | performance benchmarks; `hidden_comm`/`plain_comm` dispatch into `2d/`/`3d/`, `scaling` holds the full-loop engine (`3d/`) and the rank-sweep driver; results and their reading are in `docs/PERF.md` |
+| `benchmarks/<name>/` | performance benchmarks; `hidden_comm`/`plain_comm` dispatch into `2d/`/`3d/`, `scaling` holds the full-loop engine (`3d/`), the rank-sweep driver and the result CSVs |
 | `generated/lbm/` | csegen output, never edited by hand |
 | `third_party/cse/` | the CSE code generator (optional) |
-| `tools/cse/` | csegen design and bridge, see `tools/cse/DESIGN.md` |
+| `tools/cse/` | csegen integration and the numerical verification contract |
 | `tools/geometry_build/` | `.geo` recipe -> `.flbgeo`; its own `Makefile`, no library target |
-| `tools/casegen/` | `.case` -> case scaffold, incl. `[geometry]`/`[geometry.source.*]`; see `tools/casegen/README.md` |
+| `tools/casegen/` | `.case` -> case scaffold, incl. `[geometry]`/`[geometry.source.*]` |
 
 The geometry path is pinned by `tests/io/geometry_file`, `feature/voxel_geometry`,
-`feature/casegen_geo_box3d`, and `block/compact_mpi`; the Python
-generator has no C++ target and is run by `make test-casegen`.
+`feature/casegen_geo_box3d`, and `block/compact_mpi`; the Python generator has no C++ target and
+is run by `make test-casegen`.
 
 ## 4. Assembly shape
 
@@ -254,12 +226,11 @@ Three things are separate:
 
 - `FIELDS` decides the fields a cell can see; `CELL` is only its view type.
 - `BulkTask` maps a geometry flag to dynamics; `TaskSelector` dispatches per cell on the flag byte.
-- **The schedule is not part of the shape**. The *hidden step* (collision split in two around
+- **The schedule is not part of the shape.** The *hidden step* (collision split in two around
   a non-blocking exchange, so the MPI latency hides behind the interior collision;
   `BlockLatticeManager::ApplyCellDynamicsWithHiddenComm`) runs after `Stream()` in `cavity2d`;
   `couette2d` runs `ApplyCellDynamics`/`Stream`/`NormalFullCommunicate`. They are not
-  interchangeable, for the reason in `docs/INTP_COMM_OVERFLOW_BUG.md` §18.9; per-example call
-  sites are in §18.
+  interchangeable: the partial-copy path depends on loop order.
 
 ## 5. Build system
 
@@ -267,16 +238,20 @@ There is no top-level library build. Each target's `Makefile` ends with
 `include $(ROOT)/make.mk`; the dispatch Makefiles (`benchmarks/hidden_comm`,
 `benchmarks/plain_comm`) recurse into `2d/`/`3d/`, and `src/xcore/` builds its own library.
 
-A target needs `ROOT`, and `TARGET = name.exe` on its own literal line; the silent-failure
-traps around these (`-D_UNROLLFOR`, `make mpi`, CUDA arch) are `AGENTS.md` §2.
+A target needs `ROOT`, and `TARGET = name.exe` on its own literal line; the test runner parses
+that line without expanding variables. Silent-failure traps:
+
+- `-D_UNROLLFOR` is probed with `findstring` in `FLAGS` only; in `CXXFLAGS` the codegen silently disappears.
+- `make mpi` sets both `CXXC := mpic++` and `-DMPI_ENABLED`; never set one alone.
+- CUDA arch uses `-arch=native`, or a cross-build that keeps PTX; `-rdc=true` is wrong and an
+  unchecked launch surfaces late. The `-gencode` form is at the top of
+  `examples/cavity2d_cu/Makefile`.
 
 - Any directory a target writes goes in `OUTPUT += <dir>`, so `make clean` removes it.
 - `-D_UNROLLFOR` is the cse switch: csegen uses `generated/lbm/*.ur.h`; without it the plain
   loop compiles with a warning (`src/ur_fallback/` is comparison-only, `make.mk:61-93`).
-- xcore is optional: no target may require `libxcore.a` to exist; the fallback is README
-  "Build".
-- CUDA arch: `-arch=native`, or a cross-build that keeps PTX; the `-gencode`/`-rdc` traps are
-  `AGENTS.md` §2.
+- xcore is optional: no target may require `libxcore.a` to exist; without it the build falls
+  back to `std::allocator` with a warning.
 - `make omp` / `make mpi` / `make info` / `make time` exist. Compiler flags are not tracked
   as dependencies, so switching between them needs `make clean` first.
 - A new example copies the closest `Makefile`, ships its own `.ini`, and defaults to
@@ -299,8 +274,8 @@ with the geometry generation, so a rebuild that invalidates one invalidates both
 `CuDevStream` / `CuDevApplyCellDynamics` entry points still advance `BlockLats[0]` only; switching
 them is the remaining step. `CuDevHostStagedStep` remains the host-staged reference.
 
-`copyToDevice()` **does not push container rotation state**: the `normalize()`/
-`refreshDeviceObject()` rule is `AGENTS.md` §2 (CUDA); the stale `start[]` cached in
+`copyToDevice()` **does not push container rotation state**: after `normalize()` (checkpoint
+load, swap, remap) call `refreshDeviceObject()`; the stale `start[]` cached in
 `cudev::CyclicArray` is why.
 
 `check_cuda_status()` covers memcpy/malloc, **not kernel launches**: a launch that fails
@@ -309,15 +284,13 @@ check, which every CUDA example and benchmark has after its main loop.
 
 **Not mirrored**: `flbgeo::VoxelGeometry`, `VoxelGeometryBuilder` and `GeometryFile` are
 host-only. They have no `cudev::` twin and no device copy, so a CUDA case builds its flag field on
-the host and must not assume the record reaches a kernel. The device side arrives with the storage
-decision (`feat/active-cuda`, B6c, in `docs/COMPLEX_GEOMETRY_PLAN.md`).
+the host and must not assume the record reaches a kernel.
 
-FP16 changes only the POP element type. The scope, the `RegPop` requirement and the
-`DirectPop`/CSE limit are in `docs/FP16_PLAN.md`; `tests/run_tests.sh` never builds FP16, so
-that path always needs a manual `make FP16=1` run of `tests/cuda/checkpoint`.
+FP16 changes only the POP element type. `RegPop` is required for the useful gain; under
+`DirectPop` FP16 needs the CSE path. `tests/run_tests.sh` never builds FP16, so that path always
+needs a manual `make FP16=1` run of `tests/cuda/checkpoint`.
 
 ## 7. Defects and todos
 
-Where a defect or todo goes and what it must carry is `AGENTS.md` §5; there is no global TODO.
-`docs/INTP_COMM_OVERFLOW_BUG.md` is the existing defect doc (items marked fixed/unfixed with a
-section number); a new defect goes into an existing doc or opens `<TOPIC>_BUG.md`.
+There is no global TODO. A defect or todo belongs to the topic that owns it, and a new defect
+goes into that topic's record or opens one. This file records no open work.

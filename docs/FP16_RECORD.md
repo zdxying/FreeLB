@@ -1,0 +1,67 @@
+# FP16 POP storage: decision record
+
+Status: implemented; FP16 off by default, `RegPop` is the default of `benchmarks/cavity3d_cu` | Updated: 2026-12-11 | Target: record the storage-only FP16 decision and its limits
+
+> Exit condition: FP16C (half2 packing) lands and is re-measured, FP16 becomes the default, the
+> POP storage format changes, or `cavity3d_cu` adds a third policy. The decision then moves into
+> the CUDA mirror section of the architecture.
+
+## Decision
+
+- **Only the POP storage element type changes.** `PopStorage<T>` (`src/utils/alias.h`) defaults to
+  `T`; with `FREELB_POP_FP16` and `T = float` it is `__half`. RHO/VELOCITY/flag and every
+  macroscopic field stay float.
+- **FP16 is off by default**; `benchmarks/cavity3d_cu/Makefile` has `FP16 ?= 0`, and `make FP16=1`
+  enables it. The FP32 path stays bit-identical while FP16 is off.
+- **The policy is the 4th template parameter of `cudev::Cell`.** `DirectPop` recomputes the address
+  per access; `RegPop` resolves the q addresses once. One CSE artifact covers both policies; a
+  policy-specific artifact would grow `moment.ur.h` by about 200 KB.
+- **`RegPop` is the useful default.** Resolving the addresses once is a performance precondition;
+  under `DirectPop` FP16 gains almost nothing.
+
+## Performance
+
+D3Q19 / `CyclicArray` / RTX 3060 Laptop (sm_86) / 100³ lid-driven cavity / 1000 steps, 3 runs per
+cell. Unit MLUPS.
+
+| | RegPop (register-resident) | DirectPop (streaming) |
+| --- | --- | --- |
+| **FP32** | 2179 / 2179 / 2175 | 1396 / 1338 / 1364 |
+| **FP16** | 4162 / 4113 / 3960 | 1444 / 1413 / 1348 |
+
+RegPop + FP16 is the fastest combination: +87% over FP32 + RegPop and 2.9× FP16 + DirectPop.
+On FP32 the CSE arithmetic gain does not show (the path is memory-bound); FP16 halves the traffic,
+so its gain depends on RegPop. Effective FP32 bandwidth is ~336 GB/s, already at the card's
+nominal peak; the minimum traffic is 152 B/cell/step (19 reads + 19 writes × 4 B).
+
+## Precision and verification
+
+- 10-bit mantissa, ~5e-4 relative rounding per write-back. At 1000 steps: sum relative difference
+  8.8e-5, sumsq +1.1e-2, maxabs 33.0 vs 33.7224 (boundary-layer extreme). At 3000 steps: no
+  NaN/blow-up, mass conservation 1.4e-4, sumsq −5.3%. At 10k steps: mass conservation 1.2e-3,
+  sumsq −17%, maxabs −23%; MLUPS FP32 1998 / FP16 3421.
+- FP32 GPU vs CPU: sum relative difference 2.3e-7; field max velocity difference 1e-6.
+- `--reg` and `--base` checksums are bit-identical under FP32; under FP16 they agree within
+  quantization noise.
+- `tests/run_tests.sh` never builds FP16; the path needs a manual `make FP16=1` run of
+  `tests/cuda/checkpoint`.
+
+## Limits and open items
+
+1. **Long-run precision.** FP16 rounding amplifies with steps and gradients; beyond 10k steps is
+   not characterized. Quantitative fine studies use FP32.
+2. **`DirectPop` + FP16 is CSE-path only.** The loop version of `latset::c(...) * cell[i]` has no
+   `Vector<int,D> * PopRef` overload, so without `-D_UNROLLFOR` it does not compile. `RegPop`
+   compiles on both paths.
+3. **`PopRef` must be assignment-transparent.** `collision::BounceBack` writes
+   `cell[i] = cell[iopp]`; without a write-through `operator=(const PopRef&)` the write lands in a
+   discarded temporary and wall reflection never reaches memory (95% NaN within 100 steps).
+4. **MPI × FP16 is unverified.** The multi-block GPU halo × FP16 interaction is unknown; refblock
+   is compile-checked only.
+5. **Per-direction address recomputation** is on par for FP32 and 1.75× slower for FP16
+   (2400 vs 4000 MLUPS); keep the `p[Q]` array.
+6. **CSE coverage is asymmetric.** `collision_unroll.h`/`collisionMRT_unroll.h` are hand-written
+   resident headers and still use the 3-parameter `Cell` (`DirectPop`), so `BounceBack<RegCell>`
+   falls back to the loop version. Confined to wall cells.
+7. **FP16C** (half2 packing + 2 cells/thread) is the next step; it closes the ~12% gap to
+   FluidX3D's FP16S.

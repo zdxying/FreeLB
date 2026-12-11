@@ -63,7 +63,7 @@
 
 // ----------------- extended models -----------------
 // (kept outside the core single-phase path but wrapped here, so examples only
-// need freelb.h + freelb.hh; see README "Umbrella headers")
+// need freelb.h + freelb.hh)
 // free-surface model
 #include "lbm/freeSurface.h"
 // STL geometry to field conversion

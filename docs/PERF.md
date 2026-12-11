@@ -1,7 +1,9 @@
 # Performance measurements: one node and the cancon cluster
 
-Status: current | Updated: 2026-11-29 | Target: measured answers to "how does this solver scale, and where does the time go"
-Exit condition: a change to the block-to-rank assignment, to the hidden-communication step, or to the full loop makes one of the tables below wrong.
+Status: current | Updated: 2026-12-11 | Target: measured answers to "how does this solver scale, and where does the time go"
+
+Exit condition: a change to the block-to-rank assignment, to the hidden-communication step, or to
+the full loop makes one of the tables below wrong.
 
 > One table is one session: points inside a table are comparable, the same point across sessions is
 > not (§0). The cluster curves are a separate set and live in `benchmarks/scaling/results/`.
@@ -14,9 +16,9 @@ Exit condition: a change to the block-to-rank assignment, to the hidden-communic
 | **full** | `benchmarks/scaling/3d` | `ApplyCellDynamics` + `Stream` + `NormalFullCommunicate` | `-O3 -march=native` |
 
 Both loops apply boundaries inside the collision, through the bounce-back tasks of the task
-selector (`examples/cavity3d`'s `BM.Apply()` call is commented out); no separate boundary manager
-runs. The full loop's absolute MLUPS are about 2x the microbenchmark's, so the engines are not
-interchangeable. It is correct under MPI: `[checksum]` on block 0 matches at np=1/2/4 on 64^3.
+selector; no separate boundary manager runs. The full loop's absolute MLUPS are about 2x the
+microbenchmark's, so the engines are not interchangeable. It is correct under MPI: `[checksum]`
+on block 0 matches at np=1/2/4 on 64^3.
 
 Throughput is recomputed by the driver, never read from a benchmark's own `MLUPS=` line, whose
 denominator is rank 0's allocated storage including halo:
@@ -28,12 +30,9 @@ efficiency       = throughput(np) / (np * throughput(1))
 
 Host: Intel i7-11800H, 8 cores / 16 threads, 1 NUMA node, 19 GB, 24 MiB L3, WSL2, OpenMPI 4.1.2.
 Flags: `-O3 -march=native -fopenmp -DFLOAT_TYPE=double -DMPI_ENABLED` (`FLOAT_TYPE` is a Makefile
-knob, §3.4). The hidden tables in §1 and §2.3 were taken while that engine still built at `-O2`;
-§2.2 says what that cost.
-
-Noise: repeating a sweep in a later session moved single points by up to 20% (hidden RCB at np=8:
-25.38, then 30.27). Points inside a table are safe because they are measured back to back; a gap
-below ~20% between two tables is not a result.
+knob, §3.4). Noise: repeating a sweep in a later session moved single points by up to 20%; points
+inside a table are safe because they are measured back to back, and a gap below ~20% between two
+tables is not a result.
 
 ## 1. Hidden microbenchmark: where the exchange cost comes from
 
@@ -85,8 +84,8 @@ Domain 128^3, 50 timed steps, best of 2, boundaries inside the collision.
 3. np=8 RCB and np=8 e64 are the same geometry and land within 1% — the expected control.
 4. The 4->8 loss is per-cell cost, not only comm: 76 -> 196 ns/cell while comm rises 18.6 -> 36.3%.
 
-`RCBOptimization(ProcNum)` splits at the median along the longest axis and needs a power of two; the
-flag field must be initialised first and `LoadBalancing(n)` still runs afterwards.
+`RCBOptimization(ProcNum)` splits at the median along the longest axis and needs a power of two;
+the flag field must be initialised first and `LoadBalancing(n)` still runs afterwards.
 
 ### 2.1 The same-rank halo tax, with no MPI at all
 
@@ -99,37 +98,46 @@ One rank, 128^3, only the block count changes; `comm` is entirely the same-rank 
 | 4 | 32 | 16.33 | 29.0 |
 | 8 | 16 | 11.79 | 38.0 |
 
-Splitting the domain costs **56% of the throughput before a single MPI message**. That explains the
-block-size ordering in §1 and §2, and it sets the bar a locality-aware decomposition must beat: RCB's
-+23-30% is smaller than the tax it avoids. Replacing the pair loop with run-based copies changed
-nothing (comm 15.1 -> 16.5 at 8 blocks): in situ the pair list is cache-resident and only four of six
-faces are contiguous.
+Splitting the domain costs **56% of the throughput before a single MPI message**, tracking
+`(E+2)^3/E^3 - 1 ≈ 6/E` (9.7% at E=64, 20.5% at E=32, 42.4% at E=16). It is zero when a rank
+owns one block.
+
+The tax is not removable under the repository's full loop without changing the numerics. The halo
+is collided, and the copy moves all `q` populations while the interior reads only the outward
+subset. Poisoning the neighbour-supplied receive cells after the exchange reaches the owned
+interior (97.8% of block 0's populations at E=64, 95.7% at E=32): `Stream()` is a pointer
+rotation, so the halo collision result is read one cell inward before the copy overwrites it.
+Skipping that collision changes step 1 under `collide -> Stream -> copy`; with an uncollided halo
+the outward subset also differs (step 3). It is bit-identical only under `Stream -> collide ->
+copy`, i.e. the hidden schedule. The control (collide-all + partial copy) is bit-identical in 2D
+but differs by 1e-17 at step 23 in 3D, matching the partial-exchange defect.
+
+What landed is the hidden step's receive-cell skip (§2.3). Run-based copies were measured neutral
+(comm 15.1 -> 16.5 at 8 blocks; the tax is volume, not copy technique); halo aliasing is rejected
+because the mapping must be rebuilt per step and the CUDA mirror assumes one contiguous array per
+block. The remaining lever on the full loop is fewer blocks per rank — decomposition, not a halo
+optimisation.
 
 ### 2.2 The hidden-communication schedule
 
-An earlier revision of this file reported the schedule 13-21% slower on one node. That table
-compared build flags, not schedules: the hidden engine was built at `-O2`. With both engines at
-`-O3` in one 4-node allocation (N=512, RCB, 32/64/128 ranks) hidden is **0.5-1.9% faster** at every
-count (`benchmarks/scaling/results/cancon_2026-11_gcc13.3/`). At 128 ranks its comm share is 19.9% against
-21.4%, split into send 4.8, waitall 10.3 and set 4.8: the exchange is overlapped with the collision,
-not removed. `CommMode::Partial` still carries the documented partial-exchange defect (README, "MPI
-communication"); the default `Full` does not.
+With both engines at `-O3` in one 4-node allocation (N=512, RCB, 32/64/128 ranks), hidden is
+**0.5-1.9% faster** at every count (`benchmarks/scaling/results/cancon_2026-11_gcc13.3/`). At 128
+ranks its comm share is 19.9% against 21.4%, split into send 4.8, waitall 10.3 and set 4.8: the
+exchange is overlapped with the collision, not removed. An earlier 13-21% deficit was a build-flag
+artifact (the hidden engine at `-O2`), not a schedule result. `CommMode::Partial` still carries
+the partial-exchange defect; the default `Full` does not.
 
 ### 2.3 The hidden/Full step skips the receive-cell collision
 
-The hidden schedule collides in two halves around the exchange. Under the default `CommMode::Full`
-the copy and unpack rewrite every population of a neighbour-supplied cell before the next `Stream`,
-so colliding those cells is dead work. The step selects a `_collideLastFull` list that omits them
-(same-rank `Comms` and remote `Recvs`); `Partial` and `All` keep the old set. It is a list choice,
-not a per-cell test.
+Under the default `CommMode::Full` the copy and unpack rewrite every population of a
+neighbour-supplied cell before the next `Stream`, so colliding those cells is dead work. The step
+selects a `_collideLastFull` list that omits them (same-rank `Comms` and remote `Recvs`);
+`Partial` and `All` keep the old set. It is a list choice, not a per-cell test.
 
 Hidden engine, 128^3, 50 steps, base and new interleaved in one session, best of 3: +2.6% at np=1
 edge 64, **+10.1%** at np=1 edge 32, +6.0% and +5.2% at np=8. The full-loop engine with
 `SCHEDULE=hidden` gains +2.7/+8.6/+4.4% at np=1/e64, np=1/e32 and np=4/e32. The `[checksum]` is
-bit-identical across np=1/2/4/8.
-
-It does not remove the tax in §2.1: that is the full loop's same-rank copy, and skipping its halo
-collision changes the numerics (`docs/HALO_TAX_PLAN.md` §7).
+bit-identical across np=1/2/4/8. It does not remove the tax in §2.1.
 
 ## 3. Counters: what the memory system is doing
 
@@ -240,12 +248,12 @@ is invalid — the first attempt showed 1.01x with 8 threads.
 
 Every table above is one host, one MPI world over shared memory, so fabric scaling, weak scaling and
 interconnect cost are absent. The cluster curves are a separate set
-(`benchmarks/scaling/results/cancon_2026-11_gcc9.3/` at GCC 9.3.0 and `.../cancon_2026-11_gcc13.3/` at GCC 13.3.0,
-1/2/4 nodes on InfiniBand) and are not comparable with these numbers. Neither set covers 3-node
-points (RCB accepts only power-of-two ranks) or an MPI+OpenMP hybrid. Also missing: no GPU (the CUDA
-path is single-block); no DRAM counter and no L1 fill-buffer counter; WSL2, whose virtualised memory
-path should cost efficiency against bare metal; and a full loop that is not the README's
-single-block 100^3 benchmark.
+(`benchmarks/scaling/results/cancon_2026-11_gcc9.3/` at GCC 9.3.0 and
+`.../cancon_2026-11_gcc13.3/` at GCC 13.3.0, 1/2/4 nodes on InfiniBand) and are not comparable with
+these numbers. Neither set covers 3-node points (RCB accepts only power-of-two ranks) or an
+MPI+OpenMP hybrid. Also missing: no GPU (the CUDA path is single-block); no DRAM counter and no L1
+fill-buffer counter; WSL2, whose virtualised memory path should cost efficiency against bare metal;
+and a full loop that is not the README's single-block 100^3 benchmark.
 
 ## 7. Reproduce
 
@@ -256,21 +264,20 @@ CSV under `benchmarks/scaling/results/` whose header names its knobs (`DECOMP`, 
 
 ## 8. Next measurements
 
-1. **The same-rank halo tax.** The copy/subset route is closed: under the full loop both skipping
-   the halo collision and copying only the outward populations change the numerics
-   (`docs/HALO_TAX_PLAN.md` §7). The remaining lever on the full loop is fewer blocks per rank —
-   decomposition, not a halo optimisation.
+1. **The same-rank halo tax.** The copy/subset route is closed (§2.1); the remaining lever on the
+   full loop is fewer blocks per rank — decomposition, not a halo optimisation.
 2. **The placements RCB cannot express, and threads versus ranks.** The hidden schedule is settled
    (§2.2). Still open: an MPI+OpenMP A/B on the cluster (16 ranks x 2 threads against 32 x 1), and
    any 3-node point, which RCB cannot represent — a second domain (N=384, B=24) would be its own
    curve.
-3. **FP16 POP storage is rejected; splitting the population array remains.** §3.4 says float bought
-   +57% by halving the demand-miss rate, and 2 B per population attacks the same quantity, but the
-   kernel is latency-bound, the MPI layer only specialises float/double sends
-   (`parallel/mpi_manager.hh:99-109`), the checkpoint scalar tag rejects unlisted element types
-   (`io/checkpoint.hh:126-143`), and the 1e-6 regression tolerance is far below FP16's ~5e-4
-   rounding. Splitting the 19-population array so a line is used completely before eviction is the
-   remaining CPU traffic experiment.
+3. **FP16 CPU POP storage is rejected; the GPU path already has it; splitting the population array
+   remains.** §3.4 says float bought +57% by halving the demand-miss rate, and 2 B per population
+   attacks the same quantity, but the CPU kernel is latency-bound, the MPI layer only specialises
+   float/double sends (`parallel/mpi_manager.hh:99-109`), the checkpoint scalar tag rejects
+   unlisted element types (`io/checkpoint.hh:126-143`), and the 1e-6 regression tolerance is far
+   below FP16's ~5e-4 rounding. The GPU storage-only FP16 path is separate and measured in
+   `FP16_RECORD.md`. On CPU, splitting the 19-population array so a line is used completely before
+   eviction is the remaining traffic experiment.
 4. **Pack/unpack OpenMP is landed, not measured.** The group-parallel pack/unpack and its serial
    threshold are in `parallel/plan_runner.h` (`4430d78`, whose verification records no benchmark
    comparison); a measured A/B at several blocks per rank against the serial threshold remains.

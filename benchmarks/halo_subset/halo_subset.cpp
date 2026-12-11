@@ -19,7 +19,7 @@
  */
 
 // halo_subset.cpp
-// Decision-evidence measurement for docs/HALO_TAX_PLAN.md.  It used to be a
+// Decision-evidence measurement for the same-rank halo tax.  It used to be a
 // test target; the decision is closed, so it now lives under benchmarks/ and
 // is not part of the test gate.
 //
@@ -47,7 +47,7 @@
 // is the outward direction subset (CommDirection, the per-link
 // getCommPopDir()) enough to reproduce the full copy?  If it is not, S2 is dead.
 // (4) is the control that separates the two: the same-level partial copy
-// already has a recorded defect (docs/INTP_COMM_OVERFLOW_BUG.md §18), so
+// already has a recorded defect (same-level partial copy), so
 // without it a (3) vs (2) difference could not be attributed.  (3) vs (4)
 // is the remaining pair: it holds the subset copy fixed and changes only the
 // collision set, so it answers whether the S1 change is observable when the
