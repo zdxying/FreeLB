@@ -76,27 +76,45 @@ class vtmWriter {
     addWriterSet(args...);
   }
   void Write() {
-    // create vtm file
-    std::string fullName = _vtidirname + _filename + ".vtm";
-    vtmHeader(fullName);
+    mpi().barrier();
     // create vti files
 #pragma omp parallel for num_threads(Thread_Num)
     for (vtiwriter::vtiManager<T, D>& vti : _vtiwriters) {
       vti.Write();
-      writevtm(fullName, vti.getFileName(), vti.getvtiBlockId());
     }
-    // end vtm file
-    vtmEnd(fullName);
+    std::string fullName = _vtidirname + _filename + ".vtm";
+    std::size_t total = _vtiwriters.size();
+#ifdef MPI_ENABLED
+    std::size_t local = total;
+    mpi().reduce(local, total, MPI_SUM);
+#endif
+    IF_MPI_RANK(0) {
+      vtmHeader(fullName);
+      for (std::size_t i = 0; i < total; ++i) {
+        writevtm(fullName, getvtiFileName(i), i);
+      }
+      vtmEnd(fullName);
+    }
   }
   void Write(int step) {
-    std::string fullName = _vtidirname + _filename + std::to_string(step) + ".vtm";
-    vtmHeader(fullName);
+    mpi().barrier();
 #pragma omp parallel for num_threads(Thread_Num)
     for (vtiwriter::vtiManager<T, D>& vti : _vtiwriters) {
       vti.Write(step);
-      writevtm(fullName, vti.getFileName(step), vti.getvtiBlockId());
     }
-    vtmEnd(fullName);
+    std::string fullName = _vtidirname + _filename + std::to_string(step) + ".vtm";
+    std::size_t total = _vtiwriters.size();
+#ifdef MPI_ENABLED
+    std::size_t local = total;
+    mpi().reduce(local, total, MPI_SUM);
+#endif
+    IF_MPI_RANK(0) {
+      vtmHeader(fullName);
+      for (std::size_t i = 0; i < total; ++i) {
+        writevtm(fullName, getvtiFileName(i, step), i);
+      }
+      vtmEnd(fullName);
+    }
   }
   void WriteBinary() {
     mpi().barrier();
@@ -134,7 +152,6 @@ class vtmWriter {
     // write vtm
     std::string fullName = _vtidirname + _filename + std::to_string(step) + ".vtm";
     IF_MPI_RANK(0) { vtmHeader(fullName); }
-    vtmHeader(fullName);
 #ifdef MPI_ENABLED
     std::size_t vtisize = _vtiwriters.size();
     std::size_t totalvtisize;
@@ -389,7 +406,6 @@ class vtmWriter {
     // write vtm
     std::string fullName = _vtidirname + _filename + std::to_string(step) + ".vtm";
     IF_MPI_RANK(0) { vtmHeader(fullName); }
-    vtmHeader(fullName);
 #ifdef MPI_ENABLED
     std::size_t vtisize = _vtiwriters.size();
     std::size_t totalvtisize;
