@@ -25,7 +25,9 @@
 // [source.*] sections is part of the semantics: the builder applies sources in
 // that order, and a later solid may overwrite an earlier domain cell.
 // [patch.*] sections are applied after every source: entity/kind/box select
-// Domain cells of the surface band and the patch is stored in the record.
+// Domain cells of the surface band and the patch is stored in the record.  The
+// final summary prints role/band/patch counts and the record digest so a mask
+// can be inspected without opening the binary.
 
 #include <algorithm>
 #include <cerrno>
@@ -558,6 +560,16 @@ std::filesystem::path resolveStlPath(const std::string& recipePath,
   return path.is_absolute() ? path : base / path;
 }
 
+const char* patchKindName(flbgeo::PatchKind kind) {
+  switch (kind) {
+    case flbgeo::PatchKind::Wall: return "wall";
+    case flbgeo::PatchKind::Inlet: return "inlet";
+    case flbgeo::PatchKind::Outlet: return "outlet";
+    case flbgeo::PatchKind::Symmetry: return "symmetry";
+  }
+  return "unknown";
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -650,8 +662,18 @@ int main(int argc, char* argv[]) {
             << recipe.Sources.size() << ", domain "
             << geometry.countRole(flbgeo::VoxelRole::Domain) << ", solid "
             << geometry.countRole(flbgeo::VoxelRole::Solid) << ", outside "
-            << geometry.countRole(flbgeo::VoxelRole::Outside) << ", output "
-            << outputPath << std::endl;
+            << geometry.countRole(flbgeo::VoxelRole::Outside) << ", band "
+            << geometry.getBandSize() << ", patches "
+            << geometry.getPatchCount() << ", output " << outputPath
+            << std::endl;
+  for (std::size_t p = 0; p < geometry.getPatchCount(); ++p) {
+    const flbgeo::BoundaryPatch& patch = geometry.getPatch(p);
+    std::cout << "[geometry_build] patch " << p << ": entity " << patch.Entity
+              << ", kind " << patchKindName(patch.Kind) << ", cells "
+              << patch.Cells.size() << std::endl;
+  }
+  std::cout << "[geometry_build] digest 0x" << std::hex
+            << flbgeo::geometryDigest(geometry) << std::dec << std::endl;
 
   return 0;
 }
