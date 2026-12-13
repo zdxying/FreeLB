@@ -510,6 +510,127 @@ class GeometrySourceSectionTest(CaseFileTest):
         )
 
 
+class GeometryPatchSectionTest(CaseFileTest):
+    def source(self, body: str = "") -> str:
+        if not body:
+            body = (
+                "shape = box\n"
+                "entity = 2\n"
+                "material = 2\n"
+                "role = solid\n"
+                "box = 1, 1, 1, 3, 3, 3\n"
+            )
+        return "\n[geometry.source.obstacle]\n%s" % body
+
+    def default_patch_body(self) -> str:
+        return (
+            "entity = 2\n"
+            "kind = wall\n"
+            "flag = wall\n"
+            "box = 0.5, 0.5, 0.5, 3.5, 3.5, 3.5\n"
+        )
+
+    def with_patch(self, patch_body: str = "", task: str = "wall = normal\n") -> str:
+        if not patch_body:
+            patch_body = self.default_patch_body()
+        text = BASE3D.replace(
+            "[flags]\nvoid = 1\nbulk = 2\n",
+            "[flags]\nvoid = 1\nbulk = 2\nwall = 4\n",
+        )
+        text = text.replace("[tasks]\nbulk = bgk\n", "[tasks]\nbulk = bgk\n" + task)
+        return (
+            text
+            + GEOMETRY
+            + self.source()
+            + "\n[geometry.patch.obstacle]\n"
+            + patch_body
+        )
+
+    def test_parses_a_patch(self) -> None:
+        spec = self.parse_text(self.with_patch())
+        self.assertEqual(len(spec.geometry.patches), 1)
+        patch = spec.geometry.patches[0]
+        self.assertEqual(patch.name, "obstacle")
+        self.assertEqual(patch.entity, 2)
+        self.assertEqual(patch.kind, "wall")
+        self.assertEqual(patch.flag, "wall")
+        self.assertEqual(patch.box, (0.5, 0.5, 0.5, 3.5, 3.5, 3.5))
+
+    def test_patch_needs_the_geometry_section(self) -> None:
+        self.assert_error(
+            BASE3D
+            + self.source()
+            + "\n[geometry.patch.obstacle]\n"
+            + self.default_patch_body(),
+            "needs a [geometry] section with 'file'",
+        )
+
+    def test_patch_section_needs_a_name(self) -> None:
+        self.assert_error(
+            BASE3D + GEOMETRY + self.source() + "\n[geometry.patch]\n",
+            "a geometry patch section needs a name",
+        )
+
+    def test_unknown_flag(self) -> None:
+        self.assert_error(
+            self.with_patch(
+                self.default_patch_body().replace("flag = wall", "flag = ghost")
+            ),
+            "undefined flag 'ghost'",
+        )
+
+    def test_domain_and_void_flags_are_rejected(self) -> None:
+        for flag in ("bulk", "void"):
+            with self.subTest(flag=flag):
+                self.assert_error(
+                    self.with_patch(
+                        self.default_patch_body().replace(
+                            "flag = wall", f"flag = {flag}"
+                        )
+                    ),
+                    "geometry domain/void flag",
+                )
+
+    def test_entity_must_come_from_a_source(self) -> None:
+        self.assert_error(
+            self.with_patch(
+                self.default_patch_body().replace("entity = 2", "entity = 3")
+            ),
+            "is not produced by any [geometry.source.*]",
+        )
+
+    def test_patch_flag_needs_a_task(self) -> None:
+        self.assert_error(
+            self.with_patch(task=""),
+            "has no task",
+        )
+
+    def test_patch_flag_must_be_a_boundary_task(self) -> None:
+        self.assert_error(
+            self.with_patch(task="wall = bgk\n"),
+            "not a boundary operator",
+        )
+
+    def test_invalid_kind(self) -> None:
+        self.assert_error(
+            self.with_patch(
+                self.default_patch_body().replace("kind = wall", "kind = roof")
+            ),
+            "invalid patch kind",
+        )
+
+    def test_box_must_have_six_ordered_endpoints(self) -> None:
+        self.assert_error(
+            self.with_patch(
+                self.default_patch_body().replace(
+                    "box = 0.5, 0.5, 0.5, 3.5, 3.5, 3.5",
+                    "box = 3.5, 0.5, 0.5, 0.5, 3.5, 3.5",
+                )
+            ),
+            "must satisfy lo < hi",
+        )
+
+
 class InvalidSpecTest(CaseFileTest):
     def test_unknown_section(self) -> None:
         self.assert_error(BASE + "\n[bogus]\nx = 1\n", "unknown section [bogus]")

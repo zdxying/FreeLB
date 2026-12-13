@@ -1,6 +1,6 @@
 # Case generator and operator DSL (tools/casegen): decision record
 
-Status: closed (2026-11-10); phases 1–4 and the geometry patch binding are landed | Updated: 2026-12-11 | Target: record why the generator has this shape
+Status: closed (2026-11-10); phases 1–4 and the geometry patch binding are landed | Updated: 2026-12-13 | Target: record why the generator has this shape
 
 > Closed: `README.md` and the code explain usage and implementation, so this file records only the
 > decisions and rejected alternatives. It changes only when one of those decisions changes.
@@ -47,9 +47,11 @@ checking, diagnostics and a permanent maintenance surface.
   from an external tool.
 - **Source order is format semantics.** `[source.<name>]` applies in file order, and a later solid
   may override an earlier domain; the parser must not sort.
-- **Patch binding belongs to `src/`; casegen only writes the `.geo`.** `src/boundary/patch_binding.h`
-  maps a patch kind to task flag bits; `tests/feature/patch_bc` covers a per-entity override.
-  casegen does not yet emit `[patch.*]`.
+- **Patch binding belongs to `src/`; casegen writes the `.geo` and the bind call.**
+  `src/boundary/patch_binding.h` maps a patch kind to task flag bits; `tests/feature/patch_bc`
+  covers a per-entity override. casegen emits `[geometry.patch.<name>]` as a `.geo`
+  `[patch.<name>]` and generates `flbbc::bindPatches` with an entity override, so two patches of
+  one kind can still drive different tasks.
 
 ## 3. Rejected alternatives
 
@@ -72,5 +74,5 @@ checking, diagnostics and a permanent maintenance surface.
   `mpirun` checksum test; multi-layer/multi-axis `periodic` is unverified.
 - FP16: unverified; declare it only after a manual CUDA/FP16 run.
 - Geometry consumers: `.vti` export, CUDA device mirror, example migration beyond `cavity3d`, and
-  minimum wall-thickness validation. 2D stays as it is; `[patch.*]` emission waits for a golden.
+  minimum wall-thickness validation. 2D stays as it is.
 - Direct STL/CSG import: needs a geometry kernel/boolean operations.

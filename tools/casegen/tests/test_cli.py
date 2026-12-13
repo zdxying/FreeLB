@@ -132,6 +132,21 @@ role = domain
 box = 0, 0, 0, 4, 4, 4
 """
 
+PATCH3D = """
+[geometry.source.obstacle]
+shape = box
+entity = 2
+material = 2
+role = solid
+box = 1, 1, 1, 3, 3, 3
+
+[geometry.patch.obstacle]
+entity = 2
+kind = wall
+flag = wall
+box = 0.5, 0.5, 0.5, 3.5, 3.5, 3.5
+"""
+
 
 class CliTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -403,6 +418,29 @@ class CliTest(unittest.TestCase):
 
         code, out, err = self.generate("--check", "--selftest")
         self.assertEqual((code, err), (0, ""))
+
+    def test_geometry_patch_emits_recipe_and_binding(self) -> None:
+        text = BASE3D.replace(
+            "[flags]\nvoid = 1\nbulk = 2\n",
+            "[flags]\nvoid = 1\nbulk = 2\nwall = 4\n",
+        ).replace("[tasks]\nbulk = bgk\n", "[tasks]\nbulk = bgk\nwall = normal\n")
+        self.spec.write_text(text + SOURCE3D + PATCH3D, encoding="utf-8")
+        code, out, err = self.generate("--selftest")
+        self.assertEqual((code, err), (0, ""))
+
+        geo = (self.out / "geo_box3d.geo").read_text(encoding="utf-8")
+        lines = geo.splitlines()
+        self.assertIn("[patch.obstacle]", lines)
+        self.assertIn("entity = 2", lines)
+        self.assertIn("kind = wall", lines)
+        self.assertIn("box = 0.5, 0.5, 0.5, 3.5, 3.5, 3.5", lines)
+
+        cpp = (self.out / "geo_box3d.cpp").read_text(encoding="utf-8")
+        self.assertIn("patchByEntity[2] = WallFlag;", cpp)
+        self.assertIn("flbbc::bindPatches(", cpp)
+        self.assertIn("patchStats.wall", cpp)
+        self.assertIn("count_Bulk > GeometryDomainCells", cpp)
+        self.assertNotIn("count_Bulk != GeometryDomainCells", cpp)
 
     def test_without_sources_no_recipe_or_rules(self) -> None:
         self.spec.write_text(BASE3D, encoding="utf-8")

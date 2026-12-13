@@ -1,6 +1,6 @@
 # FreeLB architecture and module map
 
-Status: current (factual; no implementation phase) | Updated: 2026-12-11 | Target: let a change find its place before any code is written
+Status: current (factual; no implementation phase) | Updated: 2026-12-13 | Target: let a change find its place before any code is written
 
 > This file records the present: where things are, which way dependencies point, how data is
 > organised. It records no open work; a defect or todo belongs to the topic that owns it.
@@ -203,11 +203,11 @@ Outside `src/`:
 | `third_party/cse/` | the CSE code generator (optional) |
 | `tools/cse/` | csegen integration and the numerical verification contract |
 | `tools/geometry_build/` | `.geo` recipe -> `.flbgeo`; its own `Makefile`, no library target |
-| `tools/casegen/` | `.case` -> case scaffold, incl. `[geometry]`/`[geometry.source.*]` |
+| `tools/casegen/` | `.case` -> case scaffold, incl. `[geometry]`/`[geometry.source.*]`/`[geometry.patch.*]` |
 
 The geometry path is pinned by `tests/io/geometry_file`, `feature/voxel_geometry`,
-`feature/casegen_geo_box3d`, and `block/compact_mpi`; the Python generator has no C++ target and
-is run by `make test-casegen`.
+`feature/casegen_geo_box3d`, `feature/casegen_geo_patch3d`, and `block/compact_mpi`; the Python
+generator has no C++ target and is run by `make test-casegen`.
 
 ## 4. Assembly shape
 

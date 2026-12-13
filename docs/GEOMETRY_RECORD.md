@@ -1,6 +1,6 @@
 # Complex geometry: decision record
 
-Status: B0–B5, B7a and patch binding landed; B6a–c and B7b deferred | Updated: 2026-12-11 | Target: record what complex geometry supports and why sparse storage is deferred
+Status: B0–B5, B7a, patch binding and casegen patch emission landed; B6a–c and B7b deferred | Updated: 2026-12-13 | Target: record what complex geometry supports and why sparse storage is deferred
 
 > Exit condition: a production case is measured memory-bound, or the thin fixture must meet its
 > 0.25 owned-fill floor. Either reopens B6; until then this file is the decision record.
@@ -12,8 +12,9 @@ entity, material, boundary patches and a narrow surface band. `VoxelGeometryBuil
 STL meshes and box/sphere primitives; `io/geometry_file` persists the record as FLBGEO v1. A
 `.geo` recipe is the tracked source, compiled by `tools/geometry_build` into `.flbgeo`.
 `flbbc::bindPatches` maps a patch kind to a task flag and paints the boundary layer;
-`examples/cavity3d` and `examples/couette3d` consume a geometry file. The 2-D path is unchanged
-(AABB flag boxes), and the CUDA mirror is not done.
+`tools/casegen` emits `[geometry.patch.<name>]` as a `.geo` `[patch.<name>]` and generates the
+`bindPatches` call; `examples/cavity3d` and `examples/couette3d` consume a geometry file. The 2-D
+path is unchanged (AABB flag boxes), and the CUDA mirror is not done.
 
 Complex geometry is four separable concerns:
 
@@ -57,7 +58,7 @@ The fixture is a closed square helical duct (`tests/feature/geo_stl`); owned fil
 - **B6a active-slot storage** (fields by slots/bricks), **B6b physics consumers**, **B6c CUDA
   mirror**, **B7b active mask/policy tag**. Reopen only when a production case is memory-bound or
   the thin fixture must meet 0.25; start from `benchmarks/geo_storage` and `STORAGE_RECORD.md`.
-- `.vti` export, minimum wall-thickness validation, 2-D parity, and casegen emitting `[patch.*]`.
+- `.vti` export, minimum wall-thickness validation, and 2-D parity.
 - B3's `MaxBlocks` and `TargetOwnedFill` are helper parameters; the `.ini`/casegen keys are not
   wired.
 - B4 follow-ups: moving-wall mass at periodic strips (+1.7% at 150k), `couette3d` corner pairs,

@@ -114,10 +114,11 @@ record of role, entity, material, patches and a narrow surface band. `VoxelGeome
 rasterises STL meshes and box/sphere primitives, and `writeVoxelFlags` copies the mask into a
 block flag field (it overwrites the whole field, so call it after any `[region]` paint).
 
-A `.geo` file is the tracked source: one `[geometry]` block followed by ordered
-`[source.<name>]` blocks (`shape = box|sphere|stl`, `entity`, `material`, `role`, plus
-shape-specific keys). Source order is semantic: a later solid can overwrite an earlier domain
-cell.
+A `.geo` file is the tracked source: one `[geometry]` block, ordered `[source.<name>]` blocks
+(`shape = box|sphere|stl`, `entity`, `material`, `role`, plus shape-specific keys), and optional
+`[patch.<name>]` blocks (`entity`, `kind = wall|inlet|outlet|symmetry`, `box`). Source order is
+semantic: a later solid can overwrite an earlier domain cell; patches are applied after every
+source.
 
 ```bash
 make -C tools/geometry_build
@@ -130,11 +131,11 @@ version, scalar tag or digest is a hard error. It is native-endian and scalar-ta
 it from the `.geo` rather than moving it across architectures. `tools/casegen` can emit the
 `.geo` recipe for generated 3-D cases and add the Makefile rule that rebuilds the `.flbgeo`.
 
-Limits: `src/boundary/patch_binding.h` maps a patch kind to a task flag and `examples/cavity3d`
-binds its Wall patch, but casegen does not emit `[patch.*]` yet; there is no `.vti` export and no
-minimum wall-thickness validation; casegen records STL paths in the `.geo` recipe and does not
-parse STL/CSG itself; the 2-D path is unchanged, the CUDA mirror is not done, and
-only `examples/cavity3d` and `examples/couette3d` consume a geometry file.
+Limits: `src/boundary/patch_binding.h` maps a patch kind to a task flag; `casegen` emits
+`[geometry.patch.<name>]` as a `.geo` `[patch.<name>]` and binds it to one boundary flag. There
+is no `.vti` export and no minimum wall-thickness validation; casegen records STL paths in the
+`.geo` recipe and does not parse STL/CSG itself; the 2-D path is unchanged, the CUDA mirror is
+not done, and only `examples/cavity3d` and `examples/couette3d` consume a geometry file.
 
 ## MPI communication
 

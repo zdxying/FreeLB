@@ -16,7 +16,8 @@ Supported: 2D `D2Q9`, 3D `D3Q19`/`D3Q27`; schedules `hidden` and `plain` (the la
 `velocity`, `flag`, checkpoint/restart and checksum assertions; custom `.op` operators shared by
 host and CUDA; MPI output (`mpi = 1`) with `decompose = auto`; CUDA output (`cuda = 1`) for
 hidden, single-block cases; an optional 3D voxel-geometry file (`[geometry]`, `.flbgeo`) with a
-prebuilt file or a `[geometry.source.*]` recipe.
+prebuilt file or a `[geometry.source.*]` recipe, and optional `[geometry.patch.*]` boundary
+overlays bound to a task flag.
 
 Not supported: `open`/`anti_pressure`, CA solidification, free surface, AMR. casegen does not
 parse STL/CSG itself: an STL source is copied into a `.geo` recipe that `tools/geometry_build`
@@ -204,6 +205,32 @@ rejected. Source coordinates are written verbatim in the domain frame; STL paths
 the output directory. In both modes the generated code reads the record with
 `flbgeo::readGeometryFile<T>` and applies it with `flbgeo::writeVoxelFlags`, which overwrites the
 whole flag field and therefore runs after the `[region]` paints.
+
+`[geometry.patch.<name>]` adds one `[patch.<name>]` block to the `.geo` recipe and binds it to a
+task flag in the generated code:
+
+```ini
+[geometry.patch.obstacle]
+entity = 2
+kind = wall
+flag = wall
+box = 5.5, 5.5, 5.5, 10.5, 10.5, 10.5
+```
+
+| Key | Required | Value |
+| --- | --- | --- |
+| `entity` | yes | entity id of an existing `[geometry.source.*]` (when sources are present) |
+| `kind` | yes | `wall`, `inlet`, `outlet` or `symmetry` |
+| `flag` | yes | flag in `[flags]`; not the domain/void flag |
+| `box` | yes | patch selection box `x0,y0,z0,x1,y1,z1`, `lo < hi` per axis |
+
+The flag needs a standalone boundary task, for example `wall = normal` in `[tasks]`. The current
+boundary catalogue has `normal` and `movingwall`; an `inlet`, `outlet` or `symmetry` patch kind
+needs a matching boundary task, which casegen does not provide yet. The generated code calls
+`flbbc::bindPatches` with an entity override, so two patches of the same kind can drive different
+tasks; it prints the bound cell count per kind. Patch cells replace the domain flag, so the
+generated geometry self-check only requires the remaining domain count to be at most the record's
+domain count.
 
 ### Geometry: `[region.<name>]`
 

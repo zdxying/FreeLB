@@ -143,6 +143,18 @@ class GeometrySource:
 
 
 @dataclass
+class GeometryPatch:
+    """One ``[geometry.patch.<name>]`` overlay bound to an application flag."""
+
+    name: str
+    entity: int
+    kind: str                        # wall | inlet | outlet | symmetry
+    flag: str                        # flag name in [flags]
+    box: Tuple[float, ...]           # 6 endpoints, physical frame
+    line: int = 0
+
+
+@dataclass
 class GeometrySpec:
     """Optional voxel-geometry file that supplies the domain/void mask."""
 
@@ -152,6 +164,7 @@ class GeometrySpec:
     band_width: float = 1.5
     origin: Tuple[float, float, float] = (0.0, 0.0, 0.0)
     sources: List[GeometrySource] = field(default_factory=list)
+    patches: List[GeometryPatch] = field(default_factory=list)
 
 
 @dataclass

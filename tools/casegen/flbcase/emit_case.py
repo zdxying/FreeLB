@@ -539,7 +539,9 @@ def _geometry_lines(spec: CaseSpec, flag_ids: Dict[str, str]) -> List[str]:
     """Read the optional voxel geometry and apply its domain/void mask.
 
     ``writeVoxelFlags`` overwrites the whole flag field, so this runs after the
-    region actions and before the flag-count self-check.
+    region actions and before the flag-count self-check.  Patches are bound
+    after the mask: they replace the domain flag on band cells, which is why a
+    patch needs its own boundary task.
     """
     geometry = spec.geometry
     if geometry is None:
@@ -552,16 +554,51 @@ def _geometry_lines(spec: CaseSpec, flag_ids: Dict[str, str]) -> List[str]:
         name = getattr(geometry, key)
         if name not in flag_ids:
             raise CasegenError(f"[geometry] '{key}' names undefined flag '{name}'")
-    return [
-        "std::size_t GeometryDomainCells = 0;",
-        "{",
-        "  auto geometry_file = flbgeo::readGeometryFile<T>(%s);"
+    if not geometry.patches:
+        return [
+            "std::size_t GeometryDomainCells = 0;",
+            "{",
+            "  auto geometry_file = flbgeo::readGeometryFile<T>(%s);"
+            % _cpp_string(geometry.file),
+            "  GeometryDomainCells = geometry_file.Geometry.countRole(flbgeo::VoxelRole::Domain);",
+            "  flbgeo::writeVoxelFlags(geometry_file.Geometry, FlagFM, %s, %s);"
+            % (flag_ids[geometry.domain_flag], flag_ids[geometry.void_flag]),
+            "}",
+        ]
+
+    lines = [
+        "auto geometryFile = flbgeo::readGeometryFile<T>(%s);"
         % _cpp_string(geometry.file),
-        "  GeometryDomainCells = geometry_file.Geometry.countRole(flbgeo::VoxelRole::Domain);",
-        "  flbgeo::writeVoxelFlags(geometry_file.Geometry, FlagFM, %s, %s);"
+        "std::size_t GeometryDomainCells = "
+        "geometryFile.Geometry.countRole(flbgeo::VoxelRole::Domain);",
+        "flbgeo::writeVoxelFlags(geometryFile.Geometry, FlagFM, %s, %s);"
         % (flag_ids[geometry.domain_flag], flag_ids[geometry.void_flag]),
-        "}",
+        "",
+        "// geometry patches: bind each patched entity to its boundary flag",
+        "flbbc::PatchFlagMap patchFlags;",
+        "std::unordered_map<std::uint16_t, std::uint8_t> patchByEntity;",
     ]
+    for patch in geometry.patches:
+        lines.append(
+            "patchByEntity[%d] = %s;" % (patch.entity, flag_ids[patch.flag])
+        )
+    lines.extend(
+        [
+            "const flbbc::PatchBindStats patchStats = flbbc::bindPatches(",
+            "    geometryFile.Geometry, FlagFM, patchFlags, %s, &patchByEntity);"
+            % flag_ids[geometry.domain_flag],
+            'IF_MPI_RANK(0) {',
+            '  std::cout << "[patches] wall = " << patchStats.wall',
+            '            << " inlet = " << patchStats.inlet',
+            '            << " outlet = " << patchStats.outlet',
+            '            << " symmetry = " << patchStats.symmetry',
+            '            << " unmapped = " << patchStats.unmappedCells',
+            '            << " interior = " << patchStats.interiorCells',
+            "            << std::endl;",
+            "}",
+        ]
+    )
+    return lines
 
 
 def _flag_action_lines(
@@ -686,12 +723,22 @@ def _count_lines(spec: CaseSpec, flag_ids: Dict[str, str]) -> List[str]:
         )
     if spec.geometry is not None:
         domain = _pascal(spec.geometry.domain_flag)
-        lines.append(
-            'if (count_%s != GeometryDomainCells) { std::cerr << '
-            '"[flags] flag %s count " << count_%s << " != geometry domain " '
-            '<< GeometryDomainCells << "\\n"; return 1; }'
-            % (domain, spec.geometry.domain_flag, domain)
-        )
+        if spec.geometry.patches:
+            # Patches move boundary-band cells off the domain flag, so the
+            # exact equality only holds without patches.
+            lines.append(
+                'if (count_%s > GeometryDomainCells) { std::cerr << '
+                '"[flags] flag %s count " << count_%s << " > geometry domain " '
+                '<< GeometryDomainCells << "\\n"; return 1; }'
+                % (domain, spec.geometry.domain_flag, domain)
+            )
+        else:
+            lines.append(
+                'if (count_%s != GeometryDomainCells) { std::cerr << '
+                '"[flags] flag %s count " << count_%s << " != geometry domain " '
+                '<< GeometryDomainCells << "\\n"; return 1; }'
+                % (domain, spec.geometry.domain_flag, domain)
+            )
     return lines
 
 
@@ -1740,6 +1787,18 @@ def _render_geo(spec: CaseSpec, out_dir: str) -> str:
             rel = os.path.relpath(os.path.abspath(absolute), os.path.abspath(out_dir))
             lines.append("path = %s" % rel.replace(os.sep, "/"))
             lines.append("closed = %d" % (1 if source.closed else 0))
+        lines.append("")
+    for patch in geometry.patches:
+        lines.append("[patch.%s]" % patch.name)
+        lines.append("entity = %d" % patch.entity)
+        lines.append("kind = %s" % patch.kind)
+        lines.append(
+            "box = %s"
+            % ", ".join(
+                _num(value, f"[geometry.patch.{patch.name}] box")
+                for value in patch.box
+            )
+        )
         lines.append("")
     return "\n".join(lines)
 

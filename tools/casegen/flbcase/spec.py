@@ -34,6 +34,7 @@ from .model import (
     WRITERS,
     CaseSpec,
     CasegenError,
+    GeometryPatch,
     GeometrySource,
     GeometrySpec,
     Region,
@@ -274,8 +275,8 @@ def _scan(path: str, text: str) -> Dict[str, _Section]:
             if match is None:
                 raise CasegenError(
                     f"malformed section header {line!r} "
-                    "(expected [section], [region.<name>] or "
-                    "[geometry.source.<name>])",
+                    "(expected [section], [region.<name>], "
+                    "[geometry.source.<name>] or [geometry.patch.<name>])",
                     SourceSpan(path, lineno),
                 )
             base, sub, sub2 = match.group(1), match.group(2), match.group(3)
@@ -301,6 +302,15 @@ def _scan(path: str, text: str) -> Dict[str, _Section]:
                     )
                 name, kind = f"geometry.source.{sub2}", "geometry_source"
                 sub = sub2
+            elif base == "geometry" and sub == "patch":
+                if sub2 is None:
+                    raise CasegenError(
+                        "a geometry patch section needs a name: "
+                        "[geometry.patch.<name>]",
+                        SourceSpan(path, lineno),
+                    )
+                name, kind = f"geometry.patch.{sub2}", "geometry_patch"
+                sub = sub2
             else:
                 if sub is not None or sub2 is not None:
                     raise CasegenError(
@@ -312,7 +322,8 @@ def _scan(path: str, text: str) -> Dict[str, _Section]:
                     known = ", ".join(f"[{item}]" for item in _FIXED_SECTIONS)
                     raise CasegenError(
                         f"unknown section [{base}] (known sections: {known}, "
-                        "[region.<name>], [geometry.source.<name>])",
+                        "[region.<name>], [geometry.source.<name>], "
+                        "[geometry.patch.<name>])",
                         SourceSpan(path, lineno),
                     )
                 name, kind = base, base
@@ -518,17 +529,72 @@ def _build_geometry_sources(
     ]
 
 
+def _build_geometry_patch(path: str, section: _Section) -> GeometryPatch:
+    view = _View(path, section)
+    view.reject_unknown(("entity", "kind", "box", "flag"))
+    entity = view.get_int("entity", minimum=0, maximum=65535)
+    assert entity is not None
+    kind = view.get_str("kind").lower()
+    if kind not in ("wall", "inlet", "outlet", "symmetry"):
+        view.error(
+            f"invalid patch kind {kind!r} (use wall, inlet, outlet or symmetry)",
+            "kind",
+        )
+    flag = view.get_str("flag")
+    assert flag is not None
+    if not _NAME_RE.match(flag):
+        view.error(f"invalid flag name {flag!r}", "flag")
+    box = view.get_float_list("box")
+    if len(box) != 6:
+        view.error(f"'box' needs 6 values (lo, hi per axis), got {len(box)}", "box")
+    for axis in range(3):
+        if not box[axis] < box[axis + 3]:
+            view.error(
+                f"'box' axis {axis} must satisfy lo < hi, got "
+                f"{box[axis]} .. {box[axis + 3]}",
+                "box",
+            )
+    return GeometryPatch(
+        name=section.sub or "",
+        entity=entity,
+        kind=kind,
+        flag=flag,
+        box=tuple(box),
+        line=section.line,
+    )
+
+
+def _build_geometry_patches(
+    path: str, sections: Dict[str, _Section]
+) -> List[GeometryPatch]:
+    return [
+        _build_geometry_patch(path, section)
+        for section in sections.values()
+        if section.kind == "geometry_patch"
+    ]
+
+
 def _build_geometry(
     path: str, sections: Dict[str, _Section], dim: int, flags: Dict[str, int]
 ) -> Optional[GeometrySpec]:
     source_sections = [
         section for section in sections.values() if section.kind == "geometry_source"
     ]
+    patch_sections = [
+        section for section in sections.values() if section.kind == "geometry_patch"
+    ]
     if "geometry" not in sections:
         if source_sections:
             first = source_sections[0]
             raise CasegenError(
                 f"[geometry.source.{first.sub}] needs a [geometry] section "
+                "with 'file'",
+                SourceSpan(path, first.line),
+            )
+        if patch_sections:
+            first = patch_sections[0]
+            raise CasegenError(
+                f"[geometry.patch.{first.sub}] needs a [geometry] section "
                 "with 'file'",
                 SourceSpan(path, first.line),
             )
@@ -561,13 +627,48 @@ def _build_geometry(
     )
     if len(origin) != 3:
         view.error(f"'origin' needs 3 values, got {len(origin)}", "origin")
+
+    sources = _build_geometry_sources(path, sections)
+    patches = _build_geometry_patches(path, sections)
+    source_entities = {source.entity for source in sources}
+    flag_by_entity: Dict[int, str] = {}
+    for patch in patches:
+        span = SourceSpan(path, patch.line)
+        if patch.flag not in flags:
+            raise CasegenError(
+                f"[geometry.patch.{patch.name}] names undefined flag "
+                f"{patch.flag!r} (defined: {', '.join(flags)})",
+                span,
+            )
+        if patch.flag in (domain_flag, void_flag):
+            raise CasegenError(
+                f"[geometry.patch.{patch.name}] flag {patch.flag!r} is the "
+                "geometry domain/void flag; a patch needs its own boundary flag",
+                span,
+            )
+        if source_entities and patch.entity not in source_entities:
+            raise CasegenError(
+                f"[geometry.patch.{patch.name}] entity {patch.entity} is not "
+                "produced by any [geometry.source.*] section",
+                span,
+            )
+        previous = flag_by_entity.get(patch.entity)
+        if previous is not None and previous != patch.flag:
+            raise CasegenError(
+                f"[geometry.patch.{patch.name}] entity {patch.entity} already "
+                f"binds to flag {previous!r}; one entity can map to one flag",
+                span,
+            )
+        flag_by_entity[patch.entity] = patch.flag
+
     return GeometrySpec(
         file=file,
         domain_flag=domain_flag,
         void_flag=void_flag,
         band_width=float(band_width),
         origin=tuple(float(value) for value in origin),
-        sources=_build_geometry_sources(path, sections),
+        sources=sources,
+        patches=patches,
     )
 
 
@@ -1132,6 +1233,32 @@ def validate_case(spec: CaseSpec, sections: Optional[Dict[str, _Section]] = None
 
     # More bits first: a composite key must be tested before its parts.
     spec.tasks.sort(key=lambda item: bin(_task_bits(spec, item)).count("1"), reverse=True)
+
+    # Geometry patches replace the domain flag with one boundary flag, so the
+    # flag needs a task key of its own (a composite key would never match the
+    # single-bit patch cell).
+    if spec.geometry is not None:
+        for patch in spec.geometry.patches:
+            span = _span_for(path, sections, f"geometry.patch.{patch.name}")
+            task = spec.task_for(patch.flag)
+            if task is None:
+                raise CasegenError(
+                    f"[geometry.patch.{patch.name}] flag '{patch.flag}' has no "
+                    "task; the patch cells would never collide",
+                    span,
+                )
+            if task.flags != [patch.flag]:
+                raise CasegenError(
+                    f"[geometry.patch.{patch.name}] flag '{patch.flag}' must be "
+                    "a standalone [tasks] key; patch cells carry that single bit",
+                    span,
+                )
+            if task.op not in BOUNDARIES:
+                raise CasegenError(
+                    f"[geometry.patch.{patch.name}] flag '{patch.flag}' maps to "
+                    f"'{task.op}', which is not a boundary operator",
+                    span,
+                )
 
     # Region references and ordering --------------------------------------
     assigned: set = set()

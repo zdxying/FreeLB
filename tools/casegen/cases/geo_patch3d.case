@@ -1,0 +1,72 @@
+# geo_patch3d: [geometry.patch.*] acceptance spec for tools/casegen.
+#
+# The geometry file supplies a solid obstacle and one Wall patch on its
+# surface band.  The patch is emitted as [patch.obstacle] in the .geo recipe and
+# bound to the `wall` flag in the generated C++, so the obstacle's bounce-back
+# cells are selected by the record instead of an AABB painted per case.
+
+[case]
+name = geo_patch3d
+dim = 3
+float = double
+latset = D3Q19
+
+[fields]
+list = RHO, VELOCITY, POP
+
+[flags]
+void = 1
+bulk = 2
+wall = 4
+
+[grid]
+n = 16, 16, 16
+cell_len = 1
+block_cell_len = 10
+thread_num = 1
+decompose = single
+
+[physics]
+converter = simplified
+char_u = 0.1
+rt = 0.56
+rho_init = 1
+init_u = 0, 0, 0
+
+[geometry]
+file = geo_patch3d.flbgeo
+domain_flag = bulk
+void_flag = void
+
+[geometry.source.domain]
+shape = box
+entity = 1
+material = 1
+role = domain
+box = 0, 0, 0, 16, 16, 16
+
+[geometry.source.obstacle]
+shape = box
+entity = 2
+material = 2
+role = solid
+box = 6, 6, 6, 10, 10, 10
+
+[geometry.patch.obstacle]
+entity = 2
+kind = wall
+flag = wall
+box = 5.5, 5.5, 5.5, 10.5, 10.5, 10.5
+
+[tasks]
+bulk = bgk
+wall = normal
+
+[schedule]
+type = hidden
+steps = 10
+output_step = 10
+tol = 0
+checkpoint_step = 0
+restart = 0
+restart_dir = ./ckpt
