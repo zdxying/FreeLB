@@ -101,6 +101,26 @@ for i in "${!DIRS[@]}"; do
   fi
 done
 
+# Geometry goldens invoke tools/geometry_build from their own Makefiles.  Build
+# it once before the parallel phase: two concurrent `make -C tools/geometry_build`
+# runs can replace geometry_build.exe while another target is executing it
+# (ETXTBSY).  Targets still run the binary themselves; it is read-only at that
+# point.
+needs_geometry_build=0
+for d in "${DIRS[@]}"; do
+  if grep -q "tools/geometry_build" "$d/Makefile"; then
+    needs_geometry_build=1
+    break
+  fi
+done
+if [ "$needs_geometry_build" = 1 ]; then
+  if ! make -C ../tools/geometry_build >"$WORK/geometry_build.log" 2>&1; then
+    echo "FAIL  tools/geometry_build (prebuild)"
+    tail -n 10 "$WORK/geometry_build.log"
+    exit 1
+  fi
+fi
+
 # Phase 1: clean build of one target.  Writes its console block and a status
 # token (OK, SKIP, FAIL:<reason>) for the parent.
 build_one() {
