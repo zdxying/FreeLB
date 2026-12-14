@@ -4,7 +4,8 @@
 # The [geometry.source.domain] recipe below is emitted as geo_box3d.geo, and
 # the generated Makefile rebuilds geo_box3d.flbgeo from it with
 # tools/geometry_build before linking the case.  The .flbgeo is a build
-# product, not a tracked fixture.
+# product, not a tracked fixture.  A constant body force drives a nonzero flow
+# so the checksum pins the generated no-patch path.
 #
 # Boundary patches stored in the geometry file can drive task flags through
 # src/boundary/patch_binding.h; this generated case binds none, so task
@@ -17,7 +18,7 @@ float = double
 latset = D3Q19
 
 [fields]
-list = RHO, VELOCITY, POP
+list = RHO, VELOCITY, POP, FORCE
 
 [flags]
 void = 1
@@ -36,6 +37,7 @@ char_u = 0.1
 rt = 0.56
 rho_init = 1
 init_u = 0, 0, 0
+force = 0.0001, 0, 0
 
 [geometry]
 file = geo_box3d.flbgeo
@@ -50,7 +52,7 @@ role = domain
 box = 0, 0, 0, 16, 16, 16
 
 [tasks]
-bulk = bgk
+bulk = bgk_force
 
 [schedule]
 type = hidden
@@ -64,3 +66,9 @@ restart_dir = ./ckpt
 [output]
 writers = rho, velocity
 flag_writer = 0
+
+[checksum]
+enable = 1
+expect_pop = 809.9454626
+expect_rho = 5831.926978
+tol = 1e-6

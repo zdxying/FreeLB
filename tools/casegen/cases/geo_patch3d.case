@@ -3,7 +3,9 @@
 # The geometry file supplies a solid obstacle and one Wall patch on its
 # surface band.  The patch is emitted as [patch.obstacle] in the .geo recipe and
 # bound to the `wall` flag in the generated C++, so the obstacle's bounce-back
-# cells are selected by the record instead of an AABB painted per case.
+# cells are selected by the record instead of an AABB painted per case.  A
+# constant body force drives a nonzero flow so the checksum covers the
+# obstacle/patch interaction.
 
 [case]
 name = geo_patch3d
@@ -12,7 +14,7 @@ float = double
 latset = D3Q19
 
 [fields]
-list = RHO, VELOCITY, POP
+list = RHO, VELOCITY, POP, FORCE
 
 [flags]
 void = 1
@@ -32,6 +34,7 @@ char_u = 0.1
 rt = 0.56
 rho_init = 1
 init_u = 0, 0, 0
+force = 0.0001, 0, 0
 
 [geometry]
 file = geo_patch3d.flbgeo
@@ -59,14 +62,20 @@ flag = wall
 box = 5.5, 5.5, 5.5, 10.5, 10.5, 10.5
 
 [tasks]
-bulk = bgk
+bulk = bgk_force
 wall = normal
 
 [schedule]
 type = hidden
-steps = 10
-output_step = 10
+steps = 100
+output_step = 100
 tol = 0
 checkpoint_step = 0
 restart = 0
 restart_dir = ./ckpt
+
+[checksum]
+enable = 1
+expect_pop = 809.9557182
+expect_rho = 5831.941524
+tol = 1e-6
