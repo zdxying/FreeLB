@@ -19,7 +19,8 @@
  */
 
 // geometry_build.cpp
-// Reads the shared .geo recipe and builds a .flbgeo file.
+// Reads the shared .geo recipe and builds a .flbgeo file.  With --info it
+// instead reads an existing .flbgeo and prints the same summary.
 //
 // The recipe is parsed by hand instead of with iniReader because the order of
 // [source.*] sections is part of the semantics: the builder applies sources in
@@ -570,12 +571,44 @@ const char* patchKindName(flbgeo::PatchKind kind) {
   return "unknown";
 }
 
+template <typename T>
+void printSummary(const flbgeo::VoxelGeometry<T>& geometry,
+                  std::size_t sourceCount, const std::string& targetLabel,
+                  const std::string& targetPath) {
+  std::cout << "[geometry_build] grid " << geometry.getNx() << "x"
+            << geometry.getNy() << "x" << geometry.getNz() << ", sources "
+            << sourceCount << ", domain "
+            << geometry.countRole(flbgeo::VoxelRole::Domain) << ", solid "
+            << geometry.countRole(flbgeo::VoxelRole::Solid) << ", outside "
+            << geometry.countRole(flbgeo::VoxelRole::Outside) << ", band "
+            << geometry.getBandSize() << ", patches "
+            << geometry.getPatchCount() << ", " << targetLabel << " "
+            << targetPath << std::endl;
+  for (std::size_t p = 0; p < geometry.getPatchCount(); ++p) {
+    const flbgeo::BoundaryPatch& patch = geometry.getPatch(p);
+    std::cout << "[geometry_build] patch " << p << ": entity " << patch.Entity
+              << ", kind " << patchKindName(patch.Kind) << ", cells "
+              << patch.Cells.size() << std::endl;
+  }
+  std::cout << "[geometry_build] digest 0x" << std::hex
+            << flbgeo::geometryDigest(geometry) << std::dec << std::endl;
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
+  if (argc == 3 && (std::string(argv[1]) == "--info" ||
+                    std::string(argv[1]) == "-i")) {
+    const std::string path = argv[2];
+    const flbgeo::GeometryFile<T> file = flbgeo::readGeometryFile<T>(path);
+    printSummary(file.Geometry, file.Recipe.Sources.size(), "file", path);
+    return 0;
+  }
   if (argc != 4 || std::string(argv[2]) != "-o" || std::string(argv[1]).empty() ||
       std::string(argv[3]).empty()) {
-    std::cerr << "usage: geometry_build <recipe.geo> -o <out.flbgeo>" << std::endl;
+    std::cerr << "usage: geometry_build <recipe.geo> -o <out.flbgeo>"
+              << std::endl;
+    std::cerr << "       geometry_build --info <geometry.flbgeo>" << std::endl;
     if (argc > 1 && std::string(argv[1]).rfind("-", 0) == 0) {
       std::cerr << "geometry_build: unknown argument '" << argv[1] << "'"
                 << std::endl;
@@ -657,23 +690,7 @@ int main(int argc, char* argv[]) {
   const flbgeo::VoxelGeometry<T> geometry = builder.build();
   flbgeo::writeGeometryFile(outputPath, geometry, recipe);
 
-  std::cout << "[geometry_build] grid " << geometrySpec.Nx << "x"
-            << geometrySpec.Ny << "x" << geometrySpec.Nz << ", sources "
-            << recipe.Sources.size() << ", domain "
-            << geometry.countRole(flbgeo::VoxelRole::Domain) << ", solid "
-            << geometry.countRole(flbgeo::VoxelRole::Solid) << ", outside "
-            << geometry.countRole(flbgeo::VoxelRole::Outside) << ", band "
-            << geometry.getBandSize() << ", patches "
-            << geometry.getPatchCount() << ", output " << outputPath
-            << std::endl;
-  for (std::size_t p = 0; p < geometry.getPatchCount(); ++p) {
-    const flbgeo::BoundaryPatch& patch = geometry.getPatch(p);
-    std::cout << "[geometry_build] patch " << p << ": entity " << patch.Entity
-              << ", kind " << patchKindName(patch.Kind) << ", cells "
-              << patch.Cells.size() << std::endl;
-  }
-  std::cout << "[geometry_build] digest 0x" << std::hex
-            << flbgeo::geometryDigest(geometry) << std::dec << std::endl;
+  printSummary(geometry, recipe.Sources.size(), "output", outputPath);
 
   return 0;
 }
