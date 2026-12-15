@@ -116,6 +116,8 @@ int main() {
                 NbrDirection::XP | NbrDirection::YP);
   NS_Peri.Setup(cornerLR, NbrDirection::XP | NbrDirection::YN, cornerUL,
                 NbrDirection::XN | NbrDirection::YP);
+  CHECK(NS_Peri.isCurrent());
+  CHECK_EQ(NS_Peri.getGeneration(), geo.getGeometryGeneration());
 
   const auto& block = geo.getBlock(0);
   const int overlap = block.getOverlap();
@@ -208,6 +210,21 @@ int main() {
   CHECK_NEAR(py1, py0, T(1e-11) * std::max(std::abs(py0), T(1)));
   // the flow must survive: a copy that drops the image decays it.
   CHECK(std::abs(px1) > T(0.5) * std::abs(px0));
+
+  // Derived-table lifecycle: explicit invalidation and a geometry generation
+  // bump both require Rebuild(); Rebuild must restore the stored face pairs.
+  NS_Peri.Invalidate();
+  CHECK(!NS_Peri.isCurrent());
+  NS_Peri.Rebuild();
+  CHECK(NS_Peri.isCurrent());
+  CHECK_EQ(NS_Peri.getGeneration(), geo.getGeometryGeneration());
+  geo.bumpGeometryGeneration();
+  CHECK(!NS_Peri.isCurrent());
+  NS_Peri.Rebuild();
+  CHECK(NS_Peri.isCurrent());
+  CHECK_EQ(NS_Peri.getGeneration(), geo.getGeometryGeneration());
+  NS_Peri.Apply();
+  CHECK(checkHalo(-1, 0, Nx - 1, 0, NbrDirection::XN) > 0);
 
   return flbtest::summary("feature/periodic_copy");
 }

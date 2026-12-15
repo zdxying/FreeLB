@@ -92,6 +92,8 @@ int main() {
   flbbc::InterpolatedBBManager<decltype(NSLattice), decltype(flagFM)> ibb(
     NSLattice, flagFM, record, VoidFlag);
   CHECK(ibb.getLinkCount() > 0);
+  CHECK(ibb.isCurrent());
+  CHECK_EQ(ibb.getGeneration(), geo.getGeometryGeneration());
 
   std::size_t fractional{};
   std::size_t fallback{};
@@ -155,6 +157,46 @@ int main() {
   CHECK(drift <= T(1e-10) * std::abs(before));
   CHECK(maxU < T(1e-12));
 
+  // Derived-table lifecycle: an explicit invalidation or geometry generation
+  // bump must be followed by a rebuild before Apply; rebuilding unchanged flags
+  // preserves the table.
+  const std::size_t stableLinks = ibb.getLinkCount();
+  ibb.Invalidate();
+  CHECK(!ibb.isCurrent());
+  ibb.Rebuild();
+  CHECK(ibb.isCurrent());
+  CHECK_EQ(ibb.getLinkCount(), stableLinks);
+  geo.bumpGeometryGeneration();
+  CHECK(!ibb.isCurrent());
+  ibb.Rebuild();
+  CHECK(ibb.isCurrent());
+  CHECK_EQ(ibb.getGeneration(), geo.getGeometryGeneration());
+  CHECK_EQ(ibb.getLinkCount(), stableLinks);
+
+  // Flag repainting does not bump the geometry generation: invalidate/rebuild
+  // must pick up the new flag field and drop the links of a cell made void.
+  const std::size_t removedCell = ibb.getLinks(0).empty()
+                                    ? static_cast<std::size_t>(-1)
+                                    : ibb.getLinks(0).front().CellId;
+  CHECK(removedCell != static_cast<std::size_t>(-1));
+  if (removedCell != static_cast<std::size_t>(-1)) {
+    auto& flags = flagFM.getBlockField(0).getField(0);
+    flags.set(removedCell, VoidFlag);
+    ibb.Invalidate();
+    CHECK(!ibb.isCurrent());
+    ibb.Rebuild();
+    CHECK(ibb.isCurrent());
+    bool stillLinked = false;
+    for (const auto& link : ibb.getLinks(0)) {
+      if (link.CellId == removedCell) {
+        stillLinked = true;
+        break;
+      }
+    }
+    CHECK(!stillLinked);
+    CHECK(ibb.getLinkCount() > 0);
+  }
+
   // Seam fixture: the same record in 2x2x2 blocks.  The link table must see
   // the same owned links through the halo, and the multi-block run must keep
   // the same total mass.
@@ -170,7 +212,7 @@ int main() {
   flbbc::InterpolatedBBManager<decltype(NSLattice2), decltype(flagFM2)> ibb2(
     NSLattice2, flagFM2, record, VoidFlag);
   CHECK(ibb2.getLinkCount() > 0);
-  CHECK_EQ(ibb2.getLinkCount(), ibb.getLinkCount());
+  CHECK_EQ(ibb2.getLinkCount(), stableLinks);
 
   auto totalMass2 = [&]() {
     T sum{};
@@ -207,6 +249,19 @@ int main() {
             << " mass_before=" << before2 << " mass_after=" << after2
             << " drift=" << drift2 << std::endl;
   CHECK(drift2 <= T(1e-10) * std::abs(before2));
+
+  CHECK(ibb2.isCurrent());
+  const std::size_t stableLinks2 = ibb2.getLinkCount();
+  ibb2.Invalidate();
+  CHECK(!ibb2.isCurrent());
+  ibb2.Rebuild();
+  CHECK(ibb2.isCurrent());
+  CHECK_EQ(ibb2.getLinkCount(), stableLinks2);
+  geo2.bumpGeometryGeneration();
+  CHECK(!ibb2.isCurrent());
+  ibb2.Rebuild();
+  CHECK(ibb2.isCurrent());
+  CHECK_EQ(ibb2.getGeneration(), geo2.getGeometryGeneration());
 
   return flbtest::summary("feature/link_bc");
 }

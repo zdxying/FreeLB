@@ -34,6 +34,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "boundary/derived_boundary.h"
 #include "boundary/surface_link.h"
 #include "data_struct/Vector.h"
 #include "geometry/voxel_geometry.h"
@@ -75,10 +76,34 @@ class InterpolatedBBManager {
       : _lat(lat), _flagFM(flagFM), _record(record), _voidflag(voidflag),
         _periodicFlag(periodicFlag), _wallVelocities(wallVelocities),
         _wallMotions(wallMotions), _periodicAxes(periodicAxes) {
+    Rebuild();
+  }
+
+  // Rebuild the link table from the current flags and record.  Flag repainting
+  // does not bump the geometry generation, so callers must invalidate (or
+  // rebuild) explicitly after a repaint.
+  void Rebuild() {
+    _fallbackNoSample = 0;
+    _fallbackNoCross = 0;
+    _fallbackOutOfRange = 0;
     Build();
+    _stamp.mark(_lat.getGeo().getGeometryGeneration());
+  }
+
+  void Invalidate() { _stamp.invalidate(); }
+
+  bool isCurrent() const {
+    return _stamp.isCurrent(_lat.getGeo().getGeometryGeneration());
+  }
+
+  std::uint64_t getGeneration() const { return _stamp.generation; }
+
+  void validate() const {
+    _stamp.check(_lat.getGeo().getGeometryGeneration(), "InterpolatedBBManager");
   }
 
   void Apply() {
+    validate();
     for (std::size_t ib = 0; ib < _links.size(); ++ib) {
       auto& blocklat = _lat.getBlockLat(static_cast<int>(ib));
       const auto& links = _links[ib];
@@ -319,6 +344,7 @@ class InterpolatedBBManager {
   std::size_t _fallbackNoCross = 0;
   std::size_t _fallbackOutOfRange = 0;
   std::vector<std::vector<SurfaceLink<T>>> _links;
+  BoundaryTableStamp _stamp;
 };
 
 }  // namespace flbbc

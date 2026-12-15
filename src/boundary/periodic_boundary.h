@@ -21,6 +21,7 @@
 #pragma once
 
 #include "boundary/basic_boundary.h"
+#include "boundary/derived_boundary.h"
 #include "lbm/moment.h"
 
 
@@ -155,6 +156,15 @@ class FixedPeriodicBoundaryManager {
 
   BLOCKFIELDMANAGER &BlockFManager;
 
+  struct FacePair {
+    AABB<T, D> box0;
+    NbrDirection dir0;
+    AABB<T, D> box1;
+    NbrDirection dir1;
+  };
+  std::vector<FacePair> _pairs;
+  flbbc::BoundaryTableStamp _stamp;
+
  public:
   FixedPeriodicBoundaryManager(std::string name, BLOCKLATTICEMANAGER &lat,
                             BLOCKFIELDMANAGER &BlockFM, std::uint8_t cellflag,
@@ -172,6 +182,30 @@ class FixedPeriodicBoundaryManager {
                             BlockFManager.getBlockField(i).getField(0), BdCellFlag,
                             voidFlag);
     }
+    _stamp.mark(LatMan.getGeo().getGeometryGeneration());
+  }
+
+  // Rebuild after a block/geometry rebuild or a flag repaint (flag repainting
+  // does not bump the geometry generation, so invalidate explicitly first).
+  void Rebuild() {
+    Init();
+    for (const FacePair& pair : _pairs) {
+      ApplySetup(pair.box0, pair.dir0, pair.box1, pair.dir1);
+    }
+    _stamp.mark(LatMan.getGeo().getGeometryGeneration());
+  }
+
+  void Invalidate() { _stamp.invalidate(); }
+
+  bool isCurrent() const {
+    return _stamp.isCurrent(LatMan.getGeo().getGeometryGeneration());
+  }
+
+  std::uint64_t getGeneration() const { return _stamp.generation; }
+
+  void validate() const {
+    _stamp.check(LatMan.getGeo().getGeometryGeneration(),
+                 "FixedPeriodicBoundaryManager");
   }
 
  private:
@@ -248,8 +282,16 @@ class FixedPeriodicBoundaryManager {
   }
 
  public:
-  void Setup(const AABB<T, D>& box0, NbrDirection dir0, 
-  const AABB<T, D>& box1, NbrDirection dir1) {
+  void Setup(const AABB<T, D>& box0, NbrDirection dir0,
+             const AABB<T, D>& box1, NbrDirection dir1) {
+    _pairs.push_back(FacePair{box0, dir0, box1, dir1});
+    ApplySetup(box0, dir0, box1, dir1);
+    _stamp.mark(LatMan.getGeo().getGeometryGeneration());
+  }
+
+ private:
+  void ApplySetup(const AABB<T, D>& box0, NbrDirection dir0,
+                  const AABB<T, D>& box1, NbrDirection dir1) {
     // set periodic boundary condition for cells within box0 and box1
     for (std::size_t i = 0; i < BdBlocks.size(); ++i) {
       auto &bdBlock = BdBlocks[i];
@@ -346,7 +388,9 @@ class FixedPeriodicBoundaryManager {
     }
   }
 
+ public:
   void Apply() {
+    validate();
 #ifndef SingleBlock_OMP
 #pragma omp parallel for num_threads(Thread_Num)
 #endif
