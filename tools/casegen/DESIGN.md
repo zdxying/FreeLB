@@ -1,6 +1,6 @@
 # Case generator and operator DSL (tools/casegen): decision record
 
-Status: closed (2026-11-10); phases 1–4 and the geometry patch binding are landed | Updated: 2026-12-13 | Target: record why the generator has this shape
+Status: closed (2026-11-10); phases 1–4 and the geometry patch binding are landed | Updated: 2026-12-15 | Target: record why the generator has this shape
 
 > Closed: `README.md` and the code explain usage and implementation, so this file records only the
 > decisions and rejected alternatives. It changes only when one of those decisions changes.
@@ -70,9 +70,6 @@ checking, diagnostics and a permanent maintenance surface.
 
 - `open` / `anti_pressure`: the largest missing boundary family; do it once there is a real case
   and a fixed baseline.
-- `plain` + MPI: the generated code errors out when `mpi().getSize() > 1` until there is an
-  `mpirun` checksum test; multi-layer/multi-axis `periodic` is unverified.
-- FP16: unverified; declare it only after a manual CUDA/FP16 run.
 - Geometry consumers: `.vti` export, CUDA device mirror, example migration beyond `cavity3d`, and
   minimum wall-thickness validation. 2D stays as it is.
 - Direct STL/CSG import: needs a geometry kernel/boolean operations.

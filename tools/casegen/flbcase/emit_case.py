@@ -28,7 +28,8 @@ arity and the geometry constructor.
 flags, tasks, writers, restart) plus the device mirrors, a per-step
 ``CuDevMultiBlockStep`` per step and ``CuDevMultiBlockApplyCellDynamics``
 for output passes, with a synchronous ``copyToHost`` over all blocks before
-every host-side consumer.
+every host-side consumer.  ``fp16 = 1`` uses ``cudev::RegCell`` and
+``FREELB_POP_FP16``.
 """
 
 from __future__ import annotations
@@ -1411,9 +1412,10 @@ def _render_cpp(spec: CaseSpec) -> str:
         # The kernels and the host share one task list built around the device
         # cell; the host cell of the same fields is only used by the writers
         # and the checksums, which go through the field managers.
+        cell_type = "cudev::RegCell" if getattr(spec, "fp16", False) else "cudev::Cell"
         lines.append(
-            "  using CELL = cudev::Cell<T, LatSet, "
-            "typename ExtractCudevFieldPack<FIELDS>::cudev_pack>;"
+            "  using CELL = %s<T, LatSet, "
+            "typename ExtractCudevFieldPack<FIELDS>::cudev_pack>;" % cell_type
         )
     else:
         lines.append("  using CELL = Cell<T, LatSet, FIELDS>;")
@@ -1826,6 +1828,8 @@ def _render_makefile(spec: CaseSpec, out_dir: str, repo_root: str) -> str:
                 "FLAGS += --expt-relaxed-constexpr",
             ]
         )
+        if getattr(spec, "fp16", False):
+            lines.append("FLAGS += -DFREELB_POP_FP16")
     elif mpi:
         # make.mk already keys the MPI build on these two: CXXC picks mpic++
         # (never g++) and -DMPI_ENABLED opens the MPI paths.  Setting only one

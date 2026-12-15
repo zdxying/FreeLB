@@ -379,7 +379,7 @@ def _scan(path: str, text: str) -> Dict[str, _Section]:
 def _build_case(path: str, sections: Dict[str, _Section], dim: int) -> Dict[str, Any]:
     view = _View(path, sections["case"])
     view.reject_unknown(
-        ("name", "dim", "float", "latset", "cuda", "selftest", "mpi")
+        ("name", "dim", "float", "latset", "cuda", "selftest", "mpi", "fp16")
     )
 
     name = view.get_str("name")
@@ -405,6 +405,7 @@ def _build_case(path: str, sections: Dict[str, _Section], dim: int) -> Dict[str,
     cuda = view.get_bool("cuda", required=False, default=False)
     selftest = view.get_bool("selftest", required=False, default=False)
     mpi = view.get_bool("mpi", required=False, default=False)
+    fp16 = view.get_bool("fp16", required=False, default=False)
     return {
         "name": name,
         "float_type": float_type,
@@ -412,6 +413,7 @@ def _build_case(path: str, sections: Dict[str, _Section], dim: int) -> Dict[str,
         "cuda": bool(cuda),
         "selftest": bool(selftest),
         "mpi": bool(mpi),
+        "fp16": bool(fp16),
     }
 
 
@@ -1002,6 +1004,7 @@ def _build_spec(path: str, sections: Dict[str, _Section]) -> CaseSpec:
         operators=operators,
         selftest=case_values["selftest"],
         geometry=geometry,
+        fp16=case_values["fp16"],
     )
     # [case] mpi is a case-file switch, not part of the frozen block model;
     # CaseSpec is a plain dataclass, so it travels on the instance.
@@ -1131,6 +1134,19 @@ def validate_case(spec: CaseSpec, sections: Optional[Dict[str, _Section]] = None
             "generate a CPU case for MPI",
             _span_for(path, sections, "case", "mpi"),
         )
+    if getattr(spec, "fp16", False):
+        if not spec.cuda:
+            raise CasegenError(
+                "[case] fp16 = 1 requires cuda = 1; FP16 changes only the GPU "
+                "POP storage",
+                _span_for(path, sections, "case", "fp16"),
+            )
+        if spec.float_type != "float":
+            raise CasegenError(
+                "[case] fp16 = 1 requires float = float; PopStorage has no "
+                "FP16 specialization for double",
+                _span_for(path, sections, "case", "fp16"),
+            )
     seen_bits: Dict[int, str] = {}
     for name, bit in spec.flags.items():
         if not (isinstance(bit, int) and 0 < bit <= 255 and not (bit & (bit - 1))):

@@ -591,6 +591,17 @@ class CliTest(unittest.TestCase):
         self.assertIn("NSLattice.getField<RHO<T>>().copyToHost();", cpp)
         self.assertNotIn("CuDevApplyCellDynamics<NSTask, CELL>", cpp)
 
+    def test_cuda_fp16_selects_regcell_and_flag(self) -> None:
+        text = BASE.replace("float = double", "float = float")
+        text = text.replace("latset = D2Q9", "latset = D2Q9\ncuda = 1\nfp16 = 1")
+        self.spec.write_text(text, encoding="utf-8")
+        code, out, err = self.generate()
+        self.assertEqual((code, err), (0, ""))
+        makefile = (self.out / "Makefile").read_text(encoding="utf-8")
+        self.assertIn("FLAGS += -DFREELB_POP_FP16", makefile)
+        cpp = (self.out / "demo.cu").read_text(encoding="utf-8")
+        self.assertIn("using CELL = cudev::RegCell<", cpp)
+
     # -- [operators] diagnostics ------------------------------------------
 
     def test_missing_operator_file_is_a_case_error(self) -> None:

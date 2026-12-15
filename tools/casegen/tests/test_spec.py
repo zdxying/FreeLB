@@ -893,6 +893,20 @@ class InvalidSpecTest(CaseFileTest):
         spec = self.parse_text(self.mutate("latset = D2Q9", "latset = D2Q9\ncuda = 1"))
         self.assertTrue(spec.cuda)
 
+    def test_fp16_flag_is_parsed_with_cuda_float(self) -> None:
+        text = self.mutate("float = double", "float = float")
+        text = text.replace("latset = D2Q9", "latset = D2Q9\ncuda = 1\nfp16 = 1")
+        spec = self.parse_text(text)
+        self.assertTrue(spec.fp16)
+
+    def test_fp16_requires_cuda(self) -> None:
+        text = self.mutate("latset = D2Q9", "latset = D2Q9\nfp16 = 1")
+        self.assert_error(text, "fp16 = 1 requires cuda = 1")
+
+    def test_fp16_requires_float(self) -> None:
+        text = self.mutate("latset = D2Q9", "latset = D2Q9\ncuda = 1\nfp16 = 1")
+        self.assert_error(text, "fp16 = 1 requires float = float")
+
     def test_grid_n_length(self) -> None:
         self.assert_error(self.mutate("n = 32, 32", "n = 32"), "needs 2 values")
 

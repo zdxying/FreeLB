@@ -11,11 +11,11 @@ Python 3 tool with no third-party dependencies. Design decisions and rejected al
 ## Status
 
 Supported: 2D `D2Q9`, 3D `D3Q19`/`D3Q27`; schedules `hidden` and `plain` (the latter with
-`periodic = x|y|z`); catalogue operators `bgk`, `bgk_force`, `mrt` (D2Q9 only), `les`; boundaries
+optional `periodic = x|y|z` and MPI without periodic); catalogue operators `bgk`, `bgk_force`, `mrt` (D2Q9 only), `les`; boundaries
 `normal`, `movingwall`; fields `RHO`, `VELOCITY`, `POP`, `FORCE`, `SMAGORINSKY`; writers `rho`,
 `velocity`, `flag`, checkpoint/restart and checksum assertions; custom `.op` operators shared by
 host and CUDA; MPI output (`mpi = 1`) with `decompose = auto`; CUDA output (`cuda = 1`) for
-hidden, single-block cases; an optional 3D voxel-geometry file (`[geometry]`, `.flbgeo`) with a
+hidden cases with single or auto decomposition, and `fp16 = 1`; an optional 3D voxel-geometry file (`[geometry]`, `.flbgeo`) with a
 prebuilt file or a `[geometry.source.*]` recipe, and optional `[geometry.patch.*]` boundary
 overlays bound to a task flag.
 
@@ -146,6 +146,7 @@ tol = 1e-6
 | `float` | yes | `double` or `float` |
 | `latset` | yes | `D2Q9`, `D3Q19`, `D3Q27` |
 | `cuda` | no | emit `<name>.cu` and an nvcc Makefile |
+| `fp16` | no | GPU POP storage `__half`; requires `cuda = 1` and `float = float` |
 | `mpi` | no | emit an mpic++ Makefile and `-DMPI_ENABLED`; needs `decompose = auto`, cannot combine with `cuda` |
 | `selftest` | no | same as `--selftest` |
 
@@ -157,7 +158,7 @@ tol = 1e-6
 `cell_len`, `block_cell_len`, `thread_num`, `decompose = single | auto`. `thread_num` must be
 `1`: the OpenMP per-cell paths are not wired, so a larger value is rejected. `auto` uses
 `BlockGeometryHelper2D/3D` with a rank-independent `CreateBlocks` plus `LoadBalancing`; `mpi = 1`
-requires `auto`, while `cuda = 1` requires `single`.
+requires `auto`; CUDA accepts `single` or `auto`.
 
 ### `[physics]`
 
@@ -264,7 +265,7 @@ task, otherwise `TaskSelector` silently skips it.
 | `periodic` | optional `x`, `y` or `z`; `plain` only, serial, single block |
 
 `hidden` runs `Stream(); ApplyCellDynamicsWithHiddenComm<NSTask>(FlagFM);`. `plain` runs
-`RhoU → collision → (periodic) → Stream → BM.Apply(step) → Communicate`. `periodic` requires a
+`RhoU → collision → (periodic) → Stream → BM.Apply(step) → FullCommunicate`. `periodic` requires a
 flag named `periodic`, a multi-cell strip, and is rejected with MPI/CUDA.
 
 ### `[output]`, `[checksum]`
@@ -334,10 +335,9 @@ mirrored in the committed output fails the build; the pinned values are in the g
 - No CA solidification, free surface, AMR, or STL/CSG import; `[geometry]` accepts a prebuilt
   `.flbgeo` or emits a `.geo` recipe for `tools/geometry_build`.
 - No `open`/`anti_pressure`; `periodic` is serial, single-block, one axis.
-- `plain` is single-rank: the generated `main` rejects `mpi().getSize() > 1` until plain+MPI has a
-  test.
 - `[grid] thread_num` must be 1; `mpi = 1` requires `decompose = auto` and cannot combine with
-  `cuda`; CUDA is `hidden` + `single` only and cannot carry `SMAGORINSKY`.
+  `cuda`; CUDA is `hidden` only, accepts `single` or `auto` decomposition, and cannot carry
+  `SMAGORINSKY`; `fp16` requires `cuda = 1` and `float = float`.
 - `[region]` geometry is AABB only; `boundary` boxes must cover the full domain. Initial density
   is 1, and initial velocity is uniform per case plus `set_velocity` wall values.
 - Vector components and array indices are checked against the case's `dim`/`q` when the operator

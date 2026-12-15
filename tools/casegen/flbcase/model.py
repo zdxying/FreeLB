@@ -193,6 +193,7 @@ class CaseSpec:
     operator_specs: Dict[str, Any] = field(default_factory=dict)
     selftest: bool = False
     geometry: Optional[GeometrySpec] = None
+    fp16: bool = False
 
     # ---- convenience -----------------------------------------------------
 
