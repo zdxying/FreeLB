@@ -1,6 +1,6 @@
 # Checkpoint/restart: decision record
 
-Status: P1–P3 landed; P4 (CA / runtime AMR) deferred | Updated: 2026-12-11 | Target: record the restart guarantees and the deferred scope
+Status: P1–P3 landed; GPU multi-block verified; P4 (CA / runtime AMR) deferred | Updated: 2026-12-15 | Target: record the restart guarantees and the deferred scope
 
 > Exit condition: a change to one of the guarantees below, or P4 landing. Until then this file is
 > the reference for checkpoint semantics.
@@ -36,13 +36,17 @@ CheckpointStep = 0     ; > 0 writes every N steps (0 = write only on exit)
 RestartDir = ./ckpt    ; snapshot directory
 ```
 
-`cavity2d`, `cavity3d` (CPU, geometry identity) and `cavity2d_cu` (GPU, single block) are wired.
-GPU support is single-block only; `copyToHost()` before writing, `copyToDevice()` after reading,
-plus `CyclicArray::refreshDeviceObject()`.
+`cavity2d`, `cavity3d` (CPU, geometry identity) and `cavity2d_cu` (GPU example) are wired.
+The checkpoint path is per-block: checkpoint/restart works for same-rank multi-block on one GPU
+and is covered by `tests/cuda/checkpoint_multi` (2x2 blocks through `CuDevMultiBlockStep`, FP32
+and FP16). `copyToHost()` before writing, `copyToDevice()` after reading, plus
+`CyclicArray::refreshDeviceObject()` per block. Cross-rank GPU transport and multi-GPU remain
+unsupported.
 
 ## Not supported
 
 - CA / runtime-AMR restart (P4 below).
+- Cross-rank GPU transport and multi-GPU checkpoint files.
 - Cross-architecture or cross-byte-order files (raw host byte order).
 - Cross FP16/FP32 builds: the element type is checked and rejected, not converted.
 - Multi-version format compatibility: a `format_version` bump means a rewrite.
@@ -62,4 +66,5 @@ plus `CyclicArray::refreshDeviceObject()`.
   refinement restarts bit-identically.
 
 Guards: `tests/feature/checkpoint`, `tests/feature/checkpoint_geometry`,
-`tests/cuda/checkpoint`, `tests/block/checkpoint_decomp`, `tests/block/checkpoint_geometry_mpi`.
+`tests/cuda/checkpoint`, `tests/cuda/checkpoint_multi`, `tests/block/checkpoint_decomp`,
+`tests/block/checkpoint_geometry_mpi`.
