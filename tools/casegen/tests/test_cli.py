@@ -561,6 +561,18 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("decompose = auto", err)
 
+    def test_plain_mpi_uses_full_communicate(self) -> None:
+        text = BASE.replace("[case]\nname = demo", "[case]\nname = demo\nmpi = 1")
+        text = text.replace("type = hidden", "type = plain")
+        text = text.replace("decompose = single", "decompose = auto")
+        self.spec.write_text(text, encoding="utf-8")
+        code, out, err = self.generate()
+        self.assertEqual((code, err), (0, ""))
+        cpp = (self.out / "demo.cpp").read_text(encoding="utf-8")
+        self.assertNotIn("plain schedule with MPI is not validated", cpp)
+        self.assertIn("NSLattice.FullCommunicate(MainLoopTimer());", cpp)
+        self.assertNotIn("NSLattice.Communicate(MainLoopTimer());", cpp)
+
     # -- CUDA --------------------------------------------------------------
 
     def test_cuda_auto_decomposition_uses_multi_block_step(self) -> None:
