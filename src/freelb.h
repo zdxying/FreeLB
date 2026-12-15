@@ -63,6 +63,8 @@
 #include "lbm/lbm.h"
 // metadata adapters for the boundary tasks and managers
 #include "boundary/boundary_adapters.h"
+// boundary schedule validation and phase callbacks
+#include "boundary/boundary_pipeline.h"
 
 // ----------------- extended models -----------------
 // (kept outside the core single-phase path but wrapped here, so examples only

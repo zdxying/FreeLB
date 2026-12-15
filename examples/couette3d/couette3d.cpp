@@ -204,6 +204,28 @@ int main(int argc, char* argv[]) {
   NS_Peri.Setup(left, NbrDirection::XN, right, NbrDirection::XP);
   NS_Peri.Setup(front, NbrDirection::YN, back, NbrDirection::YP);
 
+  // The same operations stay in their original loop positions; the pipeline
+  // checks that the boundary descriptors match the plain host schedule and
+  // groups the calls by phase.
+  flbbc::BoundaryPipeline boundaryPipeline("couette3d");
+  boundaryPipeline.add<collision::BounceBack<CELL>>();
+  boundaryPipeline.add<collision::BounceBackMovingWall<CELL>>();
+  boundaryPipeline.add<decltype(NS_Peri)>();
+  flbbc::BoundaryContext boundaryContext;
+  boundaryContext.schedule = flbbc::BoundarySchedule::Plain;
+  boundaryContext.mpi = mpi().getSize() > 1;
+  boundaryContext.amr = false;
+  boundaryPipeline.validate(boundaryContext);
+  boundaryPipeline.on(flbbc::BoundaryPhase::InCollision, [&]() {
+    lattice.ApplyCellDynamics<NSTask>(FlagFM);
+  });
+  boundaryPipeline.on(flbbc::BoundaryPhase::PreStream, [&]() {
+    NS_Peri.Apply();
+  });
+  boundaryPipeline.on(flbbc::BoundaryPhase::Exchange, [&]() {
+    lattice.NormalFullCommunicate();
+  });
+
   vtmo::PhysVectorWriter velocityWriter(
     "physVelocity", velFM,
     std::bind(&BaseConverter<T>::getPhysU<LatSet::d>, &conv,
@@ -212,10 +234,10 @@ int main(int argc, char* argv[]) {
   writer.addWriterSet(velocityWriter);
 
   for (int step = 0; step < MaxStep; ++step) {
-    lattice.ApplyCellDynamics<NSTask>(FlagFM);
-    NS_Peri.Apply();
+    boundaryPipeline.run(flbbc::BoundaryPhase::InCollision);
+    boundaryPipeline.run(flbbc::BoundaryPhase::PreStream);
     lattice.Stream();
-    lattice.NormalFullCommunicate();
+    boundaryPipeline.run(flbbc::BoundaryPhase::Exchange);
     if (OutputStep > 0 && (step + 1) % OutputStep == 0) {
       writer.WriteBinary(step + 1);
     }

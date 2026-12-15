@@ -61,7 +61,9 @@ template <typename CELL>
 struct BoundaryTraits<collision::BounceBack<CELL>> {
   static constexpr BoundaryDescriptor descriptor() noexcept {
     return {"collision_bounceback", BoundaryKind::Wall, BoundaryLocality::Cell,
-            BoundaryPhase::InCollision, BoundaryCapabilities::Cuda};
+            BoundaryPhase::InCollision,
+            BoundaryCapabilities::Mpi | BoundaryCapabilities::Amr |
+              BoundaryCapabilities::Cuda};
   }
 };
 
@@ -70,7 +72,8 @@ struct BoundaryTraits<collision::BounceBackMovingWall<CELL>> {
   static constexpr BoundaryDescriptor descriptor() noexcept {
     return {"collision_bounceback_moving_wall", BoundaryKind::MovingWall,
             BoundaryLocality::Cell, BoundaryPhase::InCollision,
-            BoundaryCapabilities::Cuda};
+            BoundaryCapabilities::Mpi | BoundaryCapabilities::Amr |
+              BoundaryCapabilities::Cuda};
   }
 };
 

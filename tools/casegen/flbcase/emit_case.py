@@ -68,15 +68,17 @@ except ImportError:  # pragma: no cover - imported as a top-level module
     from spec import PHASE  # type: ignore
 
 
-# Hidden communication applies boundaries as collision tasks.  The type in
-# BOUNDARIES is bounceback::normal<CELL>, a per-direction boundary method for
-# the plain schedule; collision.h packages the same full-way bounce-back as
-# collision::BounceBack / BounceBackMovingWall.  The two forms are not
-# interchangeable, which is why the task spelling is kept here.
-_BOUNDARY_TASKS = {
-    "normal": "collision::BounceBack<CELL>",
-    "movingwall": "collision::BounceBackMovingWall<CELL>",
-}
+# Hidden/CUDA communication applies boundaries as collision tasks.  The task
+# spelling lives in BOUNDARIES[*]["hidden_cpp"]; plain/periodic use the manager
+# scheme in ["cpp"].  The two forms are not interchangeable.
+def _hidden_boundary_task(name: str) -> str:
+    entry = BOUNDARIES[name]
+    hidden_cpp = entry.get("hidden_cpp")
+    if not hidden_cpp:
+        raise CasegenError(
+            f"boundary '{name}' has no hidden-schedule collision task"
+        )
+    return hidden_cpp
 
 
 # ---------------------------------------------------------------------------
@@ -304,6 +306,20 @@ def _check_supported(spec: CaseSpec) -> None:
             "path is implemented for the hidden schedule only"
         )
 
+    schedule_kind = "cuda" if spec.cuda else schedule
+    for task in spec.tasks:
+        if task.op not in BOUNDARIES:
+            continue
+        entry = BOUNDARIES[task.op]
+        if schedule_kind not in entry.get("supports", set()):
+            raise CasegenError(
+                f"boundary '{task.op}' does not support schedule '{schedule_kind}'"
+            )
+        if schedule_kind in {"hidden", "cuda"} and not entry.get("hidden_cpp"):
+            raise CasegenError(
+                f"boundary '{task.op}' has no hidden-schedule collision task"
+            )
+
     if spec.geometry is not None:
         if spec.dim != 3:
             raise CasegenError(
@@ -473,11 +489,7 @@ def _task_cpp(spec: CaseSpec, task: Task) -> str:
             raise CasegenError(
                 f"boundary '{task.op}' is not implemented in phase {PHASE}"
             )
-        if task.op not in _BOUNDARY_TASKS:
-            raise CasegenError(
-                f"boundary '{task.op}' has no hidden-schedule collision task"
-            )
-        return _BOUNDARY_TASKS[task.op]
+        return _hidden_boundary_task(task.op)
     raise CasegenError(f"unknown operator or boundary '{task.op}'")
 
 

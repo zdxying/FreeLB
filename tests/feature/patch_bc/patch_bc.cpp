@@ -206,6 +206,56 @@ int main() {
   CHECK_EQ(static_cast<int>(flbbc::boundaryKindOf(flbgeo::PatchKind::Inlet)),
            static_cast<int>(flbbc::BoundaryKind::Inlet));
 
+  // ---- schedule/backend compatibility and phase callbacks ----
+  flbbc::BoundaryPipeline localOnly("local_only");
+  localOnly.add<collision::BounceBack<CELL>>();
+  flbbc::BoundaryContext plainCtx;
+  CHECK(localOnly.check(plainCtx).ok);
+  flbbc::BoundaryContext hiddenCtx;
+  hiddenCtx.schedule = flbbc::BoundarySchedule::Hidden;
+  CHECK(localOnly.check(hiddenCtx).ok);
+  flbbc::BoundaryContext hiddenMpi;
+  hiddenMpi.schedule = flbbc::BoundarySchedule::Hidden;
+  hiddenMpi.mpi = true;
+  CHECK(localOnly.check(hiddenMpi).ok);
+  flbbc::BoundaryContext hiddenAmr;
+  hiddenAmr.schedule = flbbc::BoundarySchedule::Hidden;
+  hiddenAmr.amr = true;
+  CHECK(!localOnly.check(hiddenAmr).ok);
+  flbbc::BoundaryContext cudaCtx;
+  cudaCtx.schedule = flbbc::BoundarySchedule::Cuda;
+  CHECK(localOnly.check(cudaCtx).ok);
+  flbbc::BoundaryContext mpiCtx;
+  mpiCtx.mpi = true;
+  CHECK(localOnly.check(mpiCtx).ok);
+  flbbc::BoundaryContext amrCtx;
+  amrCtx.amr = true;
+  CHECK(localOnly.check(amrCtx).ok);
+
+  flbbc::BoundaryPipeline mixed("mixed");
+  mixed.add<collision::BounceBack<CELL>>();
+  mixed.add<FixedPeriodicBoundaryManager<LatticeManager, FlagManager>>();
+  CHECK(mixed.check(plainCtx).ok);
+  CHECK(!mixed.check(hiddenCtx).ok);
+  CHECK(!mixed.check(cudaCtx).ok);
+  flbbc::BoundaryContext mixedMpi;
+  mixedMpi.mpi = true;
+  CHECK(!mixed.check(mixedMpi).ok);
+
+  int phaseOrder = 0;
+  localOnly.on(flbbc::BoundaryPhase::InCollision,
+               [&]() { phaseOrder = phaseOrder * 10 + 1; });
+  localOnly.on(flbbc::BoundaryPhase::PreStream,
+               [&]() { phaseOrder = phaseOrder * 10 + 2; });
+  localOnly.on(flbbc::BoundaryPhase::Exchange,
+               [&]() { phaseOrder = phaseOrder * 10 + 3; });
+  CHECK_EQ(localOnly.callbackCount(flbbc::BoundaryPhase::InCollision),
+           std::size_t{1});
+  localOnly.run(flbbc::BoundaryPhase::InCollision);
+  localOnly.run(flbbc::BoundaryPhase::PreStream);
+  localOnly.run(flbbc::BoundaryPhase::Exchange);
+  CHECK_EQ(phaseOrder, 123);
+
   // ---- rule-table binding preserves the old map+override result ----
   flbbc::PatchBinding binding;
   {

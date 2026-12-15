@@ -70,27 +70,38 @@ OPERATORS = {
 }
 
 # boundary name -> C++ bounce-back scheme; reads_velocity matters for
-# set_velocity actions, as_bc marks a scheme usable as a collision task.
+# set_velocity actions.  ``hidden_cpp`` is the collision-task form used by the
+# hidden/CUDA schedules; ``cpp`` is the manager scheme used by plain/periodic.
+# ``supports`` is the set of schedules the generated code may use.
 BOUNDARIES = {
     "normal": {
         "cpp": "bounceback::normal<CELL>",
+        "hidden_cpp": "collision::BounceBack<CELL>",
         "needs": {"POP"},
         "reads_velocity": False,
         "phase": 1,
+        "locality": "cell",
+        "supports": {"plain", "hidden", "cuda"},
     },
     "movingwall": {
         "cpp": "bounceback::movingwall<CELL>",
+        "hidden_cpp": "collision::BounceBackMovingWall<CELL>",
         "needs": {"POP", "VELOCITY"},
         "reads_velocity": True,
         "phase": 1,
+        "locality": "cell",
+        "supports": {"plain", "hidden", "cuda"},
     },
     "anti_pressure": {
         "cpp": "bounceback::anti_pressure<CELL>",
+        "hidden_cpp": None,
         "needs": {"POP", "VELOCITY"},
         "reads_velocity": True,
         # The open schedule that would drive this scheme is not implemented
         # yet; keep it out of the advertised catalogue until it is.
         "phase": 4,
+        "locality": "cell",
+        "supports": {"plain"},
     },
 }
 
