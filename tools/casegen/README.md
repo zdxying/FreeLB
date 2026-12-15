@@ -233,6 +233,10 @@ tasks; it prints the bound cell count per kind. Patch cells replace the domain f
 generated geometry self-check only requires the remaining domain count to be at most the record's
 domain count.
 
+Each boundary catalogue entry records its locality, hidden collision-task spelling and supported
+schedules; the generator rejects a boundary task whose schedule is not supported instead of
+emitting an invalid case.
+
 ### Geometry: `[region.<name>]`
 
 Only `shape = aabb`. `box` is an **AABB endpoint** list in cell units (`x0,y0,x1,y1`, or

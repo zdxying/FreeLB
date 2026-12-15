@@ -1,6 +1,6 @@
 # Complex geometry: decision record
 
-Status: B0–B5, B7a, patch binding and casegen patch emission landed; B6a–c and B7b deferred | Updated: 2026-12-13 | Target: record what complex geometry supports and why sparse storage is deferred
+Status: B0–B5, B7a, patch binding and boundary table lifecycle landed; B6a–c and B7b deferred | Updated: 2026-12-15 | Target: record what complex geometry supports and why sparse storage is deferred
 
 > Exit condition: a production case is measured memory-bound, or the thin fixture must meet its
 > 0.25 owned-fill floor. Either reopens B6; until then this file is the decision record.
@@ -11,7 +11,9 @@ Status: B0–B5, B7a, patch binding and casegen patch emission landed; B6a–c a
 entity, material, boundary patches and a narrow surface band. `VoxelGeometryBuilder` rasterises
 STL meshes and box/sphere primitives; `io/geometry_file` persists the record as FLBGEO v1. A
 `.geo` recipe is the tracked source, compiled by `tools/geometry_build` into `.flbgeo`.
-`flbbc::bindPatches` maps a patch kind to a task flag and paints the boundary layer;
+`flbbc::bindPatches` maps a patch kind to a task flag and paints the boundary layer; the
+`PatchBinding` rule table adds per-entity rules and duplicate/flag-conflict stats, and
+`BoundaryTableStamp` gives the surface-link table an explicit geometry-generation lifecycle.
 `tools/casegen` emits `[geometry.patch.<name>]` as a `.geo` `[patch.<name>]` and generates the
 `bindPatches` call; `examples/cavity3d` and `examples/couette3d` consume a geometry file. The 2-D
 path is unchanged (AABB flag boxes), and the CUDA mirror is not done.

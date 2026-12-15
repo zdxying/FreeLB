@@ -140,6 +140,14 @@ manager, so one depth's build cannot vouch for another. It advances on block-set
 and on `InitVoxelMap`; every exchange checks its own plan. Runtime free-surface reclassification
 is not a geometry rebuild and does not advance it.
 
+**Boundary contract**: `boundary_spec.h`/`boundary_adapters.h` describe existing boundaries;
+`boundary_pipeline.h` validates schedule and backend capability at setup without adding
+per-cell dispatch. Derived tables (surface links, periodic pairs) carry a `BoundaryTableStamp`
+checked against `BlockGeometry::getGeometryGeneration()`; repainting flags does not advance that
+generation, so the table must be explicitly invalidated and rebuilt. `bindPatches` accepts the
+legacy `PatchFlagMap` or a `PatchBinding` rule table and reports overlapping cells and flag
+conflicts.
+
 **One message per peer, receives first.** A plan merges every link to one peer rank into one
 message, so the message count is `O(peer rank)`, not `O(block x neighbour)`. Receives are posted
 before packing and sending, and pack/unpack run per group under OpenMP with every MPI call
@@ -174,7 +182,7 @@ Paths are relative to `src/`.
 | lattice sets (`c`/`w`/`opp`), `LatSet` | `lbm/lattice_set.h` |
 | moments, equilibrium, force terms | `lbm/moment.h`, `lbm/equilibrium.h`, `lbm/force.h` |
 | collision schemes (BGK/MRT/LES/force) | `lbm/collision.h`, `lbm/collisionMRT.h`, `lbm/collisionLES.h` |
-| boundary conditions (bounce-back variants, `anti_pressure`) | `boundary/*.h` |
+| boundary conditions, contract/pipeline and derived tables | `boundary/*.h` |
 | free surface, non-Newtonian | `lbm/freeSurface.h`, `lbm/nonNewtonian.h` |
 | units <-> lattice | `lbm/unit_converter.h` |
 | Cell, fields, POP policy | `data_struct/cell.h`, `data_struct/field.h`, `data_struct/pop_policy.h` |
@@ -232,6 +240,10 @@ Three things are separate:
   `couette2d` runs `ApplyCellDynamics`/`Stream`/`NormalFullCommunicate`. They are not
   interchangeable: the partial-copy path depends on loop order.
 
+A `BoundaryPipeline` may assemble boundary descriptors and phase callbacks
+(`examples/couette3d`); `validate()` runs once at setup, and callbacks call the existing
+templated task/manager entry points.
+
 ## 5. Build system
 
 There is no top-level library build. Each target's `Makefile` ends with
@@ -285,7 +297,8 @@ check, which every CUDA example and benchmark has after its main loop.
 
 **Not mirrored**: `flbgeo::VoxelGeometry`, `VoxelGeometryBuilder` and `GeometryFile` are
 host-only. They have no `cudev::` twin and no device copy, so a CUDA case builds its flag field on
-the host and must not assume the record reaches a kernel.
+the host and must not assume the record reaches a kernel. Boundary descriptors/pipeline are host
+setup metadata; only local collision tasks have a device path.
 
 FP16 changes only the POP element type. `RegPop` is required for the useful gain; under
 `DirectPop` FP16 needs the CSE path. `tests/run_tests.sh` builds `tests/feature/casegen_cu_fp16`
