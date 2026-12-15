@@ -197,15 +197,14 @@ int main(int argc, char* argv[]) {
   NSLattice.EnableToleranceU();
   T res = T(1);
   while (MainLoopTimer() < MaxStep && res > tol) {
-    NSLattice.CuDevApplyCellDynamics<NSTask, CELL>(FlagFM);
-    NSLattice.CuDevStream();
+    NSLattice.CuDevMultiBlockStep<NSTask, CELL>(FlagFM);
     ++MainLoopTimer;
     ++OutputTimer;
     if (MainLoopTimer() % OutputStep == 0) {
-      NSLattice.CuDevApplyCellDynamics<TaskSelectorRhoU, CELL>(FlagFM);
+      NSLattice.CuDevMultiBlockApplyCellDynamics<TaskSelectorRhoU, CELL>(FlagFM);
       cudaDeviceSynchronize();
-      NSLattice.getBlockLat(0).getField<RHO<T>>().copyToHost();
-      NSLattice.getBlockLat(0).getField<VELOCITY<T, LatSet::d>>().copyToHost();
+      NSLattice.getField<RHO<T>>().copyToHost();
+      NSLattice.getField<VELOCITY<T, LatSet::d>>().copyToHost();
       res = NSLattice.getToleranceU(-1);
       OutputTimer.Print_InnerLoopPerformance(Geo.getOwnedCellNum(), OutputStep);
       Printer::Print_Res<T>(res);
@@ -245,10 +244,10 @@ int main(int argc, char* argv[]) {
   // Final fields for the checksums: one rho/U pass on the device
   // and a synchronous pull, so the host accumulators read exactly
   // the values the kernels produced.
-  NSLattice.CuDevApplyCellDynamics<TaskSelectorRhoU, CELL>(FlagFM);
+  NSLattice.CuDevMultiBlockApplyCellDynamics<TaskSelectorRhoU, CELL>(FlagFM);
   cudaDeviceSynchronize();
-  NSLattice.getBlockLat(0).getField<POP<T, LatSet::q>>().copyToHost();
-  NSLattice.getBlockLat(0).getField<RHO<T>>().copyToHost();
+  NSLattice.getField<POP<T, LatSet::q>>().copyToHost();
+  NSLattice.getField<RHO<T>>().copyToHost();
   {
     cudaError_t err = cudaGetLastError();
     if (err != cudaSuccess) {

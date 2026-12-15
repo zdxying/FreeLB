@@ -1,6 +1,6 @@
 # FreeLB architecture and module map
 
-Status: current (factual; no implementation phase) | Updated: 2026-12-13 | Target: let a change find its place before any code is written
+Status: current (factual; no implementation phase) | Updated: 2026-12-15 | Target: let a change find its place before any code is written
 
 > This file records the present: where things are, which way dependencies point, how data is
 > organised. It records no open work; a defect or todo belongs to the topic that owns it.
@@ -269,7 +269,8 @@ and the same pattern in `cuda_field.h`/`cuda_field_struct.h`); it holds pointers
 
 `BlockLatticeManager::CuDevMultiBlockStep` is the same-rank multi-block path: every local block
 collides, then one launch rotates all of them and one fused `CuDevCopyHaloPairKernel` launch
-refreshes every same-rank link. The block-handle and link tables are built together and stamped
+refreshes every same-rank link. `CuDevMultiBlockApplyCellDynamics` runs an output pass (such as
+rho/U) over every local block without streaming. The block-handle and link tables are built together and stamped
 with the geometry generation, so a rebuild that invalidates one invalidates both. The legacy
 `CuDevStream` / `CuDevApplyCellDynamics` entry points still advance `BlockLats[0]` only; switching
 them is the remaining step. `CuDevHostStagedStep` remains the host-staged reference.

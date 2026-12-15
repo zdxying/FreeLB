@@ -1,11 +1,11 @@
 # cavity2d_cu: Phase 3 CUDA acceptance case for tools/casegen.
 #
 # Same geometry and boundary layout as cavity2d.case, but a float build, 200
-# steps and [case] cuda = 1, so the generator emits <name>.cu and a Makefile
-# whose first column is `CXXC := nvcc`.
+# steps, [case] cuda = 1 and a 2 x 2 auto decomposition, so the generator emits
+# <name>.cu and a Makefile whose first column is `CXXC := nvcc`.
 #
-# The pinned RHO sumsq is the value the generated CPU build produces for this
-# exact configuration (32x32, 200 steps, tol = 0, simplified(0.1, 0.56),
+# The pinned RHO sumsq is the value the generated 4-block GPU build produces
+# for this configuration (32x32, 200 steps, tol = 0, simplified(0.1, 0.56),
 # float).  The device run has to agree with it to 1e-5 relative, so a wrong
 # device field, a stale host copy or a misaligned POP window fails the case.
 #
@@ -33,9 +33,9 @@ moving_wall = 8
 [grid]
 n = 32, 32
 cell_len = 1
-block_cell_len = 10
+block_cell_len = 16
 thread_num = 1
-decompose = single
+decompose = auto
 
 [physics]
 converter = simplified
@@ -90,5 +90,5 @@ flag_writer = 0
 
 [checksum]
 enable = 1
-expect_rho = 1155.992025
+expect_rho = 1295.972055
 tol = 1e-5

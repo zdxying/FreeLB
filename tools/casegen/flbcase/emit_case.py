@@ -28,9 +28,9 @@ arity and the geometry constructor.
 
 ``[case] cuda = 1`` emits ``<name>.cu`` instead: the same host scaffold (geometry,
 flags, tasks, writers, restart) plus the device mirrors, a per-step
-``CuDevApplyCellDynamics`` + ``CuDevStream`` pair and a synchronous
-``copyToHost`` before every host-side consumer.  The device entry points drive
-block 0 only, so CUDA cases have to be single-block.
+``CuDevMultiBlockStep`` per step and ``CuDevMultiBlockApplyCellDynamics``
+for output passes, with a synchronous ``copyToHost`` over all blocks before
+every host-side consumer.
 """
 
 from __future__ import annotations
@@ -303,15 +303,6 @@ def _check_supported(spec: CaseSpec) -> None:
         raise CasegenError(
             f"[case] cuda = 1 with [schedule] type = {schedule!r}: the device "
             "path is implemented for the hidden schedule only"
-        )
-
-    if spec.cuda and spec.decompose != "single":
-        # The device entry points in block_lattice.hh drive BlockLats[0] only,
-        # so an auto-decomposed case would silently simulate one block.
-        raise CasegenError(
-            f"[grid] decompose = {spec.decompose!r} with [case] cuda = 1: the "
-            "device path runs a single block, so only decompose = single is "
-            "supported"
         )
 
     if spec.geometry is not None:
@@ -1030,15 +1021,15 @@ def _checksum_lines(spec: CaseSpec, cuda: bool = False) -> List[str]:
         lines.append("// and a synchronous pull, so the host accumulators read exactly")
         lines.append("// the values the kernels produced.")
         lines.append(
-            "NSLattice.CuDevApplyCellDynamics<TaskSelectorRhoU, CELL>(FlagFM);"
+            "NSLattice.CuDevMultiBlockApplyCellDynamics<TaskSelectorRhoU, CELL>(FlagFM);"
         )
         lines.append("cudaDeviceSynchronize();")
         if "POP" in spec.fields:
             lines.append(
-                "NSLattice.getBlockLat(0).getField<POP<T, LatSet::q>>().copyToHost();"
+                "NSLattice.getField<POP<T, LatSet::q>>().copyToHost();"
             )
         if "RHO" in spec.fields:
-            lines.append("NSLattice.getBlockLat(0).getField<RHO<T>>().copyToHost();")
+            lines.append("NSLattice.getField<RHO<T>>().copyToHost();")
         lines.append("{")
         lines.append("  cudaError_t err = cudaGetLastError();")
         lines.append("  if (err != cudaSuccess) {")
@@ -1542,8 +1533,7 @@ def _render_cpp(spec: CaseSpec) -> str:
     lines.append("  while (MainLoopTimer() < MaxStep && res > tol) {")
     manager = _manager_schedule(spec)
     if cuda:
-        lines.append("    NSLattice.CuDevApplyCellDynamics<NSTask, CELL>(FlagFM);")
-        lines.append("    NSLattice.CuDevStream();")
+        lines.append("    NSLattice.CuDevMultiBlockStep<NSTask, CELL>(FlagFM);")
     elif manager:
         # examples/openboundary2d/openbd2d.cpp, with the periodic copy done
         # between the collision and the stream (examples/couette2d).
@@ -1565,7 +1555,7 @@ def _render_cpp(spec: CaseSpec) -> str:
     lines.append("    if (MainLoopTimer() % OutputStep == 0) {")
     if cuda:
         lines.append(
-            "      NSLattice.CuDevApplyCellDynamics<TaskSelectorRhoU, CELL>(FlagFM);"
+            "      NSLattice.CuDevMultiBlockApplyCellDynamics<TaskSelectorRhoU, CELL>(FlagFM);"
         )
         lines.append("      cudaDeviceSynchronize();")
         # VELOCITY is required by the hidden schedule, RHO by the rho/U task;
@@ -1574,8 +1564,7 @@ def _render_cpp(spec: CaseSpec) -> str:
         for name in ("RHO", "VELOCITY"):
             if name in spec.fields:
                 lines.append(
-                    "      NSLattice.getBlockLat(0).getField<%s>().copyToHost();"
-                    % FIELD_TYPES[name]
+                    "      NSLattice.getField<%s>().copyToHost();" % FIELD_TYPES[name]
                 )
     elif manager:
         lines.append("      NSLattice.ApplyCellDynamics<TaskSelectorRhoU>(FlagFM);")

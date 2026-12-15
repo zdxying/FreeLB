@@ -573,6 +573,12 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   template <typename CELLDYNAMICS, typename CELLTYPE, typename FieldType>
   void CuDevMultiBlockStep(BlockFieldManager<FieldType, T, LatSet::d>& BFM);
 
+  // Same-rank multi-block cell dynamics without stream/halo (output passes
+  // such as rho/U).  Additive to the single-block entry points.
+  template <typename CELLDYNAMICS, typename CELLTYPE, typename FieldType>
+  void CuDevMultiBlockApplyCellDynamics(
+    BlockFieldManager<FieldType, T, LatSet::d>& BFM);
+
   // Build (if stale) and run the fused halo only.
   void CuDevLocalFullCommunicate();
 

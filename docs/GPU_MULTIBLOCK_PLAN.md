@@ -1,6 +1,6 @@
 # GPU multi-block support: current plan
 
-Status: same-rank API landed 2026-12-08 (`CuDevMultiBlockStep`); legacy entry points still single-block; the switch and full rebuild gate are pending | Updated: 2026-12-11 | Target: block ownership and the per-GPU unit for AMR/multi-GPU
+Status: same-rank API landed 2026-12-08 (`CuDevMultiBlockStep`); legacy entry points still single-block; the switch and full rebuild gate are pending | Updated: 2026-12-15 | Target: block ownership and the per-GPU unit for AMR/multi-GPU
 
 Exit condition: the legacy switch lands, the rebuild gate passes, and `GPU_PERF.md` is the
 performance record.
@@ -19,11 +19,13 @@ performance record.
 | Location | Fact |
 |---|---|
 | `BlockLatticeManager::CuDevMultiBlockStep` | Every local block collides, then one launch rotates all blocks and one `CuDevCopyHaloPairKernel` launch covers every same-rank link |
+| `BlockLatticeManager::CuDevMultiBlockApplyCellDynamics` | Applies an output pass (rho/U) to every local block without streaming; used by generated CUDA cases |
 | `CuDevLocalFullCommunicate` | Fused halo only, for callers that drive collision/stream themselves |
 | `DevHaloPair` and block-handle tables | Built together from `BlockLats` and `Comm.Comms`; generation-stamped, invalidated in `Init()` and the manager destructor |
 | `CuDevHostStagedStep` | Host-staged correctness reference, not a performance path |
 | Legacy `CuDevStream` / `CuDevApplyCellDynamics` | Still advance `BlockLats[0]` and keep `RequireSingleCudaBlock` |
 | `tests/cuda/device_halo` | One-process 2/4-block FP32 and FP16; local + lifetime; negative skip-halo control |
+| `tests/cuda/checkpoint_multi` | 2x2-block checkpoint/restart, FP32 and FP16, via `CuDevMultiBlockStep` |
 
 ## 2. Remaining work
 
@@ -48,7 +50,8 @@ performance record.
 ## 4. Verification
 
 `make test` green with `cuda/device_halo` included; `tests/cuda/device_halo` 30 checks FP32 and 30
-FP16, with `FLB_DEVICE_HALO_SKIP=1` failing as the negative control; `tools/check_headers.sh`
+FP16, with `FLB_DEVICE_HALO_SKIP=1` failing as the negative control, and
+`tests/cuda/checkpoint_multi` covers per-block checkpoint/restart; `tools/check_headers.sh`
 exits 0 with only its recorded baseline. Missing gate: full block+field rebuild. The pair-loop halo
 mapping runs only in `benchmarks/cavity3d_cu` with `block_num > 1`; every test grid is far below the
 pair count that selects it.

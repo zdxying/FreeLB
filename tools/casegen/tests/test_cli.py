@@ -561,6 +561,24 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("decompose = auto", err)
 
+    # -- CUDA --------------------------------------------------------------
+
+    def test_cuda_auto_decomposition_uses_multi_block_step(self) -> None:
+        text = BASE.replace("latset = D2Q9", "latset = D2Q9\ncuda = 1")
+        text = text.replace("decompose = single", "decompose = auto")
+        self.spec.write_text(text, encoding="utf-8")
+        code, out, err = self.generate()
+        self.assertEqual((code, err), (0, ""))
+        cpp = (self.out / "demo.cu").read_text(encoding="utf-8")
+        self.assertIn("BlockGeometryHelper2D<T> GeoHelper", cpp)
+        self.assertIn("CuDevMultiBlockStep<NSTask, CELL>(FlagFM);", cpp)
+        self.assertIn(
+            "CuDevMultiBlockApplyCellDynamics<TaskSelectorRhoU, CELL>(FlagFM);",
+            cpp,
+        )
+        self.assertIn("NSLattice.getField<RHO<T>>().copyToHost();", cpp)
+        self.assertNotIn("CuDevApplyCellDynamics<NSTask, CELL>", cpp)
+
     # -- [operators] diagnostics ------------------------------------------
 
     def test_missing_operator_file_is_a_case_error(self) -> None:

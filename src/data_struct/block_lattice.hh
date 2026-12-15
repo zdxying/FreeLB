@@ -1193,6 +1193,22 @@ void BlockLatticeManager<T, LatSet, TypePack>::CuDevMultiBlockStep(
   CuDevLocalFullCommunicate();
 }
 
+template <typename T, typename LatSet, typename TypePack>
+template <typename CELLDYNAMICS, typename CELLTYPE, typename FieldType>
+void BlockLatticeManager<T, LatSet, TypePack>::CuDevMultiBlockApplyCellDynamics(
+  BlockFieldManager<FieldType, T, LatSet::d>& BFM) {
+  if (BFM.getBlockFields().size() != BlockLats.size()) {
+    std::cerr << "[cuda] CuDevMultiBlockApplyCellDynamics: field manager has "
+              << BFM.getBlockFields().size() << " blocks, lattice has "
+              << BlockLats.size() << std::endl;
+    std::exit(1);
+  }
+  for (std::size_t i = 0; i < BlockLats.size(); ++i) {
+    BlockLats[i].template CuDevApplyCellDynamics<CELLDYNAMICS, CELLTYPE>(
+      BFM.getBlockField(static_cast<int>(i)).getField(0));
+  }
+}
+
 #endif
 
 #ifdef MPI_ENABLED
