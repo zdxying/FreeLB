@@ -102,7 +102,8 @@ blocks are matched by global `blockid`; use `GeoHelper.CreateBlocks(bx, by[, bz]
 
 Checkpoints are atomic: `latest` marks the newest complete step, and old `step_<s>` directories
 are not deleted automatically. A resumed run reproduces an uninterrupted one bit-exactly
-(`tests/feature/checkpoint`, `tests/cuda/checkpoint`, the latter also with `make FP16=1`). A
+(`tests/feature/checkpoint`, `tests/cuda/checkpoint`, `tests/cuda/checkpoint_multi`, the GPU
+tests also with `make FP16=1`). A
 snapshot with a different geometry, block set or POP storage precision is rejected, not silently
 mismatched. CA and runtime-AMR examples are not wired.
 

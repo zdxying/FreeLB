@@ -12,8 +12,9 @@ the main-loop skeleton, the `.ini` and the `Makefile`. Physics kernels come from
 catalogue or from `.op` operators. The output is a one-shot scaffold; the user owns it and may keep
 editing it by hand.
 
-Apart from the periodic comm storage fix in §2, casegen does not touch `src/`, `make.mk` or
-`tests/run_tests.sh`; it does not do CA, free surface or AMR. The opening is deliberately narrow:
+Apart from the periodic comm storage fix in §2 and the multi-block output-pass entry point
+(`BlockLatticeManager::CuDevMultiBlockApplyCellDynamics`), casegen does not touch `src/`, `make.mk`
+or `tests/run_tests.sh`; it does not do CA, free surface or AMR. The opening is deliberately narrow:
 structure is compile-time type assembly and the run-time parameters already live in the `.ini`;
 moving both into a new language would save transcription at the cost of reimplementing type
 checking, diagnostics and a permanent maintenance surface.
@@ -40,7 +41,10 @@ checking, diagnostics and a permanent maintenance surface.
   `cavity2d_cu`'s collide→stream, so only RHO is compared across back ends.
 - **The `BasicComm&` of a periodic boundary must stay stable.** `LatticeComm` holds a
   `BasicComm&`; `BasicCommSet` stores in a `std::deque`, so `emplace_back` does not invalidate
-  references. This is the only `src/` change on the casegen side.
+  references. The generated multi-block CUDA path adds
+  `BlockLatticeManager::CuDevMultiBlockApplyCellDynamics` for rho/U output passes without changing
+  the legacy single-block entry points; this and the periodic comm fix are the only `src/` changes
+  on the casegen side.
 - **Geometry is a build product, not an opaque binary.** `[geometry.source.*]` renders to
   reviewable `.geo` text; `tools/geometry_build` compiles it to `.flbgeo`, and the generated
   Makefile rebuilds it. `--check` compares the `.geo`; the prebuilt `file` mode stays for masks

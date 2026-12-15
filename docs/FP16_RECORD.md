@@ -1,6 +1,6 @@
 # FP16 POP storage: decision record
 
-Status: implemented; FP16 off by default, `RegPop` is the default of `benchmarks/cavity3d_cu` | Updated: 2026-12-11 | Target: record the storage-only FP16 decision and its limits
+Status: implemented; FP16 off by default, `RegPop` is the default of `benchmarks/cavity3d_cu` | Updated: 2026-12-15 | Target: record the storage-only FP16 decision and its limits
 
 > Exit condition: FP16C (half2 packing) lands and is re-measured, FP16 becomes the default, the
 > POP storage format changes, or `cavity3d_cu` adds a third policy. The decision then moves into
@@ -43,8 +43,9 @@ nominal peak; the minimum traffic is 152 B/cell/step (19 reads + 19 writes × 4 
 - FP32 GPU vs CPU: sum relative difference 2.3e-7; field max velocity difference 1e-6.
 - `--reg` and `--base` checksums are bit-identical under FP32; under FP16 they agree within
   quantization noise.
-- `tests/run_tests.sh` never builds FP16; the path needs a manual `make FP16=1` run of
-  `tests/cuda/checkpoint`.
+- `tests/run_tests.sh` builds `tests/feature/casegen_cu_fp16` when CUDA is available; the
+  `tests/cuda/checkpoint` and `tests/cuda/checkpoint_multi` FP16 variants still need a manual
+  `make FP16=1` run.
 
 ## Limits and open items
 
@@ -56,8 +57,9 @@ nominal peak; the minimum traffic is 152 B/cell/step (19 reads + 19 writes × 4 
 3. **`PopRef` must be assignment-transparent.** `collision::BounceBack` writes
    `cell[i] = cell[iopp]`; without a write-through `operator=(const PopRef&)` the write lands in a
    discarded temporary and wall reflection never reaches memory (95% NaN within 100 steps).
-4. **MPI × FP16 is unverified.** The multi-block GPU halo × FP16 interaction is unknown; refblock
-   is compile-checked only.
+4. **Multi-rank MPI × FP16 is unverified.** The single-GPU multi-block halo and checkpoint × FP16
+   paths are covered by `tests/cuda/device_halo` and `tests/cuda/checkpoint_multi`; refblock remains
+   compile-checked only.
 5. **Per-direction address recomputation** is on par for FP32 and 1.75× slower for FP16
    (2400 vs 4000 MLUPS); keep the `p[Q]` array.
 6. **CSE coverage is asymmetric.** `collision_unroll.h`/`collisionMRT_unroll.h` are hand-written

@@ -288,8 +288,9 @@ host-only. They have no `cudev::` twin and no device copy, so a CUDA case builds
 the host and must not assume the record reaches a kernel.
 
 FP16 changes only the POP element type. `RegPop` is required for the useful gain; under
-`DirectPop` FP16 needs the CSE path. `tests/run_tests.sh` never builds FP16, so that path always
-needs a manual `make FP16=1` run of `tests/cuda/checkpoint`.
+`DirectPop` FP16 needs the CSE path. `tests/run_tests.sh` builds `tests/feature/casegen_cu_fp16`
+when CUDA is available; the FP16 variants of `tests/cuda/checkpoint` and
+`tests/cuda/checkpoint_multi` still need a manual `make FP16=1` run.
 
 ## 7. Defects and todos
 
