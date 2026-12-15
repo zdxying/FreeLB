@@ -39,6 +39,7 @@
 #include "geometry/voxel_geometry.h"
 // boundary
 #include "boundary/boundary.h"
+#include "boundary/boundary_spec.h"
 #include "boundary/patch_binding.h"
 // surface-link interpolated bounce-back (host-only manager)
 #include "boundary/link_bc.h"
@@ -60,6 +61,8 @@
 #include "data_struct/field_statistics.h"
 // lbm dynamics
 #include "lbm/lbm.h"
+// metadata adapters for the boundary tasks and managers
+#include "boundary/boundary_adapters.h"
 
 // ----------------- extended models -----------------
 // (kept outside the core single-phase path but wrapped here, so examples only

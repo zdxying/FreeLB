@@ -26,6 +26,8 @@
 //   - the kind mapping paints both, the per-entity override splits them
 //   - task dispatch sees each flag (static and moving bounce-back)
 //   - an unmapped kind is counted, not silently ignored and not painted
+//   - BoundaryDescriptor adapters expose phase/locality/capabilities
+//   - PatchBinding rules bind by kind/entity and report duplicate/conflict cells
 
 #include <cstddef>
 #include <cstdint>
@@ -46,8 +48,10 @@ constexpr std::uint8_t VoidFlag = std::uint8_t(1);
 constexpr std::uint8_t BulkFlag = std::uint8_t(2);
 constexpr std::uint8_t BouncebackFlag = std::uint8_t(4);
 constexpr std::uint8_t MovingWallFlag = std::uint8_t(8);
+constexpr std::uint8_t InletFlag = std::uint8_t(16);
 
 using FIELDS = TypePack<RHO<T>, VELOCITY<T, LatSet::d>, POP<T, LatSet::q>>;
+using CELL = Cell<T, LatSet, FIELDS>;
 
 // task dispatch probe: counts cells whose flag carries each wall bit
 struct CountWalls {
@@ -157,10 +161,171 @@ int main() {
   });
   CHECK_EQ(leaked, std::size_t{0});
 
+  // ---- descriptors describe local tasks vs relation/host-only managers ----
+  using LatticeManager = BlockLatticeManager<T, LatSet, FIELDS>;
+  using FlagManager = BlockFieldManager<FLAG, T, 3>;
+
+  constexpr flbbc::BoundaryDescriptor cellTask =
+    flbbc::describeBoundary<collision::BounceBack<CELL>>();
+  CHECK(cellTask.kind == flbbc::BoundaryKind::Wall);
+  CHECK(cellTask.locality == flbbc::BoundaryLocality::Cell);
+  CHECK(cellTask.phase == flbbc::BoundaryPhase::InCollision);
+  CHECK(flbbc::hasCapability(cellTask.capabilities,
+                             flbbc::BoundaryCapabilities::Cuda));
+
+  using FixedBlockManager = BBLikeFixedBlockBdManager<
+    bounceback::normal<CELL>, LatticeManager, FlagManager>;
+  constexpr flbbc::BoundaryDescriptor fixedManager =
+    flbbc::describeBoundary<FixedBlockManager>();
+  CHECK(fixedManager.locality == flbbc::BoundaryLocality::Cell);
+  CHECK(fixedManager.phase == flbbc::BoundaryPhase::PostStream);
+  CHECK(flbbc::hasCapability(fixedManager.capabilities,
+                             flbbc::BoundaryCapabilities::HostOnly));
+  CHECK(flbbc::hasCapability(fixedManager.capabilities,
+                             flbbc::BoundaryCapabilities::Overlap));
+
+  using PeriodicManager = FixedPeriodicBoundaryManager<LatticeManager, FlagManager>;
+  constexpr flbbc::BoundaryDescriptor periodic =
+    flbbc::describeBoundary<PeriodicManager>();
+  CHECK(periodic.kind == flbbc::BoundaryKind::Periodic);
+  CHECK(periodic.locality == flbbc::BoundaryLocality::Relation);
+  CHECK(periodic.phase == flbbc::BoundaryPhase::PreStream);
+  CHECK(!flbbc::hasCapability(periodic.capabilities,
+                              flbbc::BoundaryCapabilities::Cuda));
+
+  using LinkManager = flbbc::InterpolatedBBManager<LatticeManager, FlagManager>;
+  constexpr flbbc::BoundaryDescriptor link =
+    flbbc::describeBoundary<LinkManager>();
+  CHECK(link.kind == flbbc::BoundaryKind::Wall);
+  CHECK(link.locality == flbbc::BoundaryLocality::Relation);
+  CHECK(link.phase == flbbc::BoundaryPhase::PostStream);
+  CHECK(flbbc::hasCapability(link.capabilities,
+                             flbbc::BoundaryCapabilities::HostOnly));
+  CHECK(flbbc::hasCapability(link.capabilities,
+                             flbbc::BoundaryCapabilities::SurfaceBand));
+  CHECK_EQ(static_cast<int>(flbbc::boundaryKindOf(flbgeo::PatchKind::Inlet)),
+           static_cast<int>(flbbc::BoundaryKind::Inlet));
+
+  // ---- rule-table binding preserves the old map+override result ----
+  flbbc::PatchBinding binding;
+  {
+    flbbc::PatchRule rule;
+    rule.kind = flbgeo::PatchKind::Wall;
+    rule.entity = std::uint16_t{2};
+    rule.flag = BouncebackFlag;
+    rule.descriptor = {"static_wall", flbbc::BoundaryKind::Wall,
+                       flbbc::BoundaryLocality::Cell,
+                       flbbc::BoundaryPhase::InCollision,
+                       flbbc::BoundaryCapabilities::Cuda};
+    binding.add(rule);
+  }
+  {
+    flbbc::PatchRule rule;
+    rule.kind = flbgeo::PatchKind::Wall;
+    rule.entity = std::uint16_t{3};
+    rule.flag = MovingWallFlag;
+    rule.descriptor = {"moving_wall", flbbc::BoundaryKind::MovingWall,
+                       flbbc::BoundaryLocality::Cell,
+                       flbbc::BoundaryPhase::InCollision,
+                       flbbc::BoundaryCapabilities::Cuda};
+    binding.add(rule);
+  }
+  const flbbc::PatchRule* exact = binding.find(flbgeo::PatchKind::Wall, 3);
+  CHECK(exact != nullptr);
+  if (exact != nullptr) CHECK_EQ(exact->flag, MovingWallFlag);
+
+  BlockFieldManager<FLAG, T, 3> flagFM3(geo, VoidFlag);
+  flbgeo::writeVoxelFlags(record, flagFM3, BulkFlag, VoidFlag);
+  const flbbc::PatchBindStats bindingStats =
+    flbbc::bindPatches(record, flagFM3, binding, BulkFlag);
+  CHECK_EQ(bindingStats.wall, stats.wall);
+  CHECK_EQ(bindingStats.unmappedPatches, std::size_t{0});
+  CHECK_EQ(bindingStats.duplicateCells, std::size_t{0});
+  CHECK_EQ(bindingStats.flagConflicts, std::size_t{0});
+  std::size_t bindingBB = 0;
+  std::size_t bindingMV = 0;
+  std::size_t bindingMixed = 0;
+  flagFM3.forEach([&](auto& bf, std::size_t id) {
+    const std::uint8_t flag = bf.getField(0)[id];
+    const bool bb = util::isFlag(flag, BouncebackFlag);
+    const bool mv = util::isFlag(flag, MovingWallFlag);
+    if (bb && mv) {
+      ++bindingMixed;
+    } else if (bb) {
+      ++bindingBB;
+    } else if (mv) {
+      ++bindingMV;
+    }
+  });
+  CHECK_EQ(bindingMixed, std::size_t{0});
+  CHECK_EQ(bindingBB, flagBounceback);
+  CHECK_EQ(bindingMV, flagMoving);
+
+  // Entity-specific rule wins over a wildcard rule of the same kind.
+  flbbc::PatchBinding wildcard;
+  {
+    flbbc::PatchRule rule;
+    rule.kind = flbgeo::PatchKind::Wall;
+    rule.flag = BouncebackFlag;
+    wildcard.add(rule);
+  }
+  {
+    flbbc::PatchRule rule;
+    rule.kind = flbgeo::PatchKind::Wall;
+    rule.entity = std::uint16_t{3};
+    rule.flag = MovingWallFlag;
+    wildcard.add(rule);
+  }
+  const flbbc::PatchRule* wildExact = wildcard.find(flbgeo::PatchKind::Wall, 3);
+  const flbbc::PatchRule* wildFallback = wildcard.find(flbgeo::PatchKind::Wall, 99);
+  CHECK(wildExact != nullptr);
+  CHECK(wildFallback != nullptr);
+  if (wildExact != nullptr) CHECK_EQ(wildExact->flag, MovingWallFlag);
+  if (wildFallback != nullptr) CHECK_EQ(wildFallback->flag, BouncebackFlag);
+
+  // ---- overlapping patches are combined and reported ----
+  const AABB<T, 3> overlapDomain(Vector<T, 3>{T(0), T(0), T(0)},
+                                 Vector<T, 3>{T(6), T(6), T(6)});
+  flbgeo::VoxelGeometryBuilder<T> overlapBuilder(6, 6, 6, overlapDomain, T(1),
+                                                 T(1.5));
+  overlapBuilder.addBox(overlapDomain, 1, 1, flbgeo::VoxelRole::Domain);
+  const AABB<T, 3> solidBox(Vector<T, 3>{T(2), T(2), T(2)},
+                            Vector<T, 3>{T(4), T(4), T(4)});
+  overlapBuilder.addBox(solidBox, 2, 2, flbgeo::VoxelRole::Solid);
+  overlapBuilder.addPatch(2, flbgeo::PatchKind::Wall, overlapDomain);
+  overlapBuilder.addPatch(2, flbgeo::PatchKind::Inlet, overlapDomain);
+  const flbgeo::VoxelGeometry<T> overlapRecord = overlapBuilder.build();
+  BlockGeometry3D<T> overlapGeo(6, 6, 6, 1, overlapRecord.getDomain(),
+                                overlapRecord.getVoxelSize(), 1);
+  BlockFieldManager<FLAG, T, 3> overlapFlags(overlapGeo, VoidFlag);
+  flbgeo::writeVoxelFlags(overlapRecord, overlapFlags, BulkFlag, VoidFlag);
+  flbbc::PatchBinding overlapBinding;
+  {
+    flbbc::PatchRule rule;
+    rule.kind = flbgeo::PatchKind::Wall;
+    rule.entity = std::uint16_t{2};
+    rule.flag = BouncebackFlag;
+    overlapBinding.add(rule);
+  }
+  {
+    flbbc::PatchRule rule;
+    rule.kind = flbgeo::PatchKind::Inlet;
+    rule.entity = std::uint16_t{2};
+    rule.flag = InletFlag;
+    overlapBinding.add(rule);
+  }
+  const flbbc::PatchBindStats overlapStats =
+    flbbc::bindPatches(overlapRecord, overlapFlags, overlapBinding, BulkFlag);
+  CHECK_EQ(overlapStats.unmappedPatches, std::size_t{0});
+  CHECK(overlapStats.duplicateCells > 0);
+  CHECK(overlapStats.flagConflicts > 0);
+
   std::cout << "[feature/patch_bc] obstacle_cells=" << obstacleCells.size()
             << " plate_cells=" << plateCells.size()
             << " bc_cells=" << flagBounceback << " moving_cells=" << flagMoving
-            << " unmapped_cells=" << skipped.unmappedCells << std::endl;
+            << " unmapped_cells=" << skipped.unmappedCells
+            << " overlap_duplicates=" << overlapStats.duplicateCells
+            << " overlap_conflicts=" << overlapStats.flagConflicts << std::endl;
 
   return flbtest::summary("feature/patch_bc");
 }
