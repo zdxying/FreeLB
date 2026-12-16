@@ -49,7 +49,7 @@ branch on `Thread_Num`). Comments explain *why*; new modules get their own names
 
 **MPI**
 - A comm plan dies when what it indexes is rebuilt: every rebuild must reset it for
-  *every* depth, else stale block indices are read (silent corruption, not a crash).
+  *every* depth; a missed reset trips the plan's generation stamp (`checkPlanStamp`) and aborts.
   Rebuild rule: `docs/ARCHITECTURE.md` §2.
 - Send buffers must outlive `MPI_Waitall`; the plan owns them for that reason.
 - `MPI_RANK(x)` expands to an early `return` (void only); use `IF_MPI_RANK` in `main` (`utils/mpi_macros.h:46`).
@@ -59,8 +59,8 @@ branch on `Thread_Num`). Comments explain *why*; new modules get their own names
   (checkpoint load, swap, remap) call `refreshDeviceObject()` (`io/checkpoint.hh` `loadOneBlock()`).
 
 **IO**
-- `;` starts a comment only at line start (`io/ini_reader.h` `iniReader`); an inline `;` is
-  not stripped and becomes part of the value. New keys use `getValueOr` so older `.ini` files still run.
+- `;` and `#` start a comment anywhere; `//` only at line start or after whitespace
+  (`io/ini_reader.h` `iniReader`). New keys use `getValueOr` so older `.ini` files still run.
 - Write a checkpoint only at a quiescent point (comms finished, before the next
   `Stream()`); a restart assumes the same parameters and block set.
 

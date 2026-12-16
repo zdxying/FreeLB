@@ -1,6 +1,6 @@
 # Checkpoint/restart: decision record
 
-Status: P1–P3 landed; GPU multi-block verified; P4 (CA / runtime AMR) deferred | Updated: 2026-12-15 | Target: record the restart guarantees and the deferred scope
+Status: P1–P3 landed; GPU multi-block verified; P4 (CA / runtime AMR) deferred | Updated: 2026-12-16 | Target: record the restart guarantees and the deferred scope
 
 > Exit condition: a change to one of the guarantees below, or P4 landing. Until then this file is
 > the reference for checkpoint semantics.
@@ -23,8 +23,9 @@ Status: P1–P3 landed; GPU multi-block verified; P4 (CA / runtime AMR) deferred
 - **Atomicity.** Each rank writes `rank<r>.ck.tmp`, renames, then rank0 writes `latest` via
   `tmp + rename`; a crash never leaves a half snapshot taken as complete. Old snapshots are not
   cleaned up automatically.
-- **Hard errors.** Geometry digest, block table or POP storage precision mismatch prints the first
-  differing block and exits; a block count that cannot be split reports so.
+- **Hard errors.** A geometry digest/grid/domain mismatch, a block-table mismatch (total count,
+  duplicate or missing block id, cell count or mesh) or a field element-type/size mismatch reports
+  the reason and exits; the message names the offending block where the check has one.
 
 ## Wiring
 

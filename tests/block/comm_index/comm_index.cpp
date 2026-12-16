@@ -13,6 +13,10 @@
 // own, whether or not the value is ever read.  The MPI Intp lists only exist
 // across ranks, so the target runs under MPI_RANKS = 4.
 //
+// Same-level DirSends/DirRecvs are scanned too: they are built by
+// flbgeo::BuildSameLevelLinks from the receiver's and sender's block overlap,
+// and every entry must stay inside the block's cell count.
+//
 // Layout: an Aver/Intp entry is AverSrcNum sources followed by one target, so
 // the sources index the *neighbour* block and the target indexes *this* block.
 // Same-level Comms are flat 1:1 pairs, even = neighbour, odd = self.
@@ -36,6 +40,7 @@ struct Verdict {
   long pairs = 0;
   long badSrc = 0;
   long badDst = 0;
+  long dirCells = 0;
   bool bad() const { return badSrc != 0 || badDst != 0; }
 };
 
@@ -80,11 +85,28 @@ static void scanAverIntp(const std::vector<SharedComm>& comms, const BLOCK& self
   }
 }
 
+template <typename BLOCK>
+static void scanDir(const std::vector<DistributedComm>& recvs,
+                    const std::vector<DistributedComm>& sends, const BLOCK& self,
+                    Verdict& v) {
+  for (const DistributedComm& c : recvs) {
+    v.dirCells += static_cast<long>(c.Cells.size());
+    for (std::size_t id : c.Cells)
+      if (id >= self.getN()) ++v.badDst;
+  }
+  for (const DistributedComm& c : sends) {
+    v.dirCells += static_cast<long>(c.Cells.size());
+    for (std::size_t id : c.Cells)
+      if (id >= self.getN()) ++v.badSrc;
+  }
+}
+
 template <typename BLOCK, typename GEO>
 static Verdict scanBlock(const BLOCK& b, const GEO& geo, std::size_t kSrc) {
   Verdict v;
   const auto& comm = b.getCommunicator();
   scanSame(comm.Comm.Comms, b, geo, v);
+  scanDir(comm.DirRecvs, comm.DirSends, b, v);
   scanAverIntp(comm.Comm.AverComm, b, geo, kSrc, v);
   scanAverIntp(comm.Comm.IntpComm, b, geo, kSrc, v);
   scanAverIntp(comm.AllComm.AverComm, b, geo, kSrc, v);
@@ -143,13 +165,14 @@ static void reduceMPI(MpiVerdict& v) {
 
 static long g_mpiPairs = 0;
 static long g_sharedPairs = 0;
+static long g_dirCells = 0;
 
 static void report(const char* name, const Verdict& v, const MpiVerdict& m) {
   std::printf(
-    "[comm_index] %-30s pairs=%-7ld badSrc=%-5ld badDst=%-5ld "
+    "[comm_index] %-30s pairs=%-7ld dir=%-7ld badSrc=%-5ld badDst=%-5ld "
     "mpiRecv=%-6ld mpiSend=%-6ld mpiBadSrc=%-5ld mpiBadDst=%-5ld %s\n",
-    name, m.sharedPairs, v.badSrc, v.badDst, m.recvCells, m.sendCells, m.badSrc,
-    m.badDst, (v.bad() || m.bad()) ? "FAIL" : "ok");
+    name, m.sharedPairs, v.dirCells, v.badSrc, v.badDst, m.recvCells, m.sendCells,
+    m.badSrc, m.badDst, (v.bad() || m.bad()) ? "FAIL" : "ok");
 }
 
 // ---------------------------------------------------------------------------
@@ -172,12 +195,14 @@ static void run2D(const char* name, int ni, int nj, int blockLen, RefineFn&& ref
     v.pairs += p.pairs;
     v.badSrc += p.badSrc;
     v.badDst += p.badDst;
+    v.dirCells += p.dirCells;
   }
   MpiVerdict m = scanMPIIntpLocal(geo);
   m.sharedPairs = v.pairs;
   reduceMPI(m);
   report(name, v, m);
   g_sharedPairs += m.sharedPairs;
+  g_dirCells += v.dirCells;
   CHECK_EQ(v.badSrc, 0);
   CHECK_EQ(v.badDst, 0);
   CHECK_EQ(m.badSrc, 0);
@@ -203,12 +228,14 @@ static void run3D(const char* name, int n, int blockLen, RefineFn&& refine) {
     v.pairs += p.pairs;
     v.badSrc += p.badSrc;
     v.badDst += p.badDst;
+    v.dirCells += p.dirCells;
   }
   MpiVerdict m = scanMPIIntpLocal(geo);
   m.sharedPairs = v.pairs;
   reduceMPI(m);
   report(name, v, m);
   g_sharedPairs += m.sharedPairs;
+  g_dirCells += v.dirCells;
   CHECK_EQ(v.badSrc, 0);
   CHECK_EQ(v.badDst, 0);
   CHECK_EQ(m.badSrc, 0);
@@ -288,10 +315,16 @@ int main(int argc, char* argv[]) {
     });
   }
 
-  // The run must actually exercise both list families; otherwise a test that
-  // silently stopped building them would still pass.
+  // The run must actually exercise all three list families; otherwise a test
+  // that silently stopped building them would still pass.
+#ifdef MPI_ENABLED
+  long dirTotal = 0;
+  MPI_Allreduce(&g_dirCells, &dirTotal, 1, MPI_LONG, MPI_SUM, MPI_COMM_WORLD);
+  g_dirCells = dirTotal;
+#endif
   CHECK(g_sharedPairs > 0);
   CHECK(g_mpiPairs > 0);
+  CHECK(g_dirCells > 0);
 
   return flbtest::summary("block/comm_index");
 }

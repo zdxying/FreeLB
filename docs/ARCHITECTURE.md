@@ -1,6 +1,6 @@
 # FreeLB architecture and module map
 
-Status: current (factual; no implementation phase) | Updated: 2026-12-15 | Target: let a change find its place before any code is written
+Status: current (factual; no implementation phase) | Updated: 2026-12-16 | Target: let a change find its place before any code is written
 
 > This file records the present: where things are, which way dependencies point, how data is
 > organised. It records no open work; a defect or todo belongs to the topic that owns it.
@@ -38,13 +38,14 @@ lbm.
 - `utils/fdm_solver.h` -> `data_struct/field.h`
 
 These are historical shape, not precedent. **New code must not add another reverse
-dependency**; when you meet an existing one, check whether it is part of the
-`tools/check_headers.sh` baseline, and do not widen it.
+dependency**; the four includes above are the accepted baseline (the header sweep checks
+self-containment, not dependency direction).
 
-The tooling guarantees exactly one thing: **every header is self-contained** (compiles on its
-own). `tools/check_headers.sh` sweeps with g++ and `mpic++ -DMPI_ENABLED`; its exit semantics
-are "do not add a failure". The single baseline header (`utils/cuda_device.h`) needs `nvcc`;
-fix it and delete its baseline line, never add a line to silence a failure.
+The tooling guarantees one thing for `src/` `.h` headers: **each compiles on its own**.
+`tools/check_headers.sh` sweeps them with g++ and `mpic++ -DMPI_ENABLED`; `.hh` headers are not
+swept (the script notes four without include guards). Its exit semantics are "do not add a
+failure". The single baseline header (`utils/cuda_device.h`) needs `nvcc`; fix it and delete its
+baseline line, never add a line to silence a failure.
 
 **Header organisation**: `.h` declares, `.hh` implements; `src/freelb.h` + `src/freelb.hh`
 are the umbrella (active modules only, not the PopLattice path). Includes are always spelled
@@ -94,9 +95,9 @@ BlockFieldManager<FieldType>   owns one field type across all blocks
 `BlockFieldManager`'s rebuild paths (`Init`, `InitAndComm`, `NonFieldInit`, `InitCopy`, the
 `BlockGeometryHelper` overloads) reset the comm plans before clearing or after the swap,
 depending on the overload (`field_struct.hh`). Both `BlockLatticeManager::Init()` overloads
-clear `_dirPlans`/`_fullPlans`/`_allPlans`. **Any path that rebuilds blocks or fields must
-invalidate the plans** for every depth — a missed site reads stale block indices: no crash,
-just a wrong number.
+clear `_dirPlans`/`_fullPlans`/`_allPlans`/`_averPlans`/`_intpPlans`. **Any path that rebuilds
+blocks or fields must invalidate the plans** for every depth; a plan built against an older
+geometry is rejected when used (see Plan stamps).
 
 The basic-block pointer table is the same kind of derived state: `LoadBalancing` builds it at the
 call site, so every block replacement must be followed by it before `BlockGeometry3D` is
