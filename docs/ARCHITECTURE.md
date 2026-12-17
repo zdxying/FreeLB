@@ -1,6 +1,6 @@
 # FreeLB architecture and module map
 
-Status: current (factual; no implementation phase) | Updated: 2026-12-16 | Target: let a change find its place before any code is written
+Status: current (factual; no implementation phase) | Updated: 2026-12-17 | Target: let a change find its place before any code is written
 
 > This file records the present: where things are, which way dependencies point, how data is
 > organised. It records no open work; a defect or todo belongs to the topic that owns it.
@@ -123,8 +123,10 @@ owner per active cell.
 
 **POP storage and policy**: `POP<T,q>` wraps `FREELB_POP_ARRAY<PopStorage<T>>`, where
 `PopStorage` is `__half` under FP16. The policies are `DirectPop` (recompute the address from
-the offset) and `RegPop` (resolve the q addresses once in the constructor). The policy is a
-template parameter, never a runtime branch.
+the offset), `RegPop` (resolve the q addresses once in the constructor), and `LazyRegPop` (the
+same register cache as `RegPop`, loaded only after the task selector matches a cell, so
+void/unmatched cells do no POP traffic). The policy is a template parameter, never a runtime
+branch.
 
 **Communication plans** belong to the managers and are built per `(CommMode, depth)`:
 `Partial` (Dir, same level), `Full`, `All`, each split by refinement depth. The population plans
@@ -303,8 +305,8 @@ setup metadata; only local collision tasks have a device path.
 
 FP16 changes only the POP element type. `RegPop` is required for the useful gain; under
 `DirectPop` FP16 needs the CSE path. `tests/run_tests.sh` builds `tests/feature/casegen_cu_fp16`
-when CUDA is available; the FP16 variants of `tests/cuda/checkpoint` and
-`tests/cuda/checkpoint_multi` still need a manual `make FP16=1` run.
+and `tests/cuda/lazy_pop` when CUDA is available; the FP16 variants of `tests/cuda/checkpoint`,
+`tests/cuda/checkpoint_multi`, and `tests/cuda/lazy_pop` still need a manual `make FP16=1` run.
 
 ## 7. Defects and todos
 

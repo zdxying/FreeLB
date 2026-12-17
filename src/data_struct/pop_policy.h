@@ -41,6 +41,15 @@ struct RegPop {
   static constexpr unsigned int block_size = 128;
 };
 
+// Same register cache as RegPop, but populated only after the task selector
+// has matched a task (see tmp::TaskCellAccess / Cell::activate).  Cells whose
+// flag matches no task -- void/ghost cells -- never load or store populations.
+// The task type must be dispatched through a selector: a direct
+// CELLDYNAMICS::apply on a LazyRegPop cell is not activated automatically.
+struct LazyRegPop {
+  static constexpr unsigned int block_size = 128;
+};
+
 // Forward declaration of the GPU cell with its default storage policy.  The
 // definition is in data_struct/cell.h (under __CUDACC__), which must not
 // re-state the default.  Declared after DirectPop because the default names it.
@@ -49,19 +58,15 @@ template <typename T, typename LatSet, typename TypePack,
 class Cell;
 
 // ---------------------------------------------------------------------------
-// A third strategy is expected to be needed, and this design is what makes it
-// cheap: `LazyRegPop`, which does not move the q populations in the constructor
-// but only after the flag dispatch has ruled the cell active.
+// LazyRegPop is the third strategy: it does not move the q populations in the
+// constructor but only after the flag dispatch has ruled the cell active.
 //
-// The current eager load is the design's main weakness.  It happens *before*
-// the flag is inspected, so a void cell still pays the full q loads and q
-// stores -- 152 B/cell for D3Q19 at FP32 -- for dynamics that then do nothing
-// with them.
-//
-// When that gets implemented it should be a third tag plus a third PopCache
-// specialisation and nothing else: csegen forwards POPPOLICY generically, so no
-// new .ur.h specialisation and no csegen change are needed, and the CSE
-// arithmetic is shared by all three strategies.
+// Eager RegPop loads *before* the flag is inspected, so a void cell pays the
+// full q loads and q stores -- 152 B/cell for D3Q19 at FP32 -- for dynamics
+// that then do nothing with them.  LazyRegPop adds no new PopCache arithmetic:
+// csegen forwards POPPOLICY generically, so the same .ur.h specialisation
+// serves all three strategies.  The task collection still has to be rebuilt
+// for the cell type with tmp::RebindSelector.
 // ---------------------------------------------------------------------------
 
 }  // namespace cudev

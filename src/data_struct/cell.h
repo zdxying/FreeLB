@@ -285,13 +285,14 @@ class GenericCell {
 // strategy as a parameter, one emitted specialisation covers every strategy and
 // csegen needs no change to accommodate a new one.
 //
-// The two strategies attack different bottlenecks and are complementary --
-// measured on D3Q19/sm_86:
-//   DirectPop  direct global loads/stores through the POP container; the
-//              CSE-generated arithmetic still applies.
-//   RegPop     the q populations are pulled into registers for the whole
-//              duration of the cell dynamics, cutting POP traffic to exactly
-//              q reads + q writes per cell, at the cost of ~q registers.
+// The three strategies:
+//   DirectPop    direct global loads/stores through the POP container; the
+//                CSE-generated arithmetic still applies.
+//   RegPop       the q populations are pulled into registers for the whole
+//                duration of the cell dynamics, cutting POP traffic to exactly
+//                q reads + q writes per cell, at the cost of ~q registers.
+//   LazyRegPop   same register cache, but loaded only after the task selector
+//                matches a task; void/unmatched cells do no POP traffic.
 // ---------------------------------------------------------------------------
 
 // gpu representation of cell interface
@@ -333,6 +334,14 @@ struct PopCache<T, Q, RegPop> {
 #pragma unroll
     for (unsigned int d = 0; d < Q; ++d) p[d][0] = v[d];
   }
+};
+
+// LazyRegPop shares the register cache layout and load/store with RegPop and
+// only adds the loaded flag.  The flag keeps flush() a no-op for cells the
+// selector did not activate.
+template <typename T, unsigned int Q>
+struct PopCache<T, Q, LazyRegPop> : PopCache<T, Q, RegPop> {
+  bool active = false;
 };
 
 // proxy reference for reduced-precision POP storage (FP16): converts to the
@@ -385,10 +394,14 @@ class Cell : private PopCache<T, LatSet::q, POPPOLICY> {
   // dependency on the CUDA launch configuration.
   static constexpr unsigned int block_size = POPPOLICY::block_size;
 
+  static constexpr bool kCachedPop =
+    std::is_same_v<POPPOLICY, RegPop> || std::is_same_v<POPPOLICY, LazyRegPop>;
+
   // Under RegPop the constructor resolves the q element addresses once and
-  // pulls the q values into PopCache; flush() writes them back.  Under DirectPop
-  // there is nothing to do here and flush() is a no-op, which is what lets a
-  // single kernel serve both strategies.
+  // pulls the q values into PopCache; flush() writes them back.  Under
+  // LazyRegPop the cache stays empty until the task selector calls activate()
+  // after a flag match.  Under DirectPop there is nothing to do here and
+  // flush() is a no-op, which is what lets one kernel serve every strategy.
   __device__ Cell(std::size_t id, BlockLattice<T, LatSet, TypePack>* lat)
       : Id(id), Lat(lat) {
     if constexpr (std::is_same_v<POPPOLICY, RegPop>) {
@@ -397,19 +410,35 @@ class Cell : private PopCache<T, LatSet::q, POPPOLICY> {
     }
   }
 
-  // Write the cached populations back.  A no-op under DirectPop, which is what
-  // lets a single kernel serve both strategies.
-  __device__ void flush() {
-    if constexpr (std::is_same_v<POPPOLICY, RegPop>) {
-      this->store();
+  // Load the q values and their addresses on first use.  Only LazyRegPop has
+  // work to do; the task selector calls this after matching a task, so void or
+  // unmatched cells never touch POP storage.
+  __device__ void activate() {
+    if constexpr (std::is_same_v<POPPOLICY, LazyRegPop>) {
+      if (!this->active) {
+        Lat->getPopArray(Id, this->p);
+        this->load();
+        this->active = true;
+      }
     }
   }
 
-  // get population; under RegPop this reads the register cache instead of
-  // global memory.  With reduced-precision storage (FP16) the DirectPop
-  // instantiation returns a converting proxy instead of a bare reference.
-  __device__ decltype(auto) operator[](int i) const {
+  // Write the cached populations back.  Under LazyRegPop an unactivated cell
+  // has no cache to write.  A no-op under DirectPop.
+  __device__ void flush() {
     if constexpr (std::is_same_v<POPPOLICY, RegPop>) {
+      this->store();
+    } else if constexpr (std::is_same_v<POPPOLICY, LazyRegPop>) {
+      if (this->active) this->store();
+    }
+  }
+
+  // get population; under RegPop/LazyRegPop this reads the register cache
+  // instead of global memory.  With reduced-precision storage (FP16) the
+  // DirectPop instantiation returns a converting proxy instead of a bare
+  // reference.
+  __device__ decltype(auto) operator[](int i) const {
+    if constexpr (kCachedPop) {
       return this->v[i];
     } else if constexpr (std::is_same_v<PopStorage<T>, T>) {
       return Lat->template getField<POP<T, LatSet::q>>().getField(i)[Id];
@@ -419,7 +448,7 @@ class Cell : private PopCache<T, LatSet::q, POPPOLICY> {
     }
   }
   __device__ decltype(auto) operator[](int i) {
-    if constexpr (std::is_same_v<POPPOLICY, RegPop>) {
+    if constexpr (kCachedPop) {
       return this->v[i];
     } else if constexpr (std::is_same_v<PopStorage<T>, T>) {
       return Lat->template getField<POP<T, LatSet::q>>().getField(i)[Id];
@@ -540,5 +569,22 @@ class Cell : private PopCache<T, LatSet::q, POPPOLICY> {
 template <typename T, typename LatSet, typename TypePack>
 using RegCell = Cell<T, LatSet, TypePack, RegPop>;
 
+template <typename T, typename LatSet, typename TypePack>
+using LazyRegCell = Cell<T, LatSet, TypePack, LazyRegPop>;
+
 #endif
 } // namespace cudev
+
+#ifdef __CUDACC__
+namespace tmp {
+// Load a LazyRegPop cell's register cache once the selector has matched a
+// task; for DirectPop/RegPop this is an inline no-op.
+template <typename T, typename LatSet, typename TypePack, typename POPPOLICY>
+struct TaskCellAccess<cudev::Cell<T, LatSet, TypePack, POPPOLICY>> {
+  static constexpr bool kNeedsActivation = std::is_same_v<POPPOLICY, cudev::LazyRegPop>;
+  __device__ static void activate(cudev::Cell<T, LatSet, TypePack, POPPOLICY>& cell) {
+    cell.activate();
+  }
+};
+}  // namespace tmp
+#endif

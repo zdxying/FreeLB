@@ -115,11 +115,14 @@ void readParam() {
             << "----------------------------------------------" << std::endl;
 }
 
-// Which POP storage strategy the cell dynamics runs with.  Both solve the same
-// problem and, since the strategy is a template parameter of cudev::Cell, both
-// use the same CSE-generated arithmetic.  RegPop keeps the q populations in
-// registers between the moment pass and the collision pass instead of re-reading
-// them from global memory; DirectPop streams them.  --base selects DirectPop.
+// Which POP storage strategy the cell dynamics runs with.  All solve the same
+// problem and, since the strategy is a template parameter of cudev::Cell, use
+// the same CSE-generated arithmetic.  RegPop keeps the q populations in
+// registers between the moment pass and the collision pass instead of
+// re-reading them from global memory; DirectPop streams them; LazyRegPop loads
+// the register cache only after the task selector matches a task, so void or
+// unmatched cells do no POP traffic.  --base / --lazy select those alternatives;
+// --reg is the default.
 //
 // Both strategies work with FP16 storage.  DirectPop used to go NaN within 100
 // steps because cudev::Cell::operator[] hands back a PopRef prvalue and
@@ -129,17 +132,22 @@ void readParam() {
 // papered over by forcing RegPop under -DFREELB_POP_FP16, but that also threw
 // away the ability to select the strategy.
 static bool g_UseRegCell = true;
+static bool g_UseLazyCell = false;
 
 static void parseArgs(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) {
     if (std::strcmp(argv[i], "--base") == 0) {
       g_UseRegCell = false;
+      g_UseLazyCell = false;
     } else if (std::strcmp(argv[i], "--reg") == 0) {
       g_UseRegCell = true;
+      g_UseLazyCell = false;
+    } else if (std::strcmp(argv[i], "--lazy") == 0) {
+      g_UseLazyCell = true;
     } else {
       // the block size is no longer a knob: it is derived from the cell's POP
       // storage strategy, because the register footprint differs per policy
-      std::cerr << "usage: cavity3d [--reg|--base]\n";
+      std::cerr << "usage: cavity3d [--reg|--lazy|--base]\n";
       std::exit(2);
     }
   }
@@ -240,6 +248,8 @@ int main(int argc, char** argv) {
   using NSTask = tmp::TaskSelector<TaskCollection, std::uint8_t, CELL>;
   using RegCELL = cudev::RegCell<T, LatSet, cudevFIELDS>;
   using NSRegTask = tmp::RebindSelector<RegCELL, TaskCollection, CELL, std::uint8_t>;
+  using LazyCELL = cudev::LazyRegCell<T, LatSet, cudevFIELDS>;
+  using NSLazyTask = tmp::RebindSelector<LazyCELL, TaskCollection, CELL, std::uint8_t>;
 
   // task: update rho and u
   using RhoUTask = tmp::Key_TypePair<AABBFlag, moment::rhoU<CELL, true>>;
@@ -271,7 +281,9 @@ int main(int argc, char** argv) {
 
   for(int i = 0; i < 10; ++i){
     // NSLattice.ApplyCellDynamics<NSTask>(FlagFM);
-    if (g_UseRegCell) {
+    if (g_UseLazyCell) {
+      NSLattice.CuDevMultiBlockStep<NSLazyTask, LazyCELL>(FlagFM);
+    } else if (g_UseRegCell) {
       NSLattice.CuDevMultiBlockStep<NSRegTask, RegCELL>(FlagFM);
     } else {
       NSLattice.CuDevMultiBlockStep<NSTask, CELL>(FlagFM);
@@ -282,7 +294,9 @@ int main(int argc, char** argv) {
   while (MainLoopTimer() < MaxStep) {
 
     // NSLattice.ApplyCellDynamics<NSTask>(FlagFM);
-    if (g_UseRegCell) {
+    if (g_UseLazyCell) {
+      NSLattice.CuDevMultiBlockStep<NSLazyTask, LazyCELL>(FlagFM);
+    } else if (g_UseRegCell) {
       NSLattice.CuDevMultiBlockStep<NSRegTask, RegCELL>(FlagFM);
     } else {
       NSLattice.CuDevMultiBlockStep<NSTask, CELL>(FlagFM);
@@ -313,11 +327,13 @@ int main(int argc, char** argv) {
             << std::endl;
 
   std::cout << "[cavity3d] cell dynamics: "
-            << (g_UseRegCell ? "register-resident (cudev::RegPop)"
-                             : "streaming (cudev::DirectPop)")
+            << (g_UseLazyCell ? "lazy register-resident (cudev::LazyRegPop)"
+                : g_UseRegCell ? "register-resident (cudev::RegPop)"
+                               : "streaming (cudev::DirectPop)")
             << ", blockSize="
-            << cudev::RegPop::block_size << " / "
-            << cudev::DirectPop::block_size
+            << (g_UseLazyCell ? cudev::LazyRegPop::block_size
+                : g_UseRegCell ? cudev::RegPop::block_size
+                               : cudev::DirectPop::block_size)
             << std::endl;
 
   Printer::Print_BigBanner(std::string("Calculation Complete!"));

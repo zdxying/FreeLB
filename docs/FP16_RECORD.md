@@ -1,10 +1,9 @@
 # FP16 POP storage: decision record
 
-Status: implemented; FP16 off by default, `RegPop` is the default of `benchmarks/cavity3d_cu` | Updated: 2026-12-15 | Target: record the storage-only FP16 decision and its limits
+Status: implemented; FP16 off by default, `RegPop` is the default of `benchmarks/cavity3d_cu` (`--lazy` selects `LazyRegPop`) | Updated: 2026-12-17 | Target: record the storage-only FP16 decision and its limits
 
-> Exit condition: FP16C (half2 packing) lands and is re-measured, FP16 becomes the default, the
-> POP storage format changes, or `cavity3d_cu` adds a third policy. The decision then moves into
-> the CUDA mirror section of the architecture.
+> Exit condition: FP16C (half2 packing) lands and is re-measured, FP16 becomes the default, or
+> the POP storage format changes.
 
 ## Decision
 
@@ -14,10 +13,12 @@ Status: implemented; FP16 off by default, `RegPop` is the default of `benchmarks
 - **FP16 is off by default**; `benchmarks/cavity3d_cu/Makefile` has `FP16 ?= 0`, and `make FP16=1`
   enables it. The FP32 path stays bit-identical while FP16 is off.
 - **The policy is the 4th template parameter of `cudev::Cell`.** `DirectPop` recomputes the address
-  per access; `RegPop` resolves the q addresses once. One CSE artifact covers both policies; a
-  policy-specific artifact would grow `moment.ur.h` by about 200 KB.
+  per access; `RegPop` resolves the q addresses once; `LazyRegPop` uses the same register cache as
+  `RegPop` but loads it only after the task selector matches a cell. One CSE artifact covers all
+  three policies; a policy-specific artifact would grow `moment.ur.h` by about 200 KB.
 - **`RegPop` is the useful default.** Resolving the addresses once is a performance precondition;
-  under `DirectPop` FP16 gains almost nothing.
+  under `DirectPop` FP16 gains almost nothing. `--lazy` selects `LazyRegPop` for void-heavy
+  geometries where skipping POP traffic on unmatched cells pays for the selector check.
 
 ## Performance
 
@@ -42,10 +43,11 @@ nominal peak; the minimum traffic is 152 B/cell/step (19 reads + 19 writes × 4 
   sumsq −17%, maxabs −23%; MLUPS FP32 1998 / FP16 3421.
 - FP32 GPU vs CPU: sum relative difference 2.3e-7; field max velocity difference 1e-6.
 - `--reg` and `--base` checksums are bit-identical under FP32; under FP16 they agree within
-  quantization noise.
-- `tests/run_tests.sh` builds `tests/feature/casegen_cu_fp16` when CUDA is available; the
-  `tests/cuda/checkpoint` and `tests/cuda/checkpoint_multi` FP16 variants still need a manual
-  `make FP16=1` run.
+  quantization noise. `--lazy` is bit-identical to `--reg` under FP32 and FP16 on the test
+  geometry (`tests/cuda/lazy_pop`).
+- `tests/run_tests.sh` builds `tests/feature/casegen_cu_fp16` and `tests/cuda/lazy_pop` when CUDA
+  is available; the `tests/cuda/checkpoint`, `tests/cuda/checkpoint_multi`, and
+  `tests/cuda/lazy_pop` FP16 variants still need a manual `make FP16=1` run.
 
 ## Limits and open items
 

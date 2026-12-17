@@ -229,6 +229,29 @@ struct TupleWrapper {
   using make_key_sequence = int_sequence<Types::key...>;
 };
 
+// Hook called by the single-cell task selectors once the flag is known to
+// match a task.  Host cells and the eager GPU policies do nothing; the lazy GPU
+// policy uses it to load the q register cache only for cells that actually
+// execute a task.  Specialised in data_struct/cell.h for cudev::Cell.
+template <typename CELL>
+struct TaskCellAccess {
+  static constexpr bool kNeedsActivation = false;
+  __any__ static void activate(CELL&) {}
+};
+
+// Match test for the lazy pre-activation.  Kept separate from SelectTask so
+// the activation code appears once, not once per task branch.
+template <typename FlagType, typename KeySequence>
+struct AnyTaskMatch {
+  __any__ static bool check(FlagType flag) {
+    if (util::isFlag(flag, KeySequence::first)) return true;
+    if constexpr (KeySequence::rest_size > 0) {
+      return AnyTaskMatch<FlagType, typename KeySequence::rest>::check(flag);
+    }
+    return false;
+  }
+};
+
 // helper struct to achieve if-else structure
 template <typename TUPLE, typename FlagType, typename CELL, typename KeySequence>
 struct SelectTask {
@@ -245,6 +268,10 @@ template <typename TUPLE, typename FlagType, typename CELL>
 struct TaskSelector {
   using CellType = CELL;
   __any__ static void Execute(FlagType flag, CELL &cell) {
+    if constexpr (TaskCellAccess<CELL>::kNeedsActivation) {
+      if (AnyTaskMatch<FlagType, typename TUPLE::make_key_sequence>::check(flag))
+        TaskCellAccess<CELL>::activate(cell);
+    }
     SelectTask<TUPLE, FlagType, CELL, typename TUPLE::make_key_sequence>::execute(flag,
                                                                                   cell);
   }
@@ -284,6 +311,22 @@ struct FirstParam<First, Rest...> {
 }  // namespace tmp
 
 // TASK SELECTOR
+template <typename FlagType, typename... Tasks>
+struct AnyTaskFlagMatch;
+template <typename FlagType>
+struct AnyTaskFlagMatch<FlagType> {
+  __any__ static bool check(FlagType) { return false; }
+};
+template <typename FlagType, typename FirstTask, typename... RestTasks>
+struct AnyTaskFlagMatch<FlagType, FirstTask, RestTasks...> {
+  __any__ static bool check(FlagType flag) {
+    if (util::isFlag(flag, FirstTask::key)) return true;
+    if constexpr (sizeof...(RestTasks) > 0)
+      return AnyTaskFlagMatch<FlagType, RestTasks...>::check(flag);
+    return false;
+  }
+};
+
 template <typename FlagType, typename CELL, typename FirstTask, typename... RestTasks>
 struct SelectTask {
   __any__ static void execute(FlagType flag, CELL &cell) {
@@ -308,6 +351,10 @@ template <typename FlagType, typename CELL, typename... Tasks>
 struct TaskSelector {
   using CellType = CELL;
   __any__ static void Execute(FlagType flag, CELL &cell) {
+    if constexpr (tmp::TaskCellAccess<CELL>::kNeedsActivation) {
+      if (AnyTaskFlagMatch<FlagType, Tasks...>::check(flag))
+        tmp::TaskCellAccess<CELL>::activate(cell);
+    }
     SelectTask<FlagType, CELL, Tasks...>::execute(flag, cell);
   }
 };

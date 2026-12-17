@@ -225,9 +225,10 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
   // Cell dynamics on the GPU.  CELLTYPE is the cell the task selector was built
   // around; its trailing POPPOLICY parameter selects the POP storage strategy
   // (cudev::DirectPop streams from global memory, cudev::RegPop keeps the q
-  // populations in registers for the duration of the dynamics).  The block size
-  // is derived from the strategy: the register footprint wants a multiple of the
-  // warp size rather than THREADS_PER_BLOCK.
+  // populations in registers for the duration of the dynamics, and
+  // cudev::LazyRegPop loads that cache only after the selector matches a task).
+  // The block size is derived from the strategy: the register footprint wants a
+  // multiple of the warp size rather than THREADS_PER_BLOCK.
   template <typename CELLDYNAMICS, typename CELLTYPE, typename ArrayType>
   void CuDevApplyCellDynamics(ArrayType& flagarr);
 
@@ -285,11 +286,13 @@ __global__ void CuDevStreamKernel(cudev::BlockLattice<T, LatSet, TypePack>* bloc
 // (the old bounds-checked kernel variants were removed: the active kernels
 // above now take the cell count and early-return themselves)
 //
-// One kernel serves both POP storage strategies: CELLTYPE is the cell the task
+// One kernel serves every POP storage strategy: CELLTYPE is the cell the task
 // selector was built around, and its trailing POPPOLICY parameter decides
-// whether the populations stream from global memory (DirectPop) or stay in
-// registers for the whole dynamics (RegPop).  Cell::flush() is a no-op under
-// DirectPop, which is what allows the unconditional call below.
+// whether the populations stream from global memory (DirectPop), stay in
+// registers for the whole dynamics (RegPop), or load only after the selector
+// matches a task (LazyRegPop).  The selector activates a LazyRegPop cell on a
+// match; Cell::flush() is a no-op under DirectPop and stores only activated
+// cells under LazyRegPop, which is what allows the unconditional call below.
 template <typename T, typename LatSet, typename TypePack, typename CELLTYPE,
           typename CELLDYNAMICS, typename ArrayType>
 __global__ void CuDevApplyCellDynamicsKernel(
@@ -314,6 +317,9 @@ __global__ void CuDevApplyCellDynamicsKernel(
   std::size_t idx = blockIdx.x * blockDim.x + threadIdx.x;
   if (idx >= n) return;  // grid is rounded up to the block size
   CELLTYPE cell(idx, blocklat);
+  // No flag dispatch here: every cell runs the dynamics, so a lazy cell has
+  // to load its cache explicitly.
+  cell.activate();
   CELLDYNAMICS::apply(cell);
   cell.flush();
 }
