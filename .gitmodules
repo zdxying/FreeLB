@@ -1,4 +1,4 @@
 [submodule "third_party/cse"]
 	path = third_party/cse
-	url = git@github.com:zdxying/cse.git
+	url = https://github.com/zdxying/cse.git
 	branch = main
