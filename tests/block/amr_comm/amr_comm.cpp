@@ -111,6 +111,18 @@ struct Sim {
 
     ValuePack<T, Vector<T, 2>, T> initValues(Conv.getLatRhoInit(), Vector<T, 2>{}, T{});
     Lattice = new BlockLatticeManager<T, LatSet, FIELDS>(*Geo, initValues, Conv);
+    // Non-uniform populations make the hidden-vs-plain collision comparison
+    // observable in every active block.
+    auto& popFM = Lattice->template getField<POP<T, LatSet::q>>();
+    for (auto& bf : popFM.getBlockFields()) {
+      for (unsigned int d = 1; d < LatSet::q; ++d) {
+        auto& arr = bf.getField(d);
+        for (std::size_t id = 0; id < arr.size(); ++id) {
+          const int n = static_cast<int>((id * 7 + d * 3) % 11) - 5;
+          arr[id] += T(2e-5) * T(n);
+        }
+      }
+    }
 
     // Field managers whose values depend on the block id, so receiving the
     // wrong block's halo is visible rather than hidden by equal data.
@@ -151,6 +163,21 @@ struct Sim {
       RhoFM->NormalCommunicate(count);
       VelFM->NormalCommunicate(count);
       FlagFM->NormalCommunicate(count);
+    } else if (mode == "split-field-count") {
+      RhoFM->PostNormalCommunicate(count);
+      VelFM->PostNormalCommunicate(count);
+      FlagFM->PostNormalCommunicate(count);
+      RhoFM->FinishNormalCommunicate(count);
+      VelFM->FinishNormalCommunicate(count);
+      FlagFM->FinishNormalCommunicate(count);
+    } else if (mode == "hidden-full-count") {
+      Lattice->Stream();
+      Lattice->template ApplyCellDynamicsWithHiddenComm<
+        NSTask, flbcomm::CommMode::Full>(count, *FlagFM);
+    } else if (mode == "plain-full-count") {
+      Lattice->Stream();
+      Lattice->template ApplyCellDynamics<NSTask>(count, *FlagFM);
+      Lattice->NormalFullCommunicate(count);
     } else if (mode == "aver-count") {
       Lattice->AverageCommunicate(count);
     } else if (mode == "intp-count") {
@@ -207,7 +234,7 @@ struct Sim {
 
   BlockMap checksum(const std::string& mode) const {
     BlockMap out;
-    if (mode == "field-count") {
+    if (mode == "field-count" || mode == "split-field-count") {
       addFieldChecksum(*RhoFM, out);
       addFieldChecksum(*VelFM, out);
       addFieldChecksum(*FlagFM, out);
@@ -248,11 +275,51 @@ int main(int argc, char* argv[]) {
   // count, deLevel 1 only for even counts, deLevel 2 only for multiples of 4.
   // Aver only gets 1, 2 and 4 so the run stays cheap.
   const char* modes[] = {"normal-count", "full-count", "all-count", "field-count",
-                         "aver-count", "intp-count"};
+                         "hidden-full-count", "plain-full-count", "aver-count",
+                         "intp-count"};
   const std::int64_t counts[] = {1, 2, 3, 4};
   const int nranksList[] = {2};
 
   if (std::system("rm -f child_*.txt") != 0) CHECK(false);
+
+  auto sameChecksum = [](const char* aName, const BlockMap& a,
+                         const char* bName, const BlockMap& b) {
+    CHECK_EQ(a.size(), b.size());
+    for (const auto& kv : a) {
+      auto it = b.find(kv.first);
+      CHECK(it != b.end());
+      if (it == b.end()) continue;
+      CHECK(it->second[0] == kv.second[0]);
+      CHECK(it->second[1] == kv.second[1]);
+      CHECK(it->second[2] == kv.second[2]);
+    }
+    if (mpi().getRank() == 0) {
+      std::cout << "[amr_comm] " << aName << " matches " << bName << std::endl;
+    }
+  };
+
+  // Hidden count step must match the level-filtered plain step bit for bit.
+  for (std::int64_t count : counts) {
+    Sim hidden;
+    Sim plain;
+    for (int i = 0; i < kSteps; ++i) {
+      hidden.step("hidden-full-count", count + i);
+      plain.step("plain-full-count", count + i);
+    }
+    const BlockMap a = hidden.checksum("hidden-full-count");
+    const BlockMap b = plain.checksum("plain-full-count");
+    sameChecksum("hidden-full-count", a, "plain-full-count", b);
+  }
+
+  // Split field exchange must match the synchronous count exchange.
+  for (std::int64_t count : counts) {
+    Sim sync;
+    Sim split;
+    sync.step("field-count", count);
+    split.step("split-field-count", count);
+    sameChecksum("split-field-count", split.checksum("split-field-count"),
+                 "field-count", sync.checksum("field-count"));
+  }
 
   for (const char* m : modes) {
     const bool isAver = std::string(m) == "aver-count";

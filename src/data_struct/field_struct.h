@@ -390,6 +390,8 @@ class BlockFieldManager {
   // interleaved with another exchange on the same manager.
   void PostNormalCommunicate();
   void FinishNormalCommunicate();
+  void PostNormalCommunicate(std::int64_t count);
+  void FinishNormalCommunicate(std::int64_t count);
   void PostAllNormalCommunicate();
   void FinishAllNormalCommunicate();
 

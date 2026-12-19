@@ -89,7 +89,8 @@ struct Sim {
   std::unique_ptr<BlockFieldManager<FLAG, T, D>> flag;
   std::unique_ptr<BlockLatticeManager<T, LatSet, FIELDS>> lat;
 
-  Sim(int Ni, int Nj, int Nk, int bx, int by, int bz) : conv(LatSet::cs2) {
+  Sim(int Ni, int Nj, int Nk, int bx, int by, int bz, int overlap = 1)
+      : conv(LatSet::cs2) {
     N[0] = Ni;
     N[1] = Nj;
     N[2] = Nk;
@@ -98,7 +99,7 @@ struct Sim {
       AABB<T, 2> cavity(Vector<T, 2>{}, Vector<T, 2>{T(Ni), T(Nj)});
       AABB<T, 2> toplid(Vector<T, 2>{T(1), T(Nj - 1)},
                         Vector<T, 2>{T(Ni - 1), T(Nj)});
-      Helper helper(Ni, Nj, cavity, T(1), 20);
+      Helper helper(Ni, Nj, cavity, T(1), 20, 2, overlap);
       helper.CreateBlocks(bx, by);
       helper.LoadBalancing(1);
       geo = std::make_unique<GeoType>(helper);
@@ -107,7 +108,7 @@ struct Sim {
       AABB<T, 3> cavity(Vector<T, 3>{}, Vector<T, 3>{T(Ni), T(Nj), T(Nk)});
       AABB<T, 3> toplid(Vector<T, 3>{T(1), T(Nj - 1), T(1)},
                         Vector<T, 3>{T(Ni - 1), T(Nj), T(Nk - 1)});
-      Helper helper(Ni, Nj, Nk, cavity, T(1), 20);
+      Helper helper(Ni, Nj, Nk, cavity, T(1), 20, overlap);
       helper.CreateBlocks(bx, by, bz);
       helper.LoadBalancing(1);
       geo = std::make_unique<GeoType>(helper);
@@ -273,8 +274,8 @@ static void runFieldHalo(int Ni, int Nj, int Nk, int bx, int by, int bz,
 
 template <typename LatSet>
 static Checksum run(int Ni, int Nj, int Nk, int bx, int by, int bz, bool hidden,
-                    bool all) {
-  Sim<LatSet> sim(Ni, Nj, Nk, bx, by, bz);
+                    bool all, int overlap = 1) {
+  Sim<LatSet> sim(Ni, Nj, Nk, bx, by, bz, overlap);
   for (int s = 0; s < kSteps; ++s) {
     if (hidden) {
       if (all) {
@@ -319,6 +320,11 @@ int main() {
   const Checksum pla2a = run<Lat2>(32, 32, 1, 2, 2, 1, false, true);
   expectSame(pla2a, hid2a, 1e-12, "2d hidden All vs plain All");
 
+  // Overlap 2: All sends a two-layer slab, so phase 1 must cover it.
+  const Checksum hid2aOv = run<Lat2>(32, 32, 1, 2, 2, 1, true, true, 2);
+  const Checksum pla2aOv = run<Lat2>(32, 32, 1, 2, 2, 1, false, true, 2);
+  expectSame(pla2aOv, hid2aOv, 1e-12, "2d hidden All overlap2 vs plain");
+
   // 3D, 16^3, 2 x 2 x 2 blocks.
   const Checksum one3 = run<Lat3>(16, 16, 16, 1, 1, 1, true, false);
   runFieldHalo<Lat3>(16, 16, 16, 2, 2, 2, "3d");
@@ -327,6 +333,10 @@ int main() {
   const Checksum pla3 = run<Lat3>(16, 16, 16, 2, 2, 2, false, false);
   expectSame(pla3, hid3, 1e-12, "3d hidden Full vs plain Full");
   expectSame(one3, hid3, 1e-10, "3d one block vs 2x2x2 Full");
+
+  const Checksum hid3aOv = run<Lat3>(16, 16, 16, 2, 2, 2, true, true, 2);
+  const Checksum pla3aOv = run<Lat3>(16, 16, 16, 2, 2, 2, false, true, 2);
+  expectSame(pla3aOv, hid3aOv, 1e-12, "3d hidden All overlap2 vs plain");
 
   return flbtest::summary("multiblock_local");
 }

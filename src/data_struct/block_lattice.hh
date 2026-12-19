@@ -31,58 +31,44 @@
 // shared plan post/wait/unpack runner (lattice, field and hidden steps)
 #include "parallel/plan_runner.h"
 
-#ifdef MPI_ENABLED
 template <typename T, typename LatSet, typename TypePack>
 void BlockLattice<T, LatSet, TypePack>::initHiddenCommunication() {
-    if constexpr (LatSet::d == 2) {
-      // add to _collideFirst: the inner ring adjacent to the overlap
-      std::array<int, 2> bdj{this->getOverlap(), this->getNy() - this->getOverlap()-1};
-      std::array<int, 2> bdi{this->getOverlap(), this->getNx() - this->getOverlap()-1};
-      for (int j = this->getOverlap(); j < this->getNy() - this->getOverlap(); ++j) {
-        for (int i = this->getOverlap(); i < this->getNx() - this->getOverlap(); ++i) {
-          std::size_t id = j * this->getNx() + i;
-          if (j == bdj[0] || j == bdj[1] || i == bdi[0] || i == bdi[1]) {
-            _collideFirst.push_back(id);
-          }
-        }
+  // Phase 1 covers the base slab any same-level exchange can send: one layer
+  // for Full/Partial and `overlap` layers for All.  All send lists are subsets
+  // of that slab, so one split serves every mode and both overlap widths.
+  const int ol = this->getOverlap();
+  const int w = ol;
+  if constexpr (LatSet::d == 2) {
+    for (int j = ol; j < this->getNy() - ol; ++j) {
+      for (int i = ol; i < this->getNx() - ol; ++i) {
+        const bool edge = i - ol < w || (this->getNx() - ol - 1) - i < w ||
+                          j - ol < w || (this->getNy() - ol - 1) - j < w;
+        if (edge) _collideFirst.push_back(static_cast<std::size_t>(j) * this->getNx() + i);
       }
+    }
   } else if constexpr (LatSet::d == 3) {
-    // add to _collideFirst: the inner ring adjacent to the overlap
-    std::array<int, 2> bdk{this->getOverlap(), this->getNz() - this->getOverlap()-1};
-    std::array<int, 2> bdj{this->getOverlap(), this->getNy() - this->getOverlap()-1};
-    std::array<int, 2> bdi{this->getOverlap(), this->getNx() - this->getOverlap()-1};
-    for (int k = this->getOverlap(); k < this->getNz() - this->getOverlap(); ++k) {
-      for (int j = this->getOverlap(); j < this->getNy() - this->getOverlap(); ++j) {
-        for (int i = this->getOverlap(); i < this->getNx() - this->getOverlap(); ++i) {
-          std::size_t id = k * this->getProjection()[2] + j * this->getProjection()[1] + i;
-          if (k == bdk[0] || k == bdk[1] || j == bdj[0] || j == bdj[1] || i == bdi[0] || i == bdi[1]) {
-            _collideFirst.push_back(id);
+    for (int k = ol; k < this->getNz() - ol; ++k) {
+      for (int j = ol; j < this->getNy() - ol; ++j) {
+        for (int i = ol; i < this->getNx() - ol; ++i) {
+          const bool edge = i - ol < w || (this->getNx() - ol - 1) - i < w ||
+                            j - ol < w || (this->getNy() - ol - 1) - j < w ||
+                            k - ol < w || (this->getNz() - ol - 1) - k < w;
+          if (edge) {
+            _collideFirst.push_back(static_cast<std::size_t>(k) * this->getProjection()[2] +
+                                    static_cast<std::size_t>(j) * this->getProjection()[1] + i);
           }
         }
       }
     }
   }
 
-  // add to _collideLast: every cell that is not in the inner ring (the overlap
-  // included).
+  // add to _collideLast: every cell that is not in the sending slab (the halo
+  // included).  Both paths must collide the same set of cells; the only
+  // difference may be whether collision or halo refresh comes first.
   //
-  // The overlap cells next to a neighbour are refreshed by the communicate
-  // below, but the communicate only writes the directions the neighbour needs;
-  // the other directions keep whatever is in the cell.  The plain path has just
-  // collided them (it collides every cell), so these must be collided here too,
-  // otherwise the two paths differ in the overlap, and that difference reaches
-  // the fluid through the array rotation (and the boundary conditions'
-  // getPrevious(), which reads this cell's pre-stream value, not a neighbour's).
-  // In other words: both paths must collide exactly the same set of cells; the
-  // only difference may be whether the collision or the halo refresh comes
-  // first.
-  //
-  // The full exchange is the exception: its copy (same rank) and unpack
-  // (remote) write every population of the receive cells before the next
-  // Stream(), so colliding those cells is dead work.  _collideLastFull is
-  // _collideLast without them.  Precondition: the exchange must be the full
-  // one; a partial copy leaves slots stale, and the rotation then carries them
-  // into positions the interior reads.  Partial and All keep _collideLast.
+  // A full exchange rewrites every population of its receive cells before the
+  // next Stream(), so colliding those cells is dead work: _collideLastFull is
+  // _collideLast without them.  Partial and All keep _collideLast.
   _isCollideFirst.assign(this->getN(), false);
   for (std::size_t id : _collideFirst) _isCollideFirst[id] = true;
   for (std::size_t id = 0; id < this->getN(); ++id) {
@@ -97,14 +83,16 @@ void BlockLattice<T, LatSet, TypePack>::initHiddenCommunication() {
       isReceive[comm.SendRecvCells[i]] = true;
     }
   }
+#ifdef MPI_ENABLED
   for (const DistributedComm& comm : communicator.MPIComm.Recvs) {
     for (std::size_t id : comm.Cells) isReceive[id] = true;
   }
+#endif
   for (std::size_t id : _collideLast) {
     if (!isReceive[id]) _collideLastFull.push_back(id);
   }
+  _isReceiveFull = std::move(isReceive);
 }
-#endif
 
 template <typename T, typename LatSet, typename TypePack>
 template <typename... FIELDPTRS>
@@ -116,9 +104,7 @@ BlockLattice<T, LatSet, TypePack>::BlockLattice(Block<T, LatSet::d>& block,
   _Omega = T{1} - Omega;
   fOmega = T{1} - T{0.5} * Omega;
 
-#ifdef MPI_ENABLED
   initHiddenCommunication();
-#endif
 
 #ifdef __CUDACC__
   InitDeviceData();
@@ -231,13 +217,9 @@ void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamics(const Genericvector<st
   }
 }
 
-#ifdef MPI_ENABLED
-// First half of the hidden communication: collide the cells adjacent to the
-// overlap, then post this block's non-blocking MPI sends and receives.
-//
-// Only the cells adjacent to the overlap are collided here, and only the
-// population directions the neighbour actually needs are exchanged -- that is
-// what hides the MPI latency behind the collision of the interior cells.
+// First half of the hidden communication: collide the base slab a same-level
+// exchange can send.  The manager then starts receives and packs sends before
+// colliding the rest of the block.
 template <typename T, typename LatSet, typename TypePack>
 template <typename CELLDYNAMICS, typename ArrayType>
 void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommFirst(
@@ -270,6 +252,7 @@ void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommFirst(
 #endif
 }
 
+#ifdef MPI_ENABLED
 // Pack one communicator into the manager's per-rank send buffer.  The manager
 // computes the offset and guarantees the buffer outlives the MPI_Isend.
 template <typename T, typename LatSet, typename TypePack>
@@ -343,11 +326,13 @@ void BlockLattice<T, LatSet, TypePack>::unpackFullRecv(
   }
 }
 
-// Second half: collide the remaining interior cells.  The overlap is still
-// stale here -- exactly as in a normal communicate, where every cell is collided
-// before the halos are refreshed -- so the result does not depend on where the
-// halo refresh happens inside the step.  skipReceive leaves out the receive
-// cells the full exchange rewrites below.
+#endif
+
+// Second half: collide the remaining cells.  The overlap is still stale here --
+// exactly as in a normal communicate, where every cell is collided before the
+// halos are refreshed -- so the result does not depend on where the halo
+// refresh happens inside the step.  skipReceive leaves out the receive cells
+// the full exchange rewrites below.
 template <typename T, typename LatSet, typename TypePack>
 template <typename CELLDYNAMICS, typename ArrayType>
 void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommLast(
@@ -384,7 +369,31 @@ void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommLast(
   g_hiddenCommProfile.collideLast += MPI_Wtime() - _t0;
 #endif
 }
+
+template <typename T, typename LatSet, typename TypePack>
+template <typename CELLDYNAMICS, typename ArrayType>
+void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommLocal(
+  const ArrayType& flagarr) {
+  Cell<T, LatSet, TypePack> cell(0, *this);
+#ifdef _VOX_ENABLED
+  const VoxelMap& map = this->getBlock().getVoxelMap();
+  if (map.isInitialized()) {
+    // Voxel mode keeps the plain active-cell set (see the Last comment).
+    const std::size_t voxNum = this->getVoxNum();
+    for (std::size_t slot = 0; slot < voxNum; ++slot) {
+      const std::size_t cellId = map[slot];
+      cell.setId(cellId);
+      CELLDYNAMICS::Execute(flagarr[cellId], cell);
+    }
+    return;
+  }
 #endif
+  for (std::size_t id = 0; id < this->getN(); ++id) {
+    if (_isReceiveFull[id]) continue;
+    cell.setId(id);
+    CELLDYNAMICS::Execute(flagarr[id], cell);
+  }
+}
 
 template <typename T, typename LatSet, typename TypePack>
 template <typename DYNAMICS, typename elementType>
@@ -1489,16 +1498,58 @@ void BlockLatticeManager<T, LatSet, TypePack>::finishPlanExchange(
 #endif
 
 template <typename T, typename LatSet, typename TypePack>
+template <flbcomm::CommMode Mode>
+bool BlockLatticeManager<T, LatSet, TypePack>::hasSameLevelExchange(
+  std::int64_t count) const {
+  for (const BLOCKLATTICE& BLat : BlockLats) {
+    if (!flbcomm::isActive(count, BLat.getLevel(), getMaxLevel())) continue;
+    const auto& comm = BLat.getBlock().getCommunicator();
+    if constexpr (Mode == flbcomm::CommMode::Partial) {
+      if (!comm.Comm.Comms.empty()) return true;
+#ifdef MPI_ENABLED
+      if (!comm.DirSends.empty() || !comm.DirRecvs.empty()) return true;
+#endif
+    } else if constexpr (Mode == flbcomm::CommMode::Full) {
+      if (!comm.Comm.Comms.empty()) return true;
+#ifdef MPI_ENABLED
+      if (!comm.MPIComm.Sends.empty() || !comm.MPIComm.Recvs.empty()) return true;
+#endif
+    } else {
+      if (!comm.AllComm.Comms.empty()) return true;
+#ifdef MPI_ENABLED
+      if (!comm.AllMPIComm.Sends.empty() || !comm.AllMPIComm.Recvs.empty()) return true;
+#endif
+    }
+  }
+  return false;
+}
+
+template <typename T, typename LatSet, typename TypePack>
 template <typename CELLDYNAMICS, flbcomm::CommMode Mode, typename FieldType>
 void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
   const BlockFieldManager<FieldType, T, LatSet::d>& BFM) {
+  ApplyCellDynamicsWithHiddenComm<CELLDYNAMICS, Mode>(0, BFM);
+}
 
-  #ifdef MPI_ENABLED
-  // Partial + refined blocks is not a supported combination: the direction
-  // filter and the cross-level halos are only validated for same-level 2D
-  // blocks.  The plain NormalCommunicate(count) path stays available for the
-  // amr_comm diagnostic; this guard only closes the hidden path, which has no
-  // count overload and therefore cannot sub-cycle.
+template <typename T, typename LatSet, typename TypePack>
+template <typename CELLDYNAMICS, flbcomm::CommMode Mode, typename FieldType>
+void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
+  std::int64_t count, const BlockFieldManager<FieldType, T, LatSet::d>& BFM) {
+  const std::size_t maxLevel = static_cast<std::size_t>(this->getMaxLevel());
+  const int numBlocks = static_cast<int>(BlockLats.size());
+  const auto active = [&](int i) {
+    return flbcomm::isActive(count, BlockLats[i].getLevel(), this->getMaxLevel());
+  };
+  const auto refreshShared = [&](int i) {
+    BLOCKLATTICE& BLat = BlockLats[i];
+    if constexpr (Mode == flbcomm::CommMode::Partial) {
+      normalCommunicate(BLat);
+    } else if constexpr (Mode == flbcomm::CommMode::Full) {
+      normalFullCommunicate(BLat);
+    } else {
+      normalAllCommunicate(BLat);
+    }
+  };
   if constexpr (Mode == flbcomm::CommMode::Partial) {
     if (this->getMaxLevel() > 0) {
       std::cerr << "[hidden comm] Partial is not supported on refined blocks; "
@@ -1507,46 +1558,38 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
     }
     ensurePartialDirections();
   }
-  // All + overlap > 1 sends more than the one-cell ring collided in phase 1.
-  // Packing remote sends before phase 2 would ship pre-collision outer layers
-  // while same-rank links copy after phase 2.  Fall back to the serialized
-  // plain path for that unsupported combination.
-  if constexpr (Mode == flbcomm::CommMode::All) {
-    bool multiLayerOverlap = false;
-    for (const auto& blocklat : BlockLats) {
-      if (blocklat.getOverlap() > 1) {
-        multiLayerOverlap = true;
-        break;
-      }
-    }
-    if (multiLayerOverlap) {
-      ApplyCellDynamics<CELLDYNAMICS, FieldType>(BFM);
-      normalCommunicateOverlapped<Mode>(
-        static_cast<std::size_t>(this->getMaxLevel()));
-      return;
-    }
-  }
-  // Pick the plan that matches the requested exchange.  The three plans differ
-  // only in the cell lists and message sizes; the schedule below is the same.
-  // The hidden step is never level-filtered, so it always uses the deepest
-  // plan, the one the unfiltered overloads use too.
-  flbcomm::CommPlan<buffer_type>& planRef =
-    planFor(Mode, static_cast<std::size_t>(this->getMaxLevel()));
+  // No same-level exchange to hide (single block or no neighbour): use the
+  // plain collision path, which also keeps SingleBlock_OMP cell parallelism.
+  // Build the plan first: plan verification is collective across ranks, so
+  // every rank must enter it for the same depth even if it has no active link.
+#ifdef MPI_ENABLED
+  const std::size_t depth = flbcomm::activeDepth(count, maxLevel);
+  flbcomm::CommPlan<buffer_type>& planRef = planFor(Mode, depth);
   constexpr bool All = (Mode == flbcomm::CommMode::All);
+#endif
+  bool planHasLinks = false;
+#ifdef MPI_ENABLED
+  planHasLinks = !planRef.Send.empty() || !planRef.Recv.empty();
+#endif
+  if (!planHasLinks && !this->template hasSameLevelExchange<Mode>(count)) {
+    ApplyCellDynamics<CELLDYNAMICS, FieldType>(count, BFM);
+    return;
+  }
 
-  // --- 1. collide the cells adjacent to the overlap ---
-  // Every block does this before any halo is touched, so the values packed
-  // below are always post-collision values of the neighbour's inner cells.
+#ifdef MPI_ENABLED
+  // --- 1. collide the base slab a same-level exchange can send ---
+  // Every active block does this before any halo is touched, so the values
+  // packed below are post-collision values of the neighbour's send slab.
 #if defined(_OPENMP) && !defined(_HIDDEN_PROFILE) && !defined(SingleBlock_OMP)
 #pragma omp parallel for num_threads(Thread_Num) schedule(static)
 #endif
-  for (int i = 0; i < static_cast<int>(BlockLats.size()); ++i) {
+  for (int i = 0; i < numBlocks; ++i) {
+    if (!active(i)) continue;
     BlockLats[i].template ApplyCellDynamicsWithHiddenCommFirst<CELLDYNAMICS,
       typename FieldType::array_type>(BFM.getBlockField(i).getField(0));
   }
 
-  // --- 1b. start the receives first, then pack and start this rank's sends ---
-  // The plan owns the buffers and the persistent requests until the wait below.
+  // --- 1b. start receives, then pack and start this rank's sends ---
 #ifdef _HIDDEN_PROFILE
   const double _r0 = MPI_Wtime();
 #endif
@@ -1568,53 +1611,57 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
   g_hiddenCommProfile.send += MPI_Wtime() - _p0;
 #endif
 
-  // --- 2. collide the remaining interior cells ---
-  // The overlap is still stale at this point, exactly as with a normal
-  // communicate (all cells are collided before the halos are refreshed).
+  // --- 2. collide the remaining cells ---
+  // The overlap is still stale here, exactly as with a normal communicate.
 #if defined(_OPENMP) && !defined(_HIDDEN_PROFILE) && !defined(SingleBlock_OMP)
 #pragma omp parallel for num_threads(Thread_Num) schedule(static)
 #endif
-  for (int i = 0; i < static_cast<int>(BlockLats.size()); ++i) {
+  for (int i = 0; i < numBlocks; ++i) {
+    if (!active(i)) continue;
     BlockLats[i].template ApplyCellDynamicsWithHiddenCommLast<CELLDYNAMICS,
       typename FieldType::array_type>(BFM.getBlockField(i).getField(0),
                                       Mode == flbcomm::CommMode::Full);
   }
-
-#ifdef _HIDDEN_PROFILE
-  const double _w0 = MPI_Wtime();
+#else
+  // No messages to overlap: one collision pass, then the local halo copy.
+  // Full skips the receive cells the copy overwrites.
+#if defined(_OPENMP) && !defined(SingleBlock_OMP)
+#pragma omp parallel for num_threads(Thread_Num) schedule(static)
 #endif
-  flbcomm::waitSends(planRef);
+  for (int i = 0; i < numBlocks; ++i) {
+    if (!active(i)) continue;
+    if constexpr (Mode == flbcomm::CommMode::Full) {
+      BlockLats[i].template ApplyCellDynamicsWithHiddenCommLocal<CELLDYNAMICS,
+        typename FieldType::array_type>(BFM.getBlockField(i).getField(0));
+    } else {
+      BlockLats[i].template ApplyCellDynamics<CELLDYNAMICS,
+        typename FieldType::array_type>(BFM.getBlockField(i).getField(0));
+    }
+  }
+#endif
+
+  // --- 3a. refresh same-rank neighbours while remote sends are in flight ---
 #ifdef _HIDDEN_PROFILE
-  g_hiddenCommProfile.waitall += MPI_Wtime() - _w0;
-  g_hiddenCommProfile.sendRequests += static_cast<long>(planRef.Send.size());
-  ++g_hiddenCommProfile.calls;
   const double _h0 = MPI_Wtime();
 #endif
-
-  // --- 3. refresh the halos ---
-  // 3a. neighbours on THIS rank: shared-memory copy.  This was missing before,
-  //     which silently dropped every same-rank halo: a block whose neighbour
-  //     lives on the same rank never had its overlap refreshed, and the error
-  //     spread inward from there.  It went unnoticed because the configurations
-  //     exercised so far had exactly one block per rank.
 #ifndef SingleBlock_OMP
 #pragma omp parallel for num_threads(Thread_Num)
 #endif
-  for (int i = 0; i < static_cast<int>(BlockLats.size()); ++i) {
-    if constexpr (Mode == flbcomm::CommMode::Partial) {
-      normalCommunicate(BlockLats[i]);
-    } else if constexpr (Mode == flbcomm::CommMode::Full) {
-      normalFullCommunicate(BlockLats[i]);
-    } else {
-      normalAllCommunicate(BlockLats[i]);
-    }
+  for (int i = 0; i < numBlocks; ++i) {
+    if (!active(i)) continue;
+    refreshShared(i);
   }
 #ifdef _HIDDEN_PROFILE
   g_hiddenCommProfile.shared += MPI_Wtime() - _h0;
-  const double _s0 = MPI_Wtime();
 #endif
 
-  // 3b. neighbours on other ranks: wait for the coalesced messages and unpack
+#ifdef MPI_ENABLED
+  // --- 3b. wait/unpack remote receives, then wait for sends ---
+  // The send buffers are only reused by the next step, so waiting for the
+  // sends last overlaps their completion with the receive side.
+#ifdef _HIDDEN_PROFILE
+  const double _s0 = MPI_Wtime();
+#endif
   flbcomm::finishRecvs(
     planRef,
     [&](const flbcomm::CommRef& r, const buffer_type& buffer, std::size_t offset) {
@@ -1626,15 +1673,15 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
     });
 #ifdef _HIDDEN_PROFILE
   g_hiddenCommProfile.set += MPI_Wtime() - _s0;
+  const double _w0 = MPI_Wtime();
 #endif
-
-  #else
-
-  ApplyCellDynamics<CELLDYNAMICS, FieldType>(BFM);
-  normalCommunicateOverlapped<Mode>(static_cast<std::size_t>(this->getMaxLevel()));
-
-  #endif
-
+  flbcomm::waitSends(planRef);
+#ifdef _HIDDEN_PROFILE
+  g_hiddenCommProfile.waitall += MPI_Wtime() - _w0;
+  g_hiddenCommProfile.sendRequests += static_cast<long>(planRef.Send.size());
+  ++g_hiddenCommProfile.calls;
+#endif
+#endif
 }
 
 // Experimental Partial only: materialize every block's direction tables before

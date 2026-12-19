@@ -74,16 +74,21 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
 #ifdef MPI_ENABLED
   mutable std::vector<std::vector<unsigned int>> RecvDirection;
   mutable std::vector<std::vector<unsigned int>> SendDirection;
+#endif
 
+  // Hidden step split: phase 1 collides the base slab a same-level exchange
+  // can send, phase 2 the remaining cells.  The lists are built once per block
+  // and used with and without MPI.
   std::vector<std::size_t> _collideFirst;
   std::vector<std::size_t> _collideLast;
   // _collideLast minus the cells a full exchange refreshes
   std::vector<std::size_t> _collideLastFull;
   // membership of _collideFirst by cell id, for the voxel-filtered iteration
   std::vector<bool> _isCollideFirst;
+  // cells a full exchange overwrites (non-MPI single-pass skip)
+  std::vector<bool> _isReceiveFull;
 
   void initHiddenCommunication();
-#endif
 
   // omega = 1 / tau
   T Omega;
@@ -173,25 +178,29 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
   template <typename CELLDYNAMICS>
   void ApplyCellDynamics(const Genericvector<std::size_t>& Idx);
 
-#ifdef MPI_ENABLED
   // Hidden communication is split in two halves so that the manager can run the
-  // shared-memory (same-rank neighbour) halo exchange in between: it has to
-  // happen after EVERY block has collided the cells adjacent to the overlap,
+  // halo refresh after EVERY block has collided the cells a neighbour reads,
   // otherwise the values copied would be pre-collision.
   //
-  // First half: apply the dynamics to the cells adjacent to the overlap.  The
-  // manager then packs every block's outgoing values and posts one message per
-  // target rank.
+  // First half: apply the dynamics to the base slab a same-level exchange can
+  // send (one layer for Full/Partial, overlap layers for All).  The manager
+  // starts receives and packs sends between the two halves.
   template <typename CELLDYNAMICS, typename ArrayType>
   void ApplyCellDynamicsWithHiddenCommFirst(const ArrayType& flagarr);
 
-  // Second half: apply the dynamics to the remaining interior cells.  The halo
-  // itself is refreshed afterwards by the manager (shared-memory copy, then the
-  // MPI receives), which is the same order a normal communicate uses.
-  // skipReceive selects the list without the cells a full exchange overwrites.
+  // Second half: apply the dynamics to the remaining cells.  The halo is
+  // refreshed afterwards by the manager, in the same order a normal communicate
+  // uses.  skipReceive selects the list without the cells a full exchange
+  // overwrites.
   template <typename CELLDYNAMICS, typename ArrayType>
   void ApplyCellDynamicsWithHiddenCommLast(const ArrayType& flagarr, bool skipReceive = false);
 
+  // Non-MPI hidden schedule: no messages to overlap, so one collision pass;
+  // the receive cells a full exchange overwrites are skipped.
+  template <typename CELLDYNAMICS, typename ArrayType>
+  void ApplyCellDynamicsWithHiddenCommLocal(const ArrayType& flagarr);
+
+#ifdef MPI_ENABLED
   // Experimental Partial-only packing helpers (the supported Full/All paths
   // use packFullSend/packFullRecv below).  The manager owns one buffer per
   // target rank and asks each block to fill its slice.
@@ -653,6 +662,13 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
             typename FieldType>
   void ApplyCellDynamicsWithHiddenComm(const BlockFieldManager<FieldType, T, LatSet::d>& BFM);
 
+  // Level-filtered form for sub-cycled AMR steps: plan, collision phases and
+  // local halo copy all share flbcomm::isActive over activeDepth(count).
+  template <typename CELLDYNAMICS, flbcomm::CommMode Mode = flbcomm::CommMode::Full,
+            typename FieldType>
+  void ApplyCellDynamicsWithHiddenComm(
+    std::int64_t count, const BlockFieldManager<FieldType, T, LatSet::d>& BFM);
+
 
   // Experimental: direction-filtered Partial exchange.  It refreshes only the
   // populations in the per-link direction subset and is not a complete ghost
@@ -692,6 +708,8 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   void normalCommunicate(BLOCKLATTICE& BLat);
   void normalFullCommunicate(BLOCKLATTICE& BLat);
   void normalAllCommunicate(BLOCKLATTICE& BLat);
+  template <flbcomm::CommMode Mode>
+  bool hasSameLevelExchange(std::int64_t count) const;
   void averCommunicate(BLOCKLATTICE& BLat, const std::vector<SharedComm>& comms);
   void intpCommunicate(BLOCKLATTICE& BLat, const std::vector<SharedComm>& comms);
   template <unsigned int D>

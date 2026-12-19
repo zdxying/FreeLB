@@ -162,10 +162,13 @@ conflicts.
 **One message per peer, receives first.** A plan merges every link to one peer rank into one
 message, so the message count is `O(peer rank)`, not `O(block x neighbour)`. Receives are posted
 before packing and sending, and pack/unpack run per group under OpenMP with every MPI call
-outside the parallel region. Under the default `CommMode::Full` the hidden step's interior
-collision omits the neighbour-supplied receive cells, because the full copy/unpack rewrites every
-population of those cells before the next `Stream`; `Partial` and `All` keep the full cell set.
-The voxel path ignores the skip, and hidden `All` with a block overlap > 1 uses the plain path.
+outside the parallel region. The hidden step shares its local halo refresh and level filter
+across MPI and non-MPI: with MPI, phase 1 collides the overlap-wide send slab before packing and
+phase 2 the rest; without MPI, one collision pass skips the Full receive cells. The local copy
+and receive unpack refresh the halo while the sends complete. Under the default `CommMode::Full`
+plans omit the neighbour-supplied receive cells from collision, because the full copy/unpack
+rewrites every population of those cells before the next `Stream`; `Partial` and `All` keep the
+full cell set. The voxel path ignores the skip.
 
 **Tags**: seven constant slots (`DirTag/FullTag/AllTag/AverTag/IntpTag/AllAverTag/AllIntpTag` in
 `parallel/comm_plan.h`) plus a per-field-manager base above `FieldTagBase = 1 << 14`. Order

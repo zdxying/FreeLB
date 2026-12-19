@@ -1150,9 +1150,19 @@ void BlockFieldManager<FieldType, FloatType, Dim>::AllMPIIntpCommunicate(
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::PostNormalCommunicate() {
+  PostNormalCommunicate(0);
+}
+
+template <typename FieldType, typename FloatType, unsigned int Dim>
+void BlockFieldManager<FieldType, FloatType, Dim>::PostNormalCommunicate(
+  std::int64_t count) {
   static constexpr unsigned int ArrayDim = FieldType::array_dim;
 #pragma omp parallel for num_threads(Thread_Num)
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
+    if (!flbcomm::isActive(count, blockF.getBlock().getLevel(),
+                           _BlockGeo.getMaxLevel())) {
+      continue;
+    }
     // normal communicate
     const Block<FloatType, Dim>& block = blockF.getBlock();
     const Communicator& communicator = block.getCommunicator();
@@ -1174,7 +1184,8 @@ void BlockFieldManager<FieldType, FloatType, Dim>::PostNormalCommunicate() {
 
 #ifdef MPI_ENABLED
   assert(!_normalPosted);
-  const std::size_t depth = static_cast<std::size_t>(_BlockGeo.getMaxLevel());
+  const std::size_t depth =
+    flbcomm::activeDepth(count, static_cast<std::size_t>(_BlockGeo.getMaxLevel()));
   postFieldPlan(planFor(false, depth), false);
   _normalPosted = true;
 #endif
@@ -1182,11 +1193,20 @@ void BlockFieldManager<FieldType, FloatType, Dim>::PostNormalCommunicate() {
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::FinishNormalCommunicate() {
+  FinishNormalCommunicate(0);
+}
+
+template <typename FieldType, typename FloatType, unsigned int Dim>
+void BlockFieldManager<FieldType, FloatType, Dim>::FinishNormalCommunicate(
+  std::int64_t count) {
 #ifdef MPI_ENABLED
   assert(_normalPosted);
-  const std::size_t depth = static_cast<std::size_t>(_BlockGeo.getMaxLevel());
+  const std::size_t depth =
+    flbcomm::activeDepth(count, static_cast<std::size_t>(_BlockGeo.getMaxLevel()));
   finishFieldPlan(planFor(false, depth), false);
   _normalPosted = false;
+#else
+  (void)count;
 #endif
 }
 
@@ -1412,34 +1432,8 @@ void BlockFieldManager<FieldType, FloatType, Dim>::NormalScatterAddCommunicate()
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::NormalCommunicate(std::int64_t count) {
-  static constexpr unsigned int ArrayDim = FieldType::array_dim;
-#pragma omp parallel for num_threads(Thread_Num)
-  for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    if (flbcomm::isActive(count, blockF.getBlock().getLevel(),
-                          _BlockGeo.getMaxLevel())) {
-      // normal communicate
-      const Block<FloatType, Dim>& block = blockF.getBlock();
-      const Communicator& communicator = block.getCommunicator();
-      const std::vector<SharedComm>& comms = communicator.Comm.Comms;
-
-      for (const SharedComm& comm : comms) {
-        const BlockField<FieldType, FloatType, Dim>& nblockF =
-          _Fields[_BlockGeo.findBlockIndex(comm.SendBlockId)];
-        const std::size_t size = comm.SendRecvCells.size();
-        for (unsigned int iArr = 0; iArr < ArrayDim; ++iArr) {
-          const auto& nArray = nblockF.getField(iArr);
-          auto& Array = blockF.getField(iArr);
-          for (std::size_t i = 0; i < size; i += 2) {
-            Array[comm.SendRecvCells[i + 1]] = nArray[comm.SendRecvCells[i]];
-          }
-        }
-      }
-    }
-  }
-
-#ifdef MPI_ENABLED
-  MPINormalCommunicate(count);
-#endif
+  PostNormalCommunicate(count);
+  FinishNormalCommunicate(count);
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
