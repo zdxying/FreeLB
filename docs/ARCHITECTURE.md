@@ -30,20 +30,28 @@ business module: `src/head.h` (std/OpenMP/thrust), `utils/mpi_macros.h`, `utils/
 `data_struct/cell.h` sits here too: its file header states that data_struct must not depend on
 lbm.
 
-**The code is not a strict DAG.** `src/` contains historical cross-layer includes, typically:
+**The code is not a strict DAG.** `src/` contains historical cross-layer includes:
 
-- `data_struct/block_lattice.h` -> `lbm/unit_converter.h`
-- `data_struct/field_struct.h` -> `parallel/communicator.h`
-- `geometry/block_geometry2d.h` -> `io/block_reader.h`
-- `utils/fdm_solver.h` -> `data_struct/field.h`
+- `data_struct` -> `lbm`/`parallel`: `block_lattice.h` -> `lbm/unit_converter.h`,
+  `parallel/comm_plan.h`; `block_lattice.hh` -> `lbm/equilibrium.h`,
+  `parallel/comm_plan.h`, `parallel/plan_runner.h`, `utils/fdm_solver.h`;
+  `field_struct.h`/`field_struct.hh`/`cuda_field_struct.h` -> `parallel/communicator.h`,
+  `parallel/comm_plan.h`, `parallel/plan_runner.h`.
+- `geometry` -> `io`/`parallel`/`lbm`: `block_geometry2d/3d.h` -> `io/block_reader.h`,
+  `io/stlreader.h`; `geometry2d/3d.h` -> `lbm/lattice_set.h`; `block_geometry*.hh` ->
+  `parallel/comm_plan.h`; `basic_geometry.hh` -> `parallel/mpi_manager.h`; `geometry.hh` ->
+  `io/stlreader.hh`.
+- `utils/fdm_solver.h` -> `data_struct/field.h`; `offLattice/triangleSet.h` ->
+  `parallel/mpi_manager.h`; `utils/alias.h` -> `xcore/src/memory/poolAllocator.h`;
+  `parallel/communicator.h` -> `xcore/src/util/assert.h`; the frozen PopLattice path
+  (`data_struct/lattice.*`) has its own legacy edges.
 
 These are historical shape, not precedent. **New code must not add another reverse
-dependency**; the four includes above are the accepted baseline (the header sweep checks
-self-containment, not dependency direction).
+dependency.**
 
 The tooling guarantees one thing for `src/` `.h` headers: **each compiles on its own**.
 `tools/check_headers.sh` sweeps them with g++ and `mpic++ -DMPI_ENABLED`; `.hh` headers are not
-swept (the script notes four without include guards). Its exit semantics are "do not add a
+swept. Every tracked header in `src/` carries `#pragma once`. Its exit semantics are "do not add a
 failure". The single baseline header (`utils/cuda_device.h`) needs `nvcc`; fix it and delete its
 baseline line, never add a line to silence a failure.
 
@@ -210,7 +218,7 @@ Paths are relative to `src/`.
 | MPI runtime, `mpi()` | `parallel/mpi_manager.h`, `parallel/communicator.h` |
 | case parameter model (base + optional flow/model blocks) | `config/common.h`, `config/flow.h`, `config/free_surface.h`, `config/power_law.h`, `config/les.h` |
 | `.ini` reader, diagnostics, unused-key audit | `io/ini_reader.h` |
-| `.ini` writer family, checkpoint | `io/vtkWriter.h`, `io/vtm_writer.h`, `io/vtu_writer.h`, `io/plot_writer.h`, `io/checkpoint.h` |
+| `.ini` writer family, checkpoint | `io/vtkWriter.h`, `io/vti_writer.h`, `io/vtm_writer.h`, `io/vtu_writer.h`, `io/plot_writer.h`, `io/checkpoint.h` |
 | CA solidification | `ca/zhu_stefanescu2d.h`, `ca/cazs.h` |
 | STL -> field | `offLattice/marchingCube.h` |
 | metaprogramming (`TypePack`, `TaskSelector`) | `utils/tmp.h` |

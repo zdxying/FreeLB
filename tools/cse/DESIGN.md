@@ -32,12 +32,12 @@ Six lattice sets are supported: D2Q5, D2Q9, D3Q7, D3Q15, D3Q19, D3Q27 (`cs2 = 1/
 | Target | Effect |
 |---|---|
 | `make` | build the engine and copy `csegen` |
-| `make gen` | generate `out/*.ur.h` from `src/lbm/*.h` |
+| `make gen` | generate `../../generated/lbm/*.ur.h` from `src/lbm/*.h` |
 | `make verify` | compare generated output with `reference/*.ur.h` (three headers × six lattice sets) |
-| `make gen-refs` | refresh the reference snapshots from the current `src/lbm/*.ur.h` |
-| `make install` | overwrite `src/lbm/*.ur.h` after `verify` passes |
+| `make gen-refs` | refresh `reference/*.ur.h` from `src/ur_fallback/lbm/*.ur.h` |
 
-`reference/` pins hand-written snapshots so `verify` stays meaningful after `install`.
+`reference/` pins the hand-written snapshots independently of generated output;
+`src/ur_fallback/lbm/` is the frozen fallback source.
 `verify_*.py` is the numerical contract: it parses the generated code and compares it with the
 reference; do not weaken it.
 
