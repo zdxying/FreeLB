@@ -359,7 +359,7 @@ int main(int argc, char** argv) {
       std::printf("[profile] collide=%5.1f%%  stream=%5.1f%%  comm=%5.1f%%\n", pct(collide),
                   pct(stream), pct(comm));
     }
-    const auto cs = frelb_diag::PopChecksumHost(
+    const auto cs = flbdiag::PopChecksumHost(
       sim.Lattice->getBlockLat(0).getField<POP<T, LatSet::q>>(), sim.Lattice->getBlockLat(0).getN(),
       LatSet::q);
     std::printf("[checksum] block0 sum=%.6e sumsq=%.6e maxabs=%.6e\n", cs[0], cs[1], cs[2]);
@@ -373,7 +373,7 @@ int main(int argc, char** argv) {
     std::size_t nanPops = 0;
     for (auto& bl : sim.Lattice->getBlockLats()) {
       auto& popf = bl.template getField<POP<T, LatSet::q>>();
-      const auto c = frelb_diag::PopChecksumHost(popf, bl.getN(), LatSet::q);
+      const auto c = flbdiag::PopChecksumHost(popf, bl.getN(), LatSet::q);
       asum += c[0];
       asumsq += c[1];
       if (c[2] > amax) amax = c[2];

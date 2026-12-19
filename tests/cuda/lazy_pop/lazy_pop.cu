@@ -169,7 +169,7 @@ struct Sim {
     Checksums out;
     for (auto& bl : Lattice->getBlockLats()) {
       auto& popf = bl.template getField<POP<T, LatSet::q>>();
-      out.push_back(frelb_diag::PopChecksumHost(
+      out.push_back(flbdiag::PopChecksumHost(
         popf, popf.getField(0).size(), LatSet::q));
     }
     return out;

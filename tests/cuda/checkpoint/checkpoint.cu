@@ -99,13 +99,13 @@ struct Sim {
 
   // device-side pop checksum: sum, sumsq, maxabs
   std::array<double, 3> popChecksum() {
-    return frelb_diag::PopChecksumDevice(Lattice->getBlockLat(0));
+    return flbdiag::PopChecksumDevice(Lattice->getBlockLat(0));
   }
 
   // host-side pop checksum (after copyToHost)
   std::array<double, 3> popChecksumHost() {
     auto& popf = Lattice->getBlockLat(0).template getField<POP<T, LatSet::q>>();
-    return frelb_diag::PopChecksumHost(popf, popf.getField(0).size(), LatSet::q);
+    return flbdiag::PopChecksumHost(popf, popf.getField(0).size(), LatSet::q);
   }
 };
 

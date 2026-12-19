@@ -270,9 +270,9 @@ int main(int argc, char** argv) {
   NSLattice.getField<VELOCITY<T, LatSet::d>>().copyToDevice();
 
   // DEBUG probe: checksum of the freshly uploaded field, before any dynamics
-  frelb_diag::PrintChecksum(
+  flbdiag::PrintChecksum(
       "[cavity3d][post-upload]",
-      frelb_diag::PopChecksumDevice(NSLattice.getBlockLat(0)));
+      flbdiag::PopChecksumDevice(NSLattice.getBlockLat(0)));
 
   // count and timer
   Timer MainLoopTimer;
@@ -320,10 +320,10 @@ int main(int argc, char** argv) {
   MainLoopTimer.END_TIMER();
 
   // distribution-function checksum; identical across POP containers
-  const auto cs = frelb_diag::PopChecksumDevice(NSLattice.getBlockLat(0));
-  frelb_diag::PrintChecksum("[cavity3d]", cs);
-  std::cout << "[cavity3d] NaN count = " << frelb_diag::nan_count_
-            << ", first NaN at flat (cell*q+pop) = " << frelb_diag::first_nan_
+  const auto cs = flbdiag::PopChecksumDevice(NSLattice.getBlockLat(0));
+  flbdiag::PrintChecksum("[cavity3d]", cs);
+  std::cout << "[cavity3d] NaN count = " << flbdiag::nan_count_
+            << ", first NaN at flat (cell*q+pop) = " << flbdiag::first_nan_
             << std::endl;
 
   std::cout << "[cavity3d] cell dynamics: "

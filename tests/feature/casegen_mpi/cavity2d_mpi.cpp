@@ -272,16 +272,16 @@ int main(int argc, char* argv[]) {
                 MPI_SUM, MPI_COMM_WORLD);
   MPI_Allreduce(pop_local.data() + 2, pop_s.data() + 2, 1, MPI_DOUBLE,
                 MPI_MAX, MPI_COMM_WORLD);
-  frelb_diag::PrintChecksum("pop inner, MPI", pop_s);
+  flbdiag::PrintChecksum("pop inner, MPI", pop_s);
   #else
   std::array<double, 3> pop_s{0.0, 0.0, 0.0};
   for (auto& bl : NSLattice.getBlockLats()) {
-    const std::array<double, 3> s = frelb_diag::PopChecksumHost(bl.getField<POP<T, LatSet::q>>(), bl.getN(), LatSet::q);
+    const std::array<double, 3> s = flbdiag::PopChecksumHost(bl.getField<POP<T, LatSet::q>>(), bl.getN(), LatSet::q);
     pop_s[0] += s[0];
     pop_s[1] += s[1];
     pop_s[2] = s[2] > pop_s[2] ? s[2] : pop_s[2];
   }
-  frelb_diag::PrintChecksum("pop", pop_s);
+  flbdiag::PrintChecksum("pop", pop_s);
   #endif
   
   #ifdef MPI_ENABLED
@@ -324,7 +324,7 @@ int main(int argc, char* argv[]) {
                 MPI_SUM, MPI_COMM_WORLD);
   MPI_Allreduce(rho_local.data() + 2, rho_s.data() + 2, 1, MPI_DOUBLE,
                 MPI_MAX, MPI_COMM_WORLD);
-  frelb_diag::PrintChecksum("rho inner, MPI", rho_s);
+  flbdiag::PrintChecksum("rho inner, MPI", rho_s);
   #else
   // RHO uses the same measure and the same all-block-cell order as
   // the pop checksum: the field manager's default forEach.
@@ -337,7 +337,7 @@ int main(int argc, char* argv[]) {
     rho_maxabs = a > rho_maxabs ? a : rho_maxabs;
   });
   const std::array<double, 3> rho_s{rho_sum, rho_sumsq, rho_maxabs};
-  frelb_diag::PrintChecksum("rho", rho_s);
+  flbdiag::PrintChecksum("rho", rho_s);
   #endif
   
   constexpr double kExpectPopMpi = 445.5156690302855;

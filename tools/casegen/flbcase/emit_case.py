@@ -966,7 +966,7 @@ def _mpi_inner_pop_lines() -> List[str]:
         "              MPI_SUM, MPI_COMM_WORLD);",
         "MPI_Allreduce(pop_local.data() + 2, pop_s.data() + 2, 1, MPI_DOUBLE,",
         "              MPI_MAX, MPI_COMM_WORLD);",
-        'frelb_diag::PrintChecksum("pop inner, MPI", pop_s);',
+        'flbdiag::PrintChecksum("pop inner, MPI", pop_s);',
     ]
     return lines
 
@@ -1013,7 +1013,7 @@ def _mpi_inner_rho_lines() -> List[str]:
         "              MPI_SUM, MPI_COMM_WORLD);",
         "MPI_Allreduce(rho_local.data() + 2, rho_s.data() + 2, 1, MPI_DOUBLE,",
         "              MPI_MAX, MPI_COMM_WORLD);",
-        'frelb_diag::PrintChecksum("rho inner, MPI", rho_s);',
+        'flbdiag::PrintChecksum("rho inner, MPI", rho_s);',
     ]
     return lines
 
@@ -1070,14 +1070,14 @@ def _checksum_lines(spec: CaseSpec, cuda: bool = False) -> List[str]:
         lines.append("std::array<double, 3> pop_s{0.0, 0.0, 0.0};")
         lines.append("for (auto& bl : NSLattice.getBlockLats()) {")
         lines.append(
-            "  const std::array<double, 3> s = frelb_diag::PopChecksumHost("
+            "  const std::array<double, 3> s = flbdiag::PopChecksumHost("
             "bl.getField<POP<T, LatSet::q>>(), bl.getN(), LatSet::q);"
         )
         lines.append("  pop_s[0] += s[0];")
         lines.append("  pop_s[1] += s[1];")
         lines.append("  pop_s[2] = s[2] > pop_s[2] ? s[2] : pop_s[2];")
         lines.append("}")
-        lines.append('frelb_diag::PrintChecksum("pop", pop_s);')
+        lines.append('flbdiag::PrintChecksum("pop", pop_s);')
         if mpi:
             lines.append("#endif")
         lines.append("")
@@ -1100,7 +1100,7 @@ def _checksum_lines(spec: CaseSpec, cuda: bool = False) -> List[str]:
         lines.append(
             "const std::array<double, 3> rho_s{rho_sum, rho_sumsq, rho_maxabs};"
         )
-        lines.append('frelb_diag::PrintChecksum("rho", rho_s);')
+        lines.append('flbdiag::PrintChecksum("rho", rho_s);')
         if mpi:
             lines.append("#endif")
         lines.append("")

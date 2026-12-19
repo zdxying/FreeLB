@@ -220,12 +220,12 @@ int main(int argc, char* argv[]) {
   
   std::array<double, 3> pop_s{0.0, 0.0, 0.0};
   for (auto& bl : NSLattice.getBlockLats()) {
-    const std::array<double, 3> s = frelb_diag::PopChecksumHost(bl.getField<POP<T, LatSet::q>>(), bl.getN(), LatSet::q);
+    const std::array<double, 3> s = flbdiag::PopChecksumHost(bl.getField<POP<T, LatSet::q>>(), bl.getN(), LatSet::q);
     pop_s[0] += s[0];
     pop_s[1] += s[1];
     pop_s[2] = s[2] > pop_s[2] ? s[2] : pop_s[2];
   }
-  frelb_diag::PrintChecksum("pop", pop_s);
+  flbdiag::PrintChecksum("pop", pop_s);
   
   // RHO uses the same measure and the same all-block-cell order as
   // the pop checksum: the field manager's default forEach.
@@ -238,7 +238,7 @@ int main(int argc, char* argv[]) {
     rho_maxabs = a > rho_maxabs ? a : rho_maxabs;
   });
   const std::array<double, 3> rho_s{rho_sum, rho_sumsq, rho_maxabs};
-  frelb_diag::PrintChecksum("rho", rho_s);
+  flbdiag::PrintChecksum("rho", rho_s);
   
   constexpr double kExpectPop = 809.9557182;
   constexpr double kExpectRho = 5831.941524;

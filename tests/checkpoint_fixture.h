@@ -40,7 +40,7 @@ inline std::array<double, 3> popChecksum(LatticeManager& lattice) {
   for (auto& bl : lattice.getBlockLats()) {
     auto& popf = bl.template getField<POP<T, LatSet::q>>();
     const std::array<double, 3> part =
-      frelb_diag::PopChecksumHost(popf, bl.getN(), LatSet::q);
+      flbdiag::PopChecksumHost(popf, bl.getN(), LatSet::q);
     total[0] += part[0];
     total[1] += part[1];
     total[2] = part[2] > total[2] ? part[2] : total[2];

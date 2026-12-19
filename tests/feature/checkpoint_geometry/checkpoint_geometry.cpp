@@ -104,7 +104,7 @@ struct Sim {
   std::array<double, 3> popChecksum() {
     auto& popf =
       Lattice->getBlockLat(0).template getField<POP<T, LatSet::q>>();
-    return frelb_diag::PopChecksumHost(popf, Lattice->getBlockLat(0).getN(),
+    return flbdiag::PopChecksumHost(popf, Lattice->getBlockLat(0).getN(),
                                        LatSet::q);
   }
 };

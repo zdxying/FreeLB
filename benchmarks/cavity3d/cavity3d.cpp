@@ -229,9 +229,9 @@ int main() {
 
   // distribution-function checksum; same accumulation order per cell as the
   // GPU solver, for GPU/CPU comparison
-  frelb_diag::PrintChecksum(
+  flbdiag::PrintChecksum(
       "[cavity3d]",
-      frelb_diag::PopChecksumHost(NSLattice.getBlockLat(0).getField<POP<T, LatSet::q>>(),
+      flbdiag::PopChecksumHost(NSLattice.getBlockLat(0).getField<POP<T, LatSet::q>>(),
                                   NSLattice.getBlockLat(0).getN(), LatSet::q));
 
   // full-field velocity dump for CPU/GPU profile comparison

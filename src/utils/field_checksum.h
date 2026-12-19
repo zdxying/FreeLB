@@ -39,7 +39,7 @@
 #include <iomanip>
 #include <iostream>
 
-namespace frelb_diag {
+namespace flbdiag {
 
 #ifdef __CUDACC__
 
@@ -124,4 +124,7 @@ inline void PrintChecksum(const char* tag, const std::array<double, 3>& s) {
             << "  sumsq " << s[1] << "  maxabs " << s[2] << std::endl;
 }
 
-}  // namespace frelb_diag
+}  // namespace flbdiag
+
+// compatibility alias for existing callers
+namespace frelb_diag = flbdiag;

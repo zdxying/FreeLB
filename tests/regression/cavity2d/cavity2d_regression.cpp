@@ -107,8 +107,8 @@ int main(int argc, char* argv[]) {
   // distribution-function checksum
   auto& popf = NSLattice.getBlockLat(0).getField<POP<T, LatSet::q>>();
   const std::size_t n = NSLattice.getBlockLat(0).getN();
-  const std::array<double, 3> s = frelb_diag::PopChecksumHost(popf, n, LatSet::q);
-  frelb_diag::PrintChecksum("cavity2d", s);
+  const std::array<double, 3> s = flbdiag::PopChecksumHost(popf, n, LatSet::q);
+  flbdiag::PrintChecksum("cavity2d", s);
 
   // no blow-up / NaN
   CHECK(std::isfinite(s[0]) && std::isfinite(s[1]) && std::isfinite(s[2]));
