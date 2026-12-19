@@ -521,18 +521,6 @@ static void DivideBlock2D(int NX, int NY, int blocknum, const AABB<int, 2>& idxA
     }
   }
 
-  // exchange i and j and find the best ratio?
-  // for (int j = 1; j <= blocknum; j++) {
-  //   int i = blocknum / j;
-  //   T dist_to_bestRatio = std::fabs(bestRatio - T(i) / T(j));
-  //   if (dist_to_bestRatio <= difRatio) {
-  //     difRatio = dist_to_bestRatio;
-  //     Xblocks = i;
-  //     Yblocks = j;
-  //   }
-  // }
-  // end of exchange i and j and find the best ratio
-
   T ratio = T(Xblocks) / T(Yblocks);
   int rest = blocknum - Xblocks * Yblocks;
   // xy + rest = blocknum

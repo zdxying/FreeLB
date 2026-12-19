@@ -778,62 +778,6 @@ void BlockGeometry2D<T>::InitMPIComm(BlockGeometryHelper2D<T> &GeoHelper) {
       }
     }
   }
-  // // add direction info for mpi send
-  // mpi().barrier();
-  // std::vector<std::vector<std::uint8_t>> SendBuffers(
-  //   _Blocks.size(), std::vector<std::uint8_t>{});
-  // std::vector<std::vector<std::uint8_t>> RecvBuffers(
-  //   _Blocks.size(), std::vector<std::uint8_t>{});
-  // std::size_t iblock{};
-  // // --- send data --- we send recv direction here
-  // std::vector<MPI_Request> SendRequests;
-  // for (Block2D<T> &block : _Blocks) {
-  //   const std::vector<DistributedComm> &Sends = block.getCommunicator().MPIComm.Recvs;
-  //   std::vector<std::uint8_t>& SendBuffer = SendBuffers[iblock];
-  //   SendBuffer.resize(Sends.size(), std::uint8_t{});
-  //   for (std::size_t i = 0; i < Sends.size(); ++i) {
-  //     const DistributedComm& mpisend = Sends[i];
-  //     std::uint8_t& buffer = SendBuffer[i];
-  //     buffer = static_cast<std::uint8_t>(mpisend.Direction);
-  //     // non-blocking send
-  //     MPI_Request request;
-  //     mpi().iSend(&buffer, 1, mpisend.TargetRank, &request, mpisend.TargetBlockId);
-  //     SendRequests.push_back(request);
-  //   }
-  //   ++iblock;
-  // }
-  // // --- receive data --- we receive send direction here
-  // iblock = 0;
-  // std::vector<MPI_Request> RecvRequests;
-  // for (Block2D<T> &block : _Blocks) {
-  //   const std::vector<DistributedComm> &Recvs = block.getCommunicator().MPIComm.Sends;
-  //   std::vector<std::uint8_t>& RecvBuffer = RecvBuffers[iblock];
-  //   RecvBuffer.resize(Recvs.size(), std::uint8_t{});
-  //   for (std::size_t i = 0; i < Recvs.size(); ++i) {
-  //     const DistributedComm& mpirecv = Recvs[i];
-  //     std::uint8_t& buffer = RecvBuffer[i];
-  //     // non-blocking recv
-  //     MPI_Request request;
-  //     mpi().iRecv(&buffer, 1, mpirecv.TargetRank, &request, block.getBlockId());
-  //     RecvRequests.push_back(request);
-  //   }
-  //   ++iblock;
-  // }
-  // // wait for all send and recv requests to complete
-  // MPI_Waitall(SendRequests.size(), SendRequests.data(), MPI_STATUSES_IGNORE);
-  // MPI_Waitall(RecvRequests.size(), RecvRequests.data(), MPI_STATUSES_IGNORE);
-  // // --- wait and set data ---
-  // iblock = 0;
-  // for (Block2D<T> &block : _Blocks) {
-  //   std::vector<DistributedComm> &Recvs = block.getCommunicator().MPIComm.Sends;
-  //   const std::vector<std::uint8_t>& RecvBuffer = RecvBuffers[iblock];
-  //   for (std::size_t i = 0; i < Recvs.size(); ++i) {
-  //     DistributedComm& mpirecv = Recvs[i];
-  //     mpirecv.Direction = static_cast<NbrDirection>(RecvBuffer[i]);
-  //   }
-  //   ++iblock;
-  // }
-  // mpi().barrier();
 }
 
 template <typename T>

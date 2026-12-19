@@ -54,23 +54,6 @@ class BBLikeFixedBlockBoundary : public BlockFixedBoundary<BLOCKLATTICE, ArrayTy
         CELLDYNAMICS::apply(cell, k);
       }
     }
-    // for (auto& pair : this->Cells) {
-    //   for (unsigned int k : pair.first) {
-    //       auto& arr = this->Lat.template getField<POP<T, LatSet::q>>().getField(k);
-    //       const auto& arrk = this->Lat.template getField<POP<T, LatSet::q>>().getField(latset::opp<LatSet>(k));
-    //     for (std::size_t id : pair.second) {
-    //       CELLDYNAMICS::apply(arr, arrk, id);
-    //     }
-    //   }
-    // }
-    // for (auto& pair : this->Cells) {
-    //   for (unsigned int k : pair.first) {
-    //     for (std::size_t id : pair.second) {
-    //       cell.setId(bdcell.Id);
-    //       CELLDYNAMICS::apply(cell, k);
-    //     }
-    //   }
-    // }
   }
 };
 

@@ -755,13 +755,6 @@ BlockLatticeManager<T, LatSet, TypePack>::BlockLatticeManager(
     this->template getField<GenericRho>().Init(Conv.getLatRhoInit());
   }
 
-  // if constexpr (this->template hasField<POP<T, LatSet::q>>()) {
-  //   this->template getField<POP<T, LatSet::q>>().forEachField([&](auto& field) {
-  //     for (unsigned int i = 0; i < LatSet::q; ++i) {
-  //       field.getField(i).Init(Conv.getLatRhoInit() * latset::w<LatSet>(i));
-  //     }
-  //   });
-  // }
 
   // init block lattices
   BlockLats.reserve(this->BlockGeo.getBlocks().size());
@@ -788,13 +781,6 @@ BlockLatticeManager<T, LatSet, TypePack>::BlockLatticeManager(
     : BlockLatticeManagerBase<T, LatSet, TypePack>(blockgeo, initvalues, fieldptrs...),
       Conv(conv) {
   // init pop
-  // if constexpr (this->template hasField<POP<T, LatSet::q>>()) {
-  //   this->template getField<POP<T, LatSet::q>>().forEachField([&](auto& field) {
-  //     for (unsigned int i = 0; i < LatSet::q; ++i) {
-  //       field.getField(i).Init(Conv.getLatRhoInit() * latset::w<LatSet>(i));
-  //     }
-  //   });
-  // }
 
   // init block lattices
   BlockLats.reserve(this->BlockGeo.getBlocks().size());
@@ -2309,32 +2295,3 @@ void DynamicBlockLatticeHelper2D<T, LatSet, TypePack>::PopConversionCoarseToFine
     }
   }
 }
-
-
-// template <typename T, typename LatSet>
-// void DynamicBlockLatticeHelper2D<T, LatSet, TypePack>::UpdateGradNorm2F() {
-//   // min centre of the whole domain
-//   Vector<T, 2> GMinCentre = BlockGeo.getBaseBlock().getMinCenter();
-//   int GNx = BlockGeo.getBaseBlock().getNx();
-//   GenericArray<T>& GradNorm2F = _GradNorm2F.getField(0);
-// #pragma omp parallel for num_threads(Thread_Num) schedule(static)
-//   for (int i = 0; i < BlockGeoHelper.getBlockCells().size(); ++i) {
-//     // rho field
-//     GenericArray<T>& GradNorm2 = _GradNorm2s[i].getField(0);
-//     BasicBlock<T, 2>& block = BlockGeoHelper.getBlockCell(i);
-//     Vector<T, 2> minCentre = block.getMinCenter();
-//     // get ext
-//     Vector<T, 2> Ext = minCentre - GMinCentre;
-//     int x = static_cast<int>(std::round(Ext[0] / block.getVoxelSize()));
-//     int y = static_cast<int>(std::round(Ext[1] / block.getVoxelSize()));
-//     // copy data from _GradNorm2s[i] to _GradNorm2F
-//     std::size_t id = 0;
-//     for (int iy = y; iy < y + block.getNy(); ++iy) {
-//       // for (int ix = x; ix < x + block.getNx(); ++ix) {
-//       std::size_t gidstart = GNx * iy + x;
-//       std::copy(GradNorm2.getdataPtr(id), GradNorm2.getdataPtr(id + block.getNx()),
-//                 GradNorm2F.getdataPtr(gidstart));
-//       id += block.getNx();
-//     }
-//   }
-// }

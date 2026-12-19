@@ -20,6 +20,8 @@
 
 // geometry.hh
 
+#pragma once
+
 #include "geometry/basic_geometry.hh"
 #include "geometry/geometry2d.hh"
 #include "geometry/geometry3d.hh"

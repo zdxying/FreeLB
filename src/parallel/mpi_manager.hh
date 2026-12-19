@@ -26,6 +26,8 @@
  * 
  */
 
+#pragma once
+
 #include "parallel/mpi_manager.h"
 
 MpiManager& mpi() {

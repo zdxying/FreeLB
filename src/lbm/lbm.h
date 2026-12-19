@@ -20,6 +20,8 @@
 
 // lbm.h
 
+#pragma once
+
 // base schemes: loop implementations, always compiled
 #include "lbm/moment.h"
 #include "lbm/equilibrium.h"

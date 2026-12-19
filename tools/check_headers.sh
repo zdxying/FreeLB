@@ -20,9 +20,9 @@
 # Why the baseline entries fail (fix them when you touch the file):
 #   utils/cuda_device.h      includes cuda.h and CUDA builtins; nvcc only
 #
-# Not covered here (the compiler cannot see it): headers missing an include
-# guard -- io/checkpoint.hh, geometry/geometry.hh, geometry/basic_geometry.hh,
-# parallel/mpi_manager.hh.
+# Not covered here (the compiler cannot see it): include guards.  Every
+# header in src/ now carries #pragma once, and .hh headers are outside this
+# sweep -- keep their guard when editing them.
 #
 set -u
 

@@ -299,18 +299,6 @@ struct OMP_helper {
       vec_th[i].insert(vec_th[i].end(), it, _end);
       it = _end;
     }
-    // Legacy
-    //   int size_th = vec.size() / Npart;
-    //   if (size_th == 0) {
-    //     std::cout << "subvector size < 1" << std::endl;
-    //     exit(-1);
-    //   }
-    //   auto it = vec.begin();
-    //   for (int i = 0; i < Npart; i++) {
-    //     auto _end = (i == Npart - 1) ? vec.end() : it + size_th;
-    //     vec_th[i].insert(vec_th[i].end(), it, _end);
-    //     it = _end;
-    //   }
   }
 
   // Divide vector into N(default: Thread_Num) vectors

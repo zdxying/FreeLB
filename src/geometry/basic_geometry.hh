@@ -18,6 +18,8 @@
  * 
  */
 
+#pragma once
+
 #include "geometry/basic_geometry.h"
 // util::isFlag used in NbrDirection helpers
 #include "utils/util.h"
@@ -540,23 +542,6 @@ void BasicBlock<T, D>::forEach(const ArrayType& flag, std::uint8_t fromflag, con
   for (std::size_t id = 0; id < N; ++id) {
     if (util::isFlag(flag[id], fromflag)) func(id);
   }
-  // if constexpr (D == 2) {
-  //   for (int j = 0; j < Mesh[1]; ++j) {
-  //     for (int i = 0; i < Mesh[0]; ++i) {
-  //       std::size_t id = getIndex(Vector<int, 2>{i, j});
-  //       if (util::isFlag(flag[id], fromflag)) func(id);
-  //     }
-  //   }
-  // } else if constexpr (D == 3) {
-  //   for (int k = 0; k < Mesh[2]; ++k) {
-  //     for (int j = 0; j < Mesh[1]; ++j) {
-  //       for (int i = 0; i < Mesh[0]; ++i) {
-  //         std::size_t id = getIndex(Vector<int, 3>{i, j, k});
-  //         if (util::isFlag(flag[id], fromflag)) func(id);
-  //       }
-  //     }
-  //   }
-  // }
 }
 
 template <typename T, unsigned int D>

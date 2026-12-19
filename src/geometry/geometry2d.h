@@ -27,7 +27,6 @@
 #include "data_struct/field.h"
 // latset::c neighbor offsets
 #include "lbm/lattice_set.h"
-#include "data_struct/quadtree.h"
 
 
 ////////////////////////////////////////////////////////////

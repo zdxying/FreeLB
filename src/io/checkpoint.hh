@@ -18,6 +18,8 @@
  *
  */
 
+#pragma once
+
 // checkpoint.hh
 // implementation of checkpoint / restart
 //
