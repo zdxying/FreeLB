@@ -1136,8 +1136,8 @@ template <typename T, unsigned int D>
 class BasicBlock;
 
 // field data communication: interpolate from coarse to fine
-template <typename FIELD, typename FloatType>
-void FieldInterpolation2D(const FIELD& CField, FIELD& FField,
+template <typename CFIELD, typename FFIELD, typename FloatType>
+void FieldInterpolation2D(const CFIELD& CField, FFIELD& FField,
                           const BasicBlock<FloatType, 2>& CBlock,
                           const BasicBlock<FloatType, 2>& CBaseBlock,
                           const BasicBlock<FloatType, 2>& FBlock,
@@ -1163,7 +1163,7 @@ void FieldInterpolation2D(const FIELD& CField, FIELD& FField,
   int startFx_ = startFx + 1;
   int startFy_ = startFy + 1;
 
-  for (unsigned int iArr = 0; iArr < FIELD::array_dim; ++iArr) {
+  for (unsigned int iArr = 0; iArr < CFIELD::array_dim; ++iArr) {
     const auto& CArray = CField.getField(iArr);
     auto& FArray = FField.getField(iArr);
     // interpolation
@@ -1223,8 +1223,8 @@ void FieldInterpolation2D(const FIELD& CField, FIELD& FField,
 }
 
 // field data communication: average from fine to coarse
-template <typename FIELD, typename FloatType>
-void FieldAverage2D(const FIELD& FField, FIELD& CField,
+template <typename FFIELD, typename CFIELD, typename FloatType>
+void FieldAverage2D(const FFIELD& FField, CFIELD& CField,
                     const BasicBlock<FloatType, 2>& FBlock,
                     const BasicBlock<FloatType, 2>& FBaseBlock,
                     const BasicBlock<FloatType, 2>& CBlock,
@@ -1244,7 +1244,7 @@ void FieldAverage2D(const FIELD& FField, FIELD& CField,
   int startFx = static_cast<int>(std::round(startF[0] / Fvoxsize));
   int startFy = static_cast<int>(std::round(startF[1] / Fvoxsize));
 
-  for (unsigned int iArr = 0; iArr < FIELD::array_dim; ++iArr) {
+  for (unsigned int iArr = 0; iArr < FFIELD::array_dim; ++iArr) {
     auto& CArray = CField.getField(iArr);
     const auto& FArray = FField.getField(iArr);
 
@@ -1263,8 +1263,8 @@ void FieldAverage2D(const FIELD& FField, FIELD& CField,
 }
 
 // field data communication: simple copy
-template <typename FIELD, typename FloatType>
-void FieldCopy2D(const FIELD& FromField, FIELD& ToField,
+template <typename CFIELD, typename FFIELD, typename FloatType>
+void FieldCopy2D(const CFIELD& FromField, FFIELD& ToField,
                  const BasicBlock<FloatType, 2>& FromBlock,
                  const BasicBlock<FloatType, 2>& FromBaseBlock,
                  const BasicBlock<FloatType, 2>& ToBlock,
@@ -1283,7 +1283,7 @@ void FieldCopy2D(const FIELD& FromField, FIELD& ToField,
   int startTox = static_cast<int>(std::round(startTo[0] / voxsize));
   int startToy = static_cast<int>(std::round(startTo[1] / voxsize));
 
-  for (unsigned int iArr = 0; iArr < FIELD::array_dim; ++iArr) {
+  for (unsigned int iArr = 0; iArr < CFIELD::array_dim; ++iArr) {
     auto& ToArray = ToField.getField(iArr);
     const auto& FromArray = FromField.getField(iArr);
 

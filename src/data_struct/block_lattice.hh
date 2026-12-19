@@ -2153,7 +2153,11 @@ void DynamicBlockLatticeHelper2D<T, LatSet, TypePack>::PopFieldInit() {
   // transfered
   // BlockLatMan.template getField<POP<T, LatSet::q>>().Init(BlockGeoHelper);
   // now pops field data is transferred, but conversion of distribution function
-  // between blocks of different refinement levels is not done yet
+  // between blocks of different refinement levels is not done yet.
+  // The new fields already hold old values from every rank, so the conversion
+  // walks the global old block set; geometry alone defines the intersection.
+  const auto& oldBlocks = BlockGeoHelper.getAllOldBasicBlocks();
+  if (oldBlocks.empty()) return;
   for (std::size_t inewblock = 0;
        inewblock < BlockLatMan.template getField<POP<T, LatSet::q>>().getBlockFields().size();
        ++inewblock) {
@@ -2164,21 +2168,21 @@ void DynamicBlockLatticeHelper2D<T, LatSet, TypePack>::PopFieldInit() {
     const auto& VELOCITYF =
       BlockLatMan.template getField<VELOCITY<T, LatSet::d>>().getBlockField(inewblock);
 
-    const BasicBlock<T, 2>& newblock = BlockGeo.getBlock(inewblock);
-    const BasicBlock<T, 2>& newbaseblock = BlockGeo.getBlock(inewblock).getBaseBlock();
+    const Block<T, 2>& newblock = BlockGeo.getBlock(inewblock);
+    const BasicBlock<T, 2>& newbaseblock = newblock.getBaseBlock();
     std::uint8_t Level = newblock.getLevel();
-    // find overlapped old block field
-    for (int iblock = 0; iblock < BlockGeo.getBlockNum(); ++iblock) {
-      const BasicBlock<T, 2>& baseblock = BlockGeoHelper.getAllOldBasicBlock(static_cast<std::size_t>(iblock));
-      int overlap = (baseblock.getLevel() != std::uint8_t(0)) ? 2 : 1;
-      const BasicBlock<T, 2>& block = baseblock.getExtBlock(overlap);
+    // find overlapped old block
+    for (std::size_t iblock = 0; iblock < oldBlocks.size(); ++iblock) {
+      const BasicBlock<T, 2>& baseblock = oldBlocks[iblock];
       if (isOverlapped(newbaseblock, baseblock)) {
-        // get omega
-        T omega = BlockLatMan.getBlockLat(iblock).getOmega();
-        if (Level > block.getLevel()) {
+        // get the old block's omega from its level, not from a new lattice
+        // indexed by the old block number
+        T omega = RefineConverter<T>::getOmegaF(
+          BlockLatMan.getConverter().getOMEGA(), baseblock.getLevel());
+        if (Level > baseblock.getLevel()) {
           PopConversionCoarseToFine(RhoField, VELOCITYF, PopsField, baseblock, newblock,
                                     newbaseblock, omega);
-        } else if (Level < block.getLevel()) {
+        } else if (Level < baseblock.getLevel()) {
           PopConversionFineToCoarse(RhoField, VELOCITYF, PopsField, baseblock, newblock,
                                     newbaseblock, omega);
         }

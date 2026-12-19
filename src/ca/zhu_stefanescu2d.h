@@ -512,6 +512,15 @@ class BlockZhuStefanescu2DManager
         }
       }
     }
+#ifdef MPI_ENABLED
+    // Every rank runs the same block-cell tagging; a rank-local solid mask
+    // would make the geometry rebuild diverge between ranks.
+    if (mpi().getSize() > 1) {
+      MPI_Allreduce(MPI_IN_PLACE, hasSolid.data(),
+                    static_cast<int>(hasSolid.size()), MPI_UNSIGNED_CHAR, MPI_MAX,
+                    MPI_COMM_WORLD);
+    }
+#endif
     GeoHelper.TagRefineLayer(hasSolid, willrefine);
 
     return willrefine;

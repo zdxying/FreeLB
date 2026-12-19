@@ -31,3 +31,14 @@ enum CAType : std::uint8_t { Boundary = 1, Interface = 2, Fluid = 4, Solid = 8 }
 enum CAFlag : std::uint8_t { None = 1, toInterface = 2, toSolid = 4 };
 
 }  // namespace CA
+
+#ifdef MPI_ENABLED
+// The CA state is a byte flag; keep its MPI mapping beside the enum rather
+// than teaching the generic communication layer about CA types.
+namespace flbcomm {
+template <>
+struct MpiDatatype<CA::CAType> {
+  static MPI_Datatype get() { return MPI_BYTE; }
+};
+}  // namespace flbcomm
+#endif
