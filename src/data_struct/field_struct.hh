@@ -934,6 +934,46 @@ void BlockFieldManager<FieldType, FloatType, Dim>::runFieldPlan(
   finishFieldPlan(plan, all);
 }
 
+// Scatter-add plan: reverse the normal link direction so a block's halo cells
+// are shipped to the owner block and accumulated there.  Senders read
+// MPIComm.Recvs (the halo cells) and receivers write MPIComm.Sends (the owner
+// base cells); the two lists describe the same physical cells in the same
+// order.  The link key is (receiver, sender) as usual, so both ends agree.
+template <typename FieldType, typename FloatType, unsigned int Dim>
+void BlockFieldManager<FieldType, FloatType, Dim>::initScatterPlan() {
+  flbcomm::CommPlan<buffer_type>& plan = _scatterPlans[0];
+  const int tag = _tagBase + flbcomm::FieldScatterSlot;
+  flbcomm::buildPlan<buffer_type>(
+    _Fields.size(), _BlockGeo.getGeometryGeneration(),
+    [](std::size_t, bool) { return true; },
+    [&](std::size_t bi, bool send, std::vector<flbcomm::CommRef>& refs) {
+      const auto& comm = _Fields[bi].getBlock().getCommunicator();
+      const std::vector<DistributedComm>& comms =
+        send ? comm.MPIComm.Recvs : comm.MPIComm.Sends;
+      const int self = _Fields[bi].getBlock().getBlockId();
+      for (std::size_t ci = 0; ci < comms.size(); ++ci) {
+        const int peerBlock = comms[ci].TargetBlockId;
+        const int receiver = send ? peerBlock : self;
+        const int sender = send ? self : peerBlock;
+        refs.push_back(flbcomm::CommRef{
+          bi, ci, 0, comms[ci].TargetRank, tag,
+          flbcomm::LinkKey{receiver, sender, 0, 0},
+          comms[ci].Cells.size() * FieldType::array_dim});
+      }
+    },
+    plan, "BlockFieldManager scatter-add plan");
+}
+
+template <typename FieldType, typename FloatType, unsigned int Dim>
+flbcomm::CommPlan<typename BlockFieldManager<FieldType, FloatType, Dim>::buffer_type>&
+BlockFieldManager<FieldType, FloatType, Dim>::scatterPlanFor() {
+  if (_scatterPlans.empty()) _scatterPlans.resize(1);
+  flbcomm::CommPlan<buffer_type>& plan = _scatterPlans[0];
+  if (!plan.Ready) initScatterPlan();
+  checkPlanGeneration(plan);
+  return plan;
+}
+
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::MPINormalCommunicate(
   std::int64_t count) {
@@ -1233,6 +1273,141 @@ void BlockFieldManager<FieldType, FloatType, Dim>::Communicate() {
   NormalCommunicate();
   AverCommunicate();
   IntpCommunicate();
+}
+
+template <typename FieldType, typename FloatType, unsigned int Dim>
+void BlockFieldManager<FieldType, FloatType, Dim>::NormalScatterAddCommunicate() {
+  static constexpr unsigned int ArrayDim = FieldType::array_dim;
+  using value_type = typename FieldType::value_type;
+
+  // Local shared links: the pair is (owner_cell_in_neighbour, this_halo_cell).
+  // Keep the sender order deterministic by block id, and clear the halo after
+  // consuming it so a second call in the same step (e.g. at output) is a no-op.
+  struct LocalEvent {
+    int senderId;
+    int receiverId;
+    std::size_t senderField;
+    std::size_t commIdx;
+  };
+  std::vector<LocalEvent> local;
+  for (std::size_t s = 0; s < _Fields.size(); ++s) {
+    const BlockField<FieldType, FloatType, Dim>& senderF = _Fields[s];
+    const int senderId = senderF.getBlock().getBlockId();
+    const std::vector<SharedComm>& comms =
+      senderF.getBlock().getCommunicator().Comm.Comms;
+    for (std::size_t ci = 0; ci < comms.size(); ++ci) {
+      local.push_back(LocalEvent{senderId, comms[ci].SendBlockId, s, ci});
+    }
+  }
+  std::sort(local.begin(), local.end(), [](const LocalEvent& a, const LocalEvent& b) {
+    if (a.senderId != b.senderId) return a.senderId < b.senderId;
+    if (a.receiverId != b.receiverId) return a.receiverId < b.receiverId;
+    return a.commIdx < b.commIdx;
+  });
+
+#ifdef MPI_ENABLED
+  struct RemoteEvent {
+    int senderId;
+    int receiverId;
+    std::size_t recvField;
+    std::size_t commIdx;
+    const buffer_type* buffer;
+    std::size_t offset;
+  };
+  std::vector<RemoteEvent> remote;
+  if (mpi().getSize() > 1 && !_Fields.empty()) {
+    flbcomm::CommPlan<buffer_type>& plan = scatterPlanFor();
+    flbcomm::postPlan(
+      plan,
+      [&](const flbcomm::CommRef& r, buffer_type& buffer, std::size_t offset) {
+        const BlockField<FieldType, FloatType, Dim>& blockF = _Fields[r.Block];
+        const std::vector<std::size_t>& cells =
+          blockF.getBlock().getCommunicator().MPIComm.Recvs[r.Comm].Cells;
+        std::size_t idx = offset;
+        for (unsigned int a = 0; a < ArrayDim; ++a) {
+          const auto& Array = blockF.getField(a);
+          for (std::size_t id : cells) buffer[idx++] = Array[id];
+        }
+      });
+    // The send buffers have copied the halo values; clear them now.
+    for (const flbcomm::CommGroup<buffer_type>& group : plan.Send) {
+      for (const flbcomm::CommRef& r : group.Refs) {
+        BlockField<FieldType, FloatType, Dim>& blockF = _Fields[r.Block];
+        const std::vector<std::size_t>& cells =
+          blockF.getBlock().getCommunicator().MPIComm.Recvs[r.Comm].Cells;
+        for (unsigned int a = 0; a < ArrayDim; ++a) {
+          auto& Array = blockF.getField(a);
+          for (std::size_t id : cells) Array[id] = value_type{};
+        }
+      }
+    }
+    flbcomm::waitSends(plan);
+    if (!plan.Requests.Recv.empty()) {
+      MPI_Waitall(static_cast<int>(plan.Requests.Recv.size()),
+                  plan.Requests.Recv.data(), MPI_STATUSES_IGNORE);
+    }
+    for (const flbcomm::CommGroup<buffer_type>& group : plan.Recv) {
+      for (const flbcomm::CommRef& r : group.Refs) {
+        const int receiverId = _Fields[r.Block].getBlock().getBlockId();
+        remote.push_back(RemoteEvent{r.Order.Sender, receiverId, r.Block, r.Comm,
+                                     &group.Buffer, r.Offset});
+      }
+    }
+    std::sort(remote.begin(), remote.end(), [](const RemoteEvent& a, const RemoteEvent& b) {
+      if (a.senderId != b.senderId) return a.senderId < b.senderId;
+      if (a.receiverId != b.receiverId) return a.receiverId < b.receiverId;
+      return a.commIdx < b.commIdx;
+    });
+  }
+#endif
+
+  auto applyLocal = [&](const LocalEvent& e) {
+    BlockField<FieldType, FloatType, Dim>& senderF = _Fields[e.senderField];
+    const SharedComm& comm =
+      senderF.getBlock().getCommunicator().Comm.Comms[e.commIdx];
+    BlockField<FieldType, FloatType, Dim>& receiverF =
+      _Fields[_BlockGeo.findBlockIndex(comm.SendBlockId)];
+    const std::size_t pairs = comm.SendRecvCells.size();
+    for (unsigned int a = 0; a < ArrayDim; ++a) {
+      auto& recvArr = receiverF.getField(a);
+      auto& sendArr = senderF.getField(a);
+      for (std::size_t i = 0; i < pairs; i += 2) {
+        recvArr[comm.SendRecvCells[i]] += sendArr[comm.SendRecvCells[i + 1]];
+        sendArr[comm.SendRecvCells[i + 1]] = value_type{};
+      }
+    }
+  };
+
+  std::size_t li = 0;
+#ifdef MPI_ENABLED
+  std::size_t ri = 0;
+  auto applyRemote = [&](const RemoteEvent& e) {
+    BlockField<FieldType, FloatType, Dim>& receiverF = _Fields[e.recvField];
+    const std::vector<std::size_t>& cells =
+      receiverF.getBlock().getCommunicator().MPIComm.Sends[e.commIdx].Cells;
+    for (unsigned int a = 0; a < ArrayDim; ++a) {
+      auto& recvArr = receiverF.getField(a);
+      std::size_t idx = e.offset + static_cast<std::size_t>(a) * cells.size();
+      for (std::size_t id : cells) recvArr[id] += (*e.buffer)[idx++];
+    }
+  };
+  while (li < local.size() || ri < remote.size()) {
+    bool takeLocal = ri >= remote.size();
+    if (!takeLocal && li < local.size()) {
+      const LocalEvent& l = local[li];
+      const RemoteEvent& r = remote[ri];
+      takeLocal = l.senderId != r.senderId ? l.senderId < r.senderId
+                                           : l.receiverId <= r.receiverId;
+    }
+    if (takeLocal) {
+      applyLocal(local[li++]);
+    } else {
+      applyRemote(remote[ri++]);
+    }
+  }
+#else
+  for (; li < local.size(); ++li) applyLocal(local[li]);
+#endif
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>

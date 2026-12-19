@@ -269,6 +269,7 @@ class BlockZhuStefanescu2D : public BlockLatticeBase<T, LatSet, ALLFIELDS<T>> {
 
   // get field data
   std::vector<std::size_t>& getInterface() { return Interface; }
+  const std::vector<std::size_t>& getInterfaceConst() const { return Interface; }
   // setup
   void Setup(std::size_t id, int num);
   void UpdateInterface();
@@ -436,9 +437,9 @@ class BlockZhuStefanescu2DManager
     this->template getField<STATE>().NormalCommunicate();
     // Fs field
     this->template getField<FS<T>>().NormalCommunicate();
-    // ExcessC field, this should be improved
-    // this->template getField<EXCESSC<T>>().NormalAddCommunicate();
-    // ExcessC field post communication
+    // ExcessC produced in this block's halo must be added to the neighbour's
+    // owned cell; the scatter clears the halo so repeated calls are harmless.
+    this->template getField<EXCESSC<T>>().NormalScatterAddCommunicate();
   }
 
   std::size_t getInterfaceNum() {
@@ -467,6 +468,40 @@ class BlockZhuStefanescu2DManager
       SolidCount += static_cast<std::size_t>(zs.getSolidCount() / denominator);
     }
     return static_cast<T>(SolidCount) / static_cast<T>(EqCellCount);
+  }
+
+  // True when any interface cell is within `margin` cells of its block base
+  // boundary.  The example uses it to trigger a refinement check between the
+  // periodic RefineCheckStep samples; MPI ranks reduce it because the geometry
+  // rebuild and its collectives must be entered by every rank.
+  bool HasInterfaceNearBlockBoundary(int margin = 2) const {
+    bool local = false;
+    for (const BlockZhuStefanescu2D<T, CALatSet>& zs : BlockZS) {
+      const int overlap = zs.getOverlap();
+      const int Nx = zs.getNx();
+      const int Ny = zs.getNy();
+      const int baseNx = Nx - 2 * overlap;
+      const int baseNy = Ny - 2 * overlap;
+      for (std::size_t id : zs.getInterfaceConst()) {
+        const int i = static_cast<int>(id % static_cast<std::size_t>(Nx));
+        const int j = static_cast<int>(id / static_cast<std::size_t>(Nx));
+        if (i - overlap < margin || (overlap + baseNx - 1) - i < margin ||
+            j - overlap < margin || (overlap + baseNy - 1) - j < margin) {
+          local = true;
+          break;
+        }
+      }
+      if (local) break;
+    }
+#ifdef MPI_ENABLED
+    if (mpi().getSize() > 1) {
+      int l = local ? 1 : 0;
+      int g = 0;
+      MPI_Allreduce(&l, &g, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
+      local = (g != 0);
+    }
+#endif
+    return local;
   }
 
   bool WillRefineBlockCells(BlockGeometryHelper2D<T>& GeoHelper) {
@@ -500,7 +535,7 @@ class BlockZhuStefanescu2DManager
               for (int ix = 0; ix < Nx; ++ix) {
                 std::size_t idblock =
                   (iy + blockstarty) * block.getNx() + ix + blockstartx;
-                if (util::isFlag(StateF[idblock], CAType::Solid)) {
+                if (util::isFlag(StateF[idblock], CAType::Solid | CAType::Interface)) {
                   hasSolid[icell] = std::uint8_t(1);
                   // exit for loop
                   ix = Nx;

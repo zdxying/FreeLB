@@ -430,7 +430,8 @@ int main(int argc, char* argv[]) {
     }
 
     // ----- adaptive mesh refinement -----
-    if (MainLoopTimer() % RefineCheckStep == 0) {
+    if (MainLoopTimer() % RefineCheckStep == 0 ||
+        CA.HasInterfaceNearBlockBoundary()) {
       if (CA.WillRefineBlockCells(GeoHelper)) {
         SODynLatHelper.GeoRefine(Thread_Num);
 

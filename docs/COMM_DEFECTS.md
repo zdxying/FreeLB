@@ -1,17 +1,15 @@
 # Communication defects and open boundaries
 
-Status: experimental partial refresh, `cazsAref2d` MPI/refinement and hidden-path gaps are unfixed | Updated: 2026-12-19 | Target: keep only unfixed defects and the invariants that prevent regressions
+Status: experimental partial refresh and hidden-path gaps are unfixed | Updated: 2026-12-19 | Target: keep only unfixed defects and the invariants that prevent regressions
 
-> Exit condition: the partial path is fixed or deleted, and `examples/cazsAref2d` is either fixed
-> or retired as a gate. Fixed items are deleted; git carries their history.
+> Exit condition: the partial path is fixed or deleted, and the hidden-path boundaries are closed.
+> Fixed items are deleted; git carries their history.
 
 ## 1. Unfixed defects
 
 | Defect | Scope | Guard |
 | --- | --- | --- |
 | Same-level partial refreshes only the `getCommPopDir()` set | experimental `CommMode::Partial` only; 2D/3D same level; 2D magnitude depends on loop order; 3D untested; AMR forbidden | `tests/block/normal_comm_correctness` (reports by default) |
-| `MPI_ERR_TRUNCATE` after the `cazsAref2d` MPI output step | MPI + AMR + field exchange | none |
-| Runtime-refinement failures in `cazsAref2d` | example-owned, not communication | none |
 | Hidden-path boundaries: no count/level filter; non-MPI falls back to the serial plain path | hidden schedule | `tests/feature/hidden_comm`, `tests/feature/multiblock_local` |
 
 ## 2. Same-level partial communication
@@ -47,23 +45,19 @@ examples remain partial; `cazsblock2d`'s field path is unaffected. Rejected subs
 patching corners, patching only edges/faces, enlarging `D`. Cost of full (np=2, one node, median
 of 3–5): 2D 120²/10×10 +5.4%, 3D 48³/4×4×4 +37.3%.
 
-## 3. `cazsAref2d`: MPI truncate and runtime refinement
+## 3. Runtime AMR and CA flux exchange
 
-- **Truncate.** Two-rank MPI gets through the output step, but the field-level Aver/Intp
-  exchange (`BlockFieldManager::runCrossPlan`) reports `MPI_ERR_TRUNCATE`. All 20 block pairs
-  satisfy the send/recv count identity; the truncate comes from one link between the active
-  subsets and the posted requests under the `activeDepth` filter, not yet localized.
-- **16 threads, nondeterministic.** Failures are always after refinement: `UpdateDeltaFs()`
-  reports `deltaf > 1` or `Ceq > 1`, and two runs of the same binary take different branches.
-  `Apply_SimpleCapture` is an OpenMP loop over `BlockZS`; with `RefineCheckStep = 1e9` (dynamic
-  refinement off) 3/3 pass, so the main loop and initial cross-level communication are clean.
-- **≤8 threads, deterministic failure.** `DynamicBlockLatticeHelper2D::PopFieldInit()` indexes
-  the old block list with new block numbers (`getAllOldBasicBlock(iblock)`), giving
-  `AABB: min > max`; measured `n_old = 12`, `n_new = 22`. At 16 threads the two refinements
-  happen to have equal block counts and sidestep it.
+`examples/cazsAref2d` covers runtime refinement. A rebuild reads old fields in the old full-block
+frame and gathers remote old blocks before the swap (`BlockFieldManager::FieldDataTransfer`);
+`PopFieldInit` converts over the global old block set. Same-level CA `EXCESSC` crosses block
+faces by ghost-to-owner addition (`NormalScatterAddCommunicate`), clearing the consumed halo so
+repeated calls are no-ops (`tests/block/field_scatter`).
 
-The owner is `examples/cazsAref2d`, not the communication layer; the example therefore cannot
-serve as a gate for AMR communication.
+CA fields are physical values, so they need no population rescaling, but the active region
+(`Solid | Interface`) and one cell-block ring are kept at the level limit
+(`TagRefineLayer`, `HasInterfaceNearBlockBoundary`; `tests/block/geo_pipeline`). Cross-level CA
+fields, cross-level `EXCESSC` and a face-flux formulation remain out of scope;
+`CA.Apply_SimpleCapture()` is not level-filtered.
 
 ## 4. Hidden-path boundaries
 
@@ -88,6 +82,9 @@ serve as a gate for AMR communication.
 - Clamping is to the full block (including halo); a fine source slot landing in the fine halo is
   normal, not a defect.
 - Overlap is this block's real `getOverlap()`, never a level rule.
+- Field rebuilds use the old full-block frame and gather remote old blocks before the swap;
+  additive flux exchanges accumulate into owner base cells and clear the consumed halo.
+- Active CA cells (`Solid | Interface`) keep one cell-block ring at the level limit.
 - Same-level Dir links come from `flbgeo::BuildSameLevelLinks` with each block's real overlap, so
   their indices stay inside the block; `tests/block/comm_index` scans `DirRecvs/DirSends` too.
 - `flbcomm::checkCellIndex()` aborts on an out-of-bounds index; silently skipping it would hide
@@ -103,4 +100,5 @@ serve as a gate for AMR communication.
 
 Guards: `tests/block/comm_index`, `tests/block/amr_comm` (`intp-count`, `aver-count`),
 `tests/block/normal_comm_correctness` (`--strict` is the pass condition),
-`tests/feature/hidden_comm`, `tests/feature/multiblock_local` (non-MPI hidden vs plain).
+`tests/block/field_scatter`, `tests/block/geo_pipeline`, `tests/feature/hidden_comm`,
+`tests/feature/multiblock_local` (non-MPI hidden vs plain).

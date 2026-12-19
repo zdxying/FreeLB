@@ -223,15 +223,18 @@ void BlockZhuStefanescu2D<T, LatSet>::DistributeExcessC() {
         std::vector<int> dirs;
         dirs.reserve(LatSet::q);
         T sum = T(0);
-        for (unsigned int i = 0; i < LatSet::q; ++i) {
-          std::size_t idn = id + this->Delta_Index[i];
+        for (unsigned int dir = 0; dir < LatSet::q; ++dir) {
+          std::size_t idn = id + this->Delta_Index[dir];
           if (util::isFlag(this->template getField<STATE>().get(idn), CAType::Fluid)) {
-            dirs.push_back(i);
-            sum += latset::w<LatSet>(i);
+            dirs.push_back(dir);
+            sum += latset::w<LatSet>(dir);
           }
         }
+        if (dirs.size() == 0) {
+          this->template getField<PREEXCESSC<T>>().SetField(id, T{});
+          continue;
+        }
         T inv_sum = T(1) / sum;
-        if (dirs.size() == 0) continue;
         // distribute
         for (int dir : dirs) {
           std::size_t idn = id + this->Delta_Index[dir];

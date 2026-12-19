@@ -101,7 +101,9 @@ geometry is rejected when used (see Plan stamps).
 
 The basic-block pointer table is the same kind of derived state: `LoadBalancing` builds it at the
 call site, so every block replacement must be followed by it before `BlockGeometry3D` is
-constructed.
+constructed. A rebuild never assumes old blocks are local or in the new order: old fields are
+read in the old full-block frame (base plus overlap) and remote old blocks are gathered before
+the swap.
 
 **Voxel geometry** is an input to the flag field, sized by the domain rather than by the block
 decomposition:
@@ -140,6 +142,9 @@ per step, so an exchange allocates nothing and a rebuild must recreate both — 
 its request, or the reverse, is silent corruption. A plan also checks its links at build time
 (hash + world XOR, and the order key must be unique per peer), so a mismatch aborts instead of
 hanging; an equal key set is one packing order (`buildGroups`, `tests/block/plan_layout`).
+`BlockFieldManager` also has a ghost-to-owner additive exchange
+(`NormalScatterAddCommunicate`): it adds a block's halo into the neighbour's owned cell and
+clears the halo, so repeated calls are no-ops; `CA::EXCESSC` uses it (`tests/block/field_scatter`).
 
 **Plan stamps**: the generation a plan was built against lives on `flbcomm::CommPlan`, not on the
 manager, so one depth's build cannot vouch for another. It advances on block-set creation/rebuild

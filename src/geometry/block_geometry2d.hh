@@ -1443,27 +1443,35 @@ int BlockGeometryHelper2D<T>::whichRank(int blockid) {
 template <typename T>
 void BlockGeometryHelper2D<T>::TagRefineLayer(std::vector<std::uint8_t> &refine, bool &refined) {
   UpdateMaxLevel();
-  // refine one additional layer if has neighbor with lower level
-  // tag cells to be refined
-  for (std::uint8_t level = _MaxLevel; level > std::uint8_t(0); --level) {
-    for (int celly = 1; celly < CellsNy - 1; ++celly) {
-      for (int cellx = 1; cellx < CellsNx - 1; ++cellx) {
-        int cellid = celly * CellsNx + cellx;
-        if (static_cast<bool>(refine[cellid])) {
-          if (_BlockCells[cellid].getLevel() == level) {
-            for (int delta : Delta_Cellidx) {
-              int ncellid = cellid + delta;
-              if (_BlockCells[ncellid].getLevel() < level &&
-                  util::isFlag(static_cast<CellTagType>(_BlockCellTags[ncellid]), static_cast<CellTagType>(BlockCellTag::none))) {
-                _BlockCellTags[ncellid] = BlockCellTag::refine;
-                refined = true;
-              }
-            }
-          }
+  // Refine every active cell block up to the level limit and keep one ring of
+  // cell blocks around it at that level.  The old tag-only step could leave an
+  // active cell in a coarse block or the buffer one level short, putting the
+  // CA stencil next to a lower-level boundary.
+  std::vector<std::uint8_t> target(CellsN, std::uint8_t(0));
+  for (int celly = 0; celly < CellsNy; ++celly) {
+    for (int cellx = 0; cellx < CellsNx; ++cellx) {
+      const int cellid = celly * CellsNx + cellx;
+      if (!static_cast<bool>(refine[cellid])) continue;
+      for (int dy = -1; dy <= 1; ++dy) {
+        const int ny = celly + dy;
+        if (ny < 0 || ny >= CellsNy) continue;
+        for (int dx = -1; dx <= 1; ++dx) {
+          const int nx = cellx + dx;
+          if (nx < 0 || nx >= CellsNx) continue;
+          const int nid = ny * CellsNx + nx;
+          target[nid] = _LevelLimit;
         }
       }
     }
   }
+  for (int id = 0; id < CellsN; ++id) {
+    const std::uint8_t level = _BlockCells[id].getLevel();
+    if (level < target[id]) {
+      _BlockCells[id].refine(static_cast<std::uint8_t>(target[id] - level));
+      refined = true;
+    }
+  }
+  UpdateMaxLevel();
 }
 
 template <typename T>

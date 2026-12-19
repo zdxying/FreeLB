@@ -149,9 +149,9 @@ class BlockFieldManager {
   // blockstructure
   // obj of _BlockGeo should not be destroyed
   BlockGeometry<FloatType, Dim>& _BlockGeo;
-  // MPI tag range owned by this manager: the normal and all plans use
-  // _tagBase + 0/1.  Bases are allocated in construction order; see
-  // flbcomm::allocateFieldTagBase().
+  // MPI tag range owned by this manager: normal/all use _tagBase + 0/1,
+  // scatter-add uses _tagBase + FieldScatterSlot.  Bases are allocated in
+  // construction order; see flbcomm::allocateFieldTagBase().
   int _tagBase{};
 
 #ifdef MPI_ENABLED
@@ -170,6 +170,8 @@ class BlockFieldManager {
   std::vector<flbcomm::CommPlan<buffer_type>> _intpPlans;
   std::vector<flbcomm::CommPlan<buffer_type>> _allAverPlans;
   std::vector<flbcomm::CommPlan<buffer_type>> _allIntpPlans;
+  // Ghost-to-owner additive scatter plan (same-level links, reversed cells).
+  std::vector<flbcomm::CommPlan<buffer_type>> _scatterPlans;
   // The stamp lives on each plan (flbcomm::CommPlan::Generation); a manager-wide
   // value would be shared by every depth and exchange, so one build would
   // vouch for plans it left untouched.
@@ -179,8 +181,10 @@ class BlockFieldManager {
   }
   flbcomm::CommPlan<buffer_type>& planFor(bool all, std::size_t depth);
   flbcomm::CommPlan<buffer_type>& crossPlanFor(flbcomm::CrossMode mode, std::size_t depth);
+  flbcomm::CommPlan<buffer_type>& scatterPlanFor();
   void initFieldPlan(bool all, std::size_t depth);
   void initCrossPlan(flbcomm::CrossMode mode, std::size_t depth);
+  void initScatterPlan();
   void runFieldPlan(flbcomm::CommPlan<buffer_type>& plan, bool all);
   void runCrossPlan(flbcomm::CrossMode mode, std::size_t depth);
   const std::vector<DistributedComm>& crossComms(flbcomm::CrossMode mode,
@@ -199,6 +203,7 @@ class BlockFieldManager {
     _intpPlans.clear();
     _allAverPlans.clear();
     _allIntpPlans.clear();
+    _scatterPlans.clear();
     _normalPosted = false;
     _allPosted = false;
   }
@@ -392,6 +397,11 @@ class BlockFieldManager {
   void AverCommunicate();
   void IntpCommunicate();
   void Communicate();
+
+  // Ghost-to-owner additive scatter: each block's halo cells are added into
+  // the owner cell in the neighbouring block, and the halo is cleared so a
+  // repeated call is a no-op.  Used for per-step fluxes such as CA::EXCESSC.
+  void NormalScatterAddCommunicate();
 
   void NormalCommunicate(std::int64_t count);
   void AverCommunicate(std::int64_t count);

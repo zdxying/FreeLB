@@ -61,6 +61,54 @@ void checkBlockReader() {
   geoWriter3d.WriteBinary();
 }
 
+void checkRefineBuffer() {
+  constexpr int N = 80;
+  constexpr T CellLen = T(1);
+  AABB<T, 2> cavity(Vector<T, 2>{}, Vector<T, 2>{T(N * CellLen), T(N * CellLen)});
+  BlockGeometryHelper2D<T> helper(N, N, cavity, CellLen, 10);
+  const int nx = helper.getCellsNx();
+  const int ny = helper.getCellsNy();
+  std::vector<std::uint8_t> active(static_cast<std::size_t>(nx * ny), 0);
+  const int cx = nx / 2;
+  const int cy = ny / 2;
+  active[static_cast<std::size_t>(cy * nx + cx)] = 1;
+
+  bool refined = false;
+  helper.TagRefineLayer(active, refined);
+  CHECK(refined);
+  const std::uint8_t limit = helper.getLevelLimit();
+  for (int j = 0; j < ny; ++j) {
+    for (int i = 0; i < nx; ++i) {
+      const bool inRing =
+        std::abs(i - cx) <= 1 && std::abs(j - cy) <= 1;
+      CHECK_EQ(helper.getBlockCell(j * nx + i).getLevel(),
+               inRing ? limit : std::uint8_t(0));
+    }
+  }
+
+  // A second call on an unchanged active set is a no-op.
+  bool again = false;
+  helper.TagRefineLayer(active, again);
+  CHECK(!again);
+
+  // The level transition outside the ring must not jump by more than one.
+  helper.CheckRefine();
+  for (int j = 0; j < ny; ++j) {
+    for (int i = 0; i < nx; ++i) {
+      const int l0 = helper.getBlockCell(j * nx + i).getLevel();
+      const int di[4] = {1, -1, 0, 0};
+      const int dj[4] = {0, 0, 1, -1};
+      for (int d = 0; d < 4; ++d) {
+        const int ii = i + di[d];
+        const int jj = j + dj[d];
+        if (ii < 0 || ii >= nx || jj < 0 || jj >= ny) continue;
+        const int l1 = helper.getBlockCell(jj * nx + ii).getLevel();
+        CHECK(std::abs(l0 - l1) <= 1);
+      }
+    }
+  }
+}
+
 void checkAdaptiveDecomposition() {
   constexpr int Ni = 60;
   constexpr int Nj = 60;
@@ -96,6 +144,7 @@ void checkAdaptiveDecomposition() {
 
 int main() {
   checkBlockReader();
+  checkRefineBuffer();
   checkAdaptiveDecomposition();
   return flbtest::summary("block/geo_pipeline");
 }

@@ -77,9 +77,9 @@ inline constexpr int crossTag(CrossMode mode) {
 // flight while a lattice exchange is pending (the hidden step), and MPI matches
 // on (communicator, source, tag).
 inline constexpr int FieldTagBase = 1 << 14;
-// Each field manager reserves six slots (normal, all, aver, intp, all-aver,
-// all-intp).  The bases are handed out in construction order.
-inline constexpr int FieldTagStride = 6;
+// Each field manager reserves seven slots (normal, all, aver, intp, all-aver,
+// all-intp, scatter-add).  The bases are handed out in construction order.
+inline constexpr int FieldTagStride = 7;
 inline constexpr int FieldTagSpace = 1 << 12;
 
 inline constexpr int fieldTagSlot(CrossMode mode) {
@@ -88,6 +88,8 @@ inline constexpr int fieldTagSlot(CrossMode mode) {
          : mode == CrossMode::AllAver ? 4
                                       : 5;
 }
+// Ghost-to-owner scatter-add (see BlockFieldManager::NormalScatterAddCommunicate).
+inline constexpr int FieldScatterSlot = 6;
 
 inline int allocateFieldTagBase() {
   static int next = FieldTagBase;
