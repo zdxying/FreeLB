@@ -25,12 +25,11 @@
 //
 // NOTE: the legacy PopLattice path is not usable through this umbrella --
 // data_struct/lattice.h(hh) (PopLattice/RhoLattice, method definitions),
-// lbm/buoyancy.h, lbm/legacy_collision.h (legacy::BGK) and the PopLattice-path
-// CA::ZhuStefanescu* in ca/zhu_stefanescu*_legacy.h(hh) are NOT wrapped;
-// include them directly if you need them (examples/legacy/*).
+// lbm/buoyancy.h, lbm/legacy_collision.h (legacy::BGK) and the 3D PopLattice
+// path CA::ZhuStefanescu3D in ca/zhu_stefanescu3d_legacy.h(hh) are NOT wrapped;
+// include them directly if you need them (examples/legacy/cazs3d).
 // The active BlockLattice-path CA declarations (ca/zhu_stefanescu2d.h,
-// wrapped by freelb.hh) no longer pull in data_struct/lattice.h.  The legacy
-// path is pending removal together with examples/legacy.
+// wrapped by freelb.hh) no longer pull in data_struct/lattice.h.
 
 // timer
 #include "utils/timer.h"

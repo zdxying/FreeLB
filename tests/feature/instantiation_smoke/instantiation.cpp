@@ -21,8 +21,7 @@
 // Covered here:
 //   * collision::MRT_Feq_RhoU (MRT path -- zero coverage in examples/)
 //   * equilibrium::SecondOrder, moment::rhoU, force::ForcePop (via MRT)
-//   * CA::ZhuStefanescu3D full member instantiation (legacy/cazs3d covers its
-//     used subset; this covers the rest)
+//   * CA::BlockZhuStefanescu2D full member instantiation (active Block path)
 //   * bounce-back / periodic boundary UpdateRho (moment::Rho)
 // Covered by examples/ (dambreak2d/dambreak3d): free-surface schemes.
 // The MPI dynamic-refinement path in data_struct/block_lattice.hh is forced by

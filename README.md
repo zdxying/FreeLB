@@ -152,7 +152,7 @@ carries the unrefreshed slots around the ring. `NormalFullCommunicate()` is the 
 `Communicate()`/`Communicate(count)` use the full exchange, and partial is explicit-only
 experimental with lazy direction tables. 3-D has no consistency evidence and AMR is not supported.
 Main examples use `Full`/`All` (`cazsAref2d`: `AllCommunicate`, `openboundary2d`: `FullCommunicate`,
-`cavity2d`/`cavity3d` default to `CommMode::Full`); legacy `cavblock*mpi` examples remain partial.
+`cavity2d`/`cavity3d` default to `CommMode::Full`); legacy `cavblock3dmpi` example remains partial.
 
 ## Benchmark
 
