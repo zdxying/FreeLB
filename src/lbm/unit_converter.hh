@@ -20,7 +20,6 @@
 
 #pragma once
 
-#include "io/basic_writer.h"  // Printer
 #include "lbm/unit_converter.h"
 
 template <typename T>
@@ -175,7 +174,7 @@ template <typename T>
 void UnitConvManager<T>::Check_and_Print() {
   MPI_RANK(0)
   int check_status = 0;
-  Printer::Print_Banner("Convert Log");
+  std::cout << "\n----------------Convert Log----------------" << std::endl;
 
   BaseConv->check(check_status);
   if (TempConv != nullptr) {
