@@ -152,7 +152,9 @@ int main(int argc, char* argv[]) {
   // end method 1
 
   // method 2: use geohelper for complex geometry, [mpi]
-  BlockGeometryHelper2D<T> GeoHelper(Ni, Nj, cavity, Cell_Len, BlockCellLen, 2);
+  // llimit = 2, overlap = 2: free-surface neighbour-of-neighbour reads need
+  // two ghost layers (the 6th helper argument is llimit, not overlap).
+  BlockGeometryHelper2D<T> GeoHelper(Ni, Nj, cavity, Cell_Len, BlockCellLen, 2, 2);
   GeoHelper.CreateBlocks();
   GeoHelper.AdaptiveOptimization(mpi().getSize());
   GeoHelper.LoadBalancing(mpi().getSize());

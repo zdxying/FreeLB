@@ -56,14 +56,24 @@ struct FreeSurfaceHelper {
     latman.template getField<STATE>().forEach([&](auto& field, std::size_t id) {
       const auto& block = field.getBlock();
       if (util::isFlag(field.get(id), FSType::Fluid)) {
+        const Vector<int, LatSet::d> loc = block.getLoc(id);
+        const Vector<int, LatSet::d>& mesh = block.getMesh();
         for (unsigned int i = 1; i < LatSet::q; ++i) {
-          std::size_t idn = id + latset::c<LatSet>(i) * block.getProjection();
-          Vector<T, LatSet::d> loc_t = block.getLoc_t(idn);
-          if (block.IsInside(loc_t)) {
-            if (util::isFlag(field.get(idn), FSType::Gas)) {
-              util::removeFlag(FSType::Gas, util::underlyingRef(field.get(idn)));
-              util::addFlag(FSType::Interface, util::underlyingRef(field.get(idn)));
+          const auto ci = latset::c<LatSet>(i);
+          Vector<int, LatSet::d> nloc = loc;
+          bool inside = true;
+          for (unsigned int a = 0; a < LatSet::d; ++a) {
+            nloc[a] += ci[a];
+            if (nloc[a] < 0 || nloc[a] >= mesh[a]) {
+              inside = false;
+              break;
             }
+          }
+          if (!inside) continue;
+          const std::size_t idn = block.getIndex(nloc);
+          if (util::isFlag(field.get(idn), FSType::Gas)) {
+            util::removeFlag(FSType::Gas, util::underlyingRef(field.get(idn)));
+            util::addFlag(FSType::Interface, util::underlyingRef(field.get(idn)));
           }
         }
       }
@@ -673,14 +683,24 @@ struct FreeSurfaceHelper {
     latman.template getField<STATE>().forEach([&](auto& field, std::size_t id) {
       const auto& block = field.getBlock();
       if (util::isFlag(field.get(id), FSType::Fluid)) {
+        const Vector<int, LatSet::d> loc = block.getLoc(id);
+        const Vector<int, LatSet::d>& mesh = block.getMesh();
         for (unsigned int i = 1; i < LatSet::q; ++i) {
-          std::size_t idn = id + latset::c<LatSet>(i) * block.getProjection();
-          Vector<T, LatSet::d> loc_t = block.getLoc_t(idn);
-          if (block.IsInside(loc_t)) {
-            if (util::isFlag(field.get(idn), FSType::Gas)) {
-              util::removeFlag(FSType::Gas, util::underlyingRef(field.get(idn)));
-              util::addFlag(FSType::Interface, util::underlyingRef(field.get(idn)));
+          const auto ci = latset::c<LatSet>(i);
+          Vector<int, LatSet::d> nloc = loc;
+          bool inside = true;
+          for (unsigned int a = 0; a < LatSet::d; ++a) {
+            nloc[a] += ci[a];
+            if (nloc[a] < 0 || nloc[a] >= mesh[a]) {
+              inside = false;
+              break;
             }
+          }
+          if (!inside) continue;
+          const std::size_t idn = block.getIndex(nloc);
+          if (util::isFlag(field.get(idn), FSType::Gas)) {
+            util::removeFlag(FSType::Gas, util::underlyingRef(field.get(idn)));
+            util::addFlag(FSType::Interface, util::underlyingRef(field.get(idn)));
           }
         }
       }

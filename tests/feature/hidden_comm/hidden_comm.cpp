@@ -91,10 +91,10 @@ struct Sim {
   BaseConverter<T> Conv;
   BlockLatticeManager<T, LatSet, FIELDS>* Lattice;
 
-  Sim(int Ni, int Nj, int bx, int by)
+  Sim(int Ni, int Nj, int bx, int by, int overlap = 1)
       : cavity(Vector<T, 2>{}, Vector<T, 2>{T(Ni), T(Nj)}),
         toplid(T(1), T((Nj - 1)), T(Ni - 1), T(Nj)),
-        GeoHelper(Ni, Nj, cavity, T(1), 20),
+        GeoHelper(Ni, Nj, cavity, T(1), 20, 2, overlap),
         Geo(nullptr),
         FlagFM(nullptr),
         VelFM(nullptr),
@@ -253,11 +253,12 @@ struct Sim {
 // Spawn `count` copies of this binary in "write" mode.  system("mpirun ...")
 // cannot be used from inside an MPI process; MPI_Comm_spawn is the standard
 // nesting mechanism and gives the children a normal MPI_COMM_WORLD.
-static void spawnWriters(int count, const std::string& mode) {
+static void spawnWriters(int count, const std::string& mode, int overlap = 1) {
   char* cmd = (char*)"./hidden_comm.exe";
   // MPI_Comm_spawn expects a NULL-terminated argv (like execv), otherwise it
   // reads past the end -- which segfaults intermittently under mpirun.
-  char* argv[] = {(char*)"write", (char*)mode.c_str(), nullptr};
+  std::string ov = std::to_string(overlap);
+  char* argv[] = {(char*)"write", (char*)mode.c_str(), (char*)ov.c_str(), nullptr};
   MPI_Comm inter;
   std::vector<int> errcodes(static_cast<std::size_t>(count), 0);
   const int rc = MPI_Comm_spawn(cmd, argv, count, MPI_INFO_NULL, 0, MPI_COMM_SELF,
@@ -292,9 +293,12 @@ int main(int argc, char** argv) {
   // ---- child: run the hidden scheme with THIS rank's blocks ----
   if (modeArg == "write") {
     const Mode m = parseMode(argc > 2 ? argv[2] : "partial");
-    Sim sim(60, 60, 2, 2);
+    const int overlap = argc > 3 ? std::atoi(argv[3]) : 1;
+    Sim sim(60, 60, 2, 2, overlap);
     for (int i = 0; i < kSteps; ++i) sim.step(m, true);
-    sim.dump(m, "hidden_child_" + std::string(modeName(m)) + "_" +
+    const std::string ovSuffix =
+      overlap > 1 ? "_ov" + std::to_string(overlap) : "";
+    sim.dump(m, "hidden_child_" + std::string(modeName(m)) + ovSuffix + "_" +
                   std::to_string(mpi().getRank()) + ".txt");
     MPI_Comm parent = MPI_COMM_NULL;
     MPI_Comm_get_parent(&parent);
@@ -365,6 +369,53 @@ int main(int argc, char** argv) {
           }
         CHECK(matched);  // every child block must be one of the local ones
       }
+    }
+  }
+
+  // All with overlap=2: the All send list includes more than the one-cell
+  // ring collided in phase 1, so hidden must stay equivalent to plain on one
+  // rank and across ranks.
+  {
+    const Mode m = Mode::All;
+    Rows hidden;
+    {
+      Sim hid(60, 60, 2, 2, 2);
+      Sim pln(60, 60, 2, 2, 2);
+      for (int i = 0; i < kSteps; ++i) {
+        hid.step(m, true);
+        pln.step(m, false);
+      }
+      hid.dump(m, "hidden_All_ov2_1rank.txt");
+      pln.dump(m, "plain_All_ov2_1rank.txt");
+      hidden = load("hidden_All_ov2_1rank.txt");
+      const Rows plain = load("plain_All_ov2_1rank.txt");
+      CHECK(hidden.size() == plain.size());
+      CHECK(hidden.size() == std::size_t(4));
+      for (std::size_t i = 0; i < hidden.size(); ++i) {
+        CHECK(hidden[i][0] == plain[i][0]);
+        CHECK(hidden[i][1] == plain[i][1]);
+        CHECK(hidden[i][2] == plain[i][2]);
+        CHECK(hidden[i][3] == plain[i][3]);
+      }
+    }
+    spawnWriters(2, "all", 2);
+    Rows child;
+    for (int r = 0; r < 4; ++r) {
+      const Rows rows =
+        load("hidden_child_all_ov2_" + std::to_string(r) + ".txt");
+      if (!rows.empty()) child.insert(child.end(), rows.begin(), rows.end());
+    }
+    CHECK(child.size() == std::size_t(4));
+    for (const auto& c : child) {
+      bool matched = false;
+      for (const auto& h : hidden)
+        if (h[0] == c[0]) {
+          CHECK(h[1] == c[1]);
+          CHECK(h[2] == c[2]);
+          CHECK(h[3] == c[3]);
+          matched = true;
+        }
+      CHECK(matched);
     }
   }
 

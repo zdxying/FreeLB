@@ -1507,6 +1507,25 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
     }
     ensurePartialDirections();
   }
+  // All + overlap > 1 sends more than the one-cell ring collided in phase 1.
+  // Packing remote sends before phase 2 would ship pre-collision outer layers
+  // while same-rank links copy after phase 2.  Fall back to the serialized
+  // plain path for that unsupported combination.
+  if constexpr (Mode == flbcomm::CommMode::All) {
+    bool multiLayerOverlap = false;
+    for (const auto& blocklat : BlockLats) {
+      if (blocklat.getOverlap() > 1) {
+        multiLayerOverlap = true;
+        break;
+      }
+    }
+    if (multiLayerOverlap) {
+      ApplyCellDynamics<CELLDYNAMICS, FieldType>(BFM);
+      normalCommunicateOverlapped<Mode>(
+        static_cast<std::size_t>(this->getMaxLevel()));
+      return;
+    }
+  }
   // Pick the plan that matches the requested exchange.  The three plans differ
   // only in the cell lists and message sizes; the schedule below is the same.
   // The hidden step is never level-filtered, so it always uses the deepest

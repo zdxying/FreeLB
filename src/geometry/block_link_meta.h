@@ -83,14 +83,58 @@ std::vector<SameLevelLink> BuildSameLevelLinks(const BasicBlock<T, D>& selfBase,
   selfExt.getCellIdx(selfExt1, nbrBase, recv);
   nbrExt.getCellIdx(nbrBase, selfExt1, peerSend);
 
+  // The first halo layer lives one cell inside selfExt when selfOverlap > 1.
+  // Classify it against selfExt1 (its own box), not against selfExt's outer
+  // boundary, otherwise whichCorner/whichEdge/whichFace return -1 and no
+  // corner/edge split or Direction is produced.
+  const int ext1Shift = selfOverlap - 1;
+  const auto ext1Loc = [&](std::size_t id) {
+    Vector<int, D> loc = selfExt.getLoc(id);
+    for (unsigned int a = 0; a < D; ++a) loc[a] -= ext1Shift;
+    return loc;
+  };
+
   std::vector<std::size_t> cornerRecv;
   std::vector<std::size_t> cornerSend;
-  selfExt.ExcludeCornerIdx(recv, peerSend, cornerRecv, cornerSend);
+  {
+    std::vector<std::size_t> faceRecv;
+    std::vector<std::size_t> faceSend;
+    faceRecv.reserve(recv.size());
+    faceSend.reserve(peerSend.size());
+    for (std::size_t i = 0; i < recv.size(); ++i) {
+      if (selfExt1.whichCorner(ext1Loc(recv[i])) != -1) {
+        cornerRecv.push_back(recv[i]);
+        cornerSend.push_back(peerSend[i]);
+      } else {
+        faceRecv.push_back(recv[i]);
+        faceSend.push_back(peerSend[i]);
+      }
+    }
+    recv.swap(faceRecv);
+    peerSend.swap(faceSend);
+  }
 
   std::vector<std::vector<std::size_t>> edgeRecv;
   std::vector<std::vector<std::size_t>> edgeSend;
   if constexpr (D == 3) {
-    selfExt.ExcludeEdgeIdx(recv, peerSend, edgeRecv, edgeSend);
+    edgeRecv.resize(12);
+    edgeSend.resize(12);
+    std::vector<std::size_t> faceRecv;
+    std::vector<std::size_t> faceSend;
+    faceRecv.reserve(recv.size());
+    faceSend.reserve(peerSend.size());
+    for (std::size_t i = 0; i < recv.size(); ++i) {
+      const int edge = selfExt1.whichEdge(ext1Loc(recv[i]));
+      if (edge != -1) {
+        edgeRecv[edge].push_back(recv[i]);
+        edgeSend[edge].push_back(peerSend[i]);
+      } else {
+        faceRecv.push_back(recv[i]);
+        faceSend.push_back(peerSend[i]);
+      }
+    }
+    recv.swap(faceRecv);
+    peerSend.swap(faceSend);
   }
 
   const int receiver = selfBase.getBlockId();
@@ -102,9 +146,9 @@ std::vector<SameLevelLink> BuildSameLevelLinks(const BasicBlock<T, D>& selfBase,
     link.Index = 0;
     link.Order = linkOrder(receiver, sender, link.Kind, link.Index);
     if constexpr (D == 2) {
-      link.Direction = getEdgeNbrDirection<2>(selfExt.whichEdge(recv[0]));
+      link.Direction = getEdgeNbrDirection<2>(selfExt1.whichEdge(ext1Loc(recv[0])));
     } else {
-      link.Direction = getFaceNbrDirection(selfExt.whichFace(recv[0]));
+      link.Direction = getFaceNbrDirection(selfExt1.whichFace(ext1Loc(recv[0])));
     }
     link.Recv = std::move(recv);
     link.PeerSend = std::move(peerSend);
@@ -112,7 +156,7 @@ std::vector<SameLevelLink> BuildSameLevelLinks(const BasicBlock<T, D>& selfBase,
   }
 
   for (std::size_t i = 0; i < cornerRecv.size(); ++i) {
-    const int corner = selfExt.whichCorner(cornerRecv[i]);
+    const int corner = selfExt1.whichCorner(ext1Loc(cornerRecv[i]));
     SameLevelLink link;
     link.Kind = LinkKind::Corner;
     link.Index = static_cast<std::uint16_t>(corner);
@@ -130,7 +174,7 @@ std::vector<SameLevelLink> BuildSameLevelLinks(const BasicBlock<T, D>& selfBase,
       link.Kind = LinkKind::Edge;
       link.Index = static_cast<std::uint16_t>(edge);
       link.Order = linkOrder(receiver, sender, link.Kind, link.Index);
-      link.Direction = getEdgeNbrDirection<3>(selfExt.whichEdge(edgeRecv[edge][0]));
+      link.Direction = getEdgeNbrDirection<3>(selfExt1.whichEdge(ext1Loc(edgeRecv[edge][0])));
       link.Recv = std::move(edgeRecv[edge]);
       link.PeerSend = std::move(edgeSend[edge]);
       links.push_back(std::move(link));

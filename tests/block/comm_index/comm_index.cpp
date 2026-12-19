@@ -178,15 +178,34 @@ static void report(const char* name, const Verdict& v, const MpiVerdict& m) {
 // ---------------------------------------------------------------------------
 // 2D configurations
 // ---------------------------------------------------------------------------
+template <typename GEO>
+static long countNoneDirections(const GEO& geo) {
+  long bad = 0;
+  for (const auto& b : geo.getBlocks()) {
+    for (const auto& c : b.getCommunicator().Comm.Comms)
+      if (c.Direction == NONE) ++bad;
+#ifdef MPI_ENABLED
+    for (const auto& c : b.getCommunicator().DirRecvs)
+      if (c.Direction == NONE) ++bad;
+    for (const auto& c : b.getCommunicator().DirSends)
+      if (c.Direction == NONE) ++bad;
+#endif
+  }
+  return bad;
+}
+
 template <typename RefineFn>
-static void run2D(const char* name, int ni, int nj, int blockLen, RefineFn&& refine) {
+static void run2D(const char* name, int ni, int nj, int blockLen, RefineFn&& refine,
+                  int overlap = 1, int bx = 0, int by = 0) {
   AABB<T, 2> domain(Vector<T, 2>{T(0), T(0)}, Vector<T, 2>{T(ni), T(nj)});
-  BlockGeometryHelper2D<T> helper(ni, nj, domain, T(1), blockLen);
+  BlockGeometryHelper2D<T> helper(ni, nj, domain, T(1), blockLen, 2, overlap);
   helper.forEachBlockCell([&](BasicBlock<T, 2>& b) { refine(b); });
   helper.CheckRefine();
-  helper.CreateBlocks();
+  if (bx > 0) helper.CreateBlocks(bx, by);
+  else helper.CreateBlocks();
   helper.LoadBalancing(mpi().getSize());
   BlockGeometry2D<T> geo(helper);
+  CHECK_EQ(countNoneDirections(geo), 0L);
 
   Verdict v;
   const std::size_t kSrc = flbcomm::AverSrcNum(2);
@@ -212,14 +231,17 @@ static void run2D(const char* name, int ni, int nj, int blockLen, RefineFn&& ref
 }
 
 template <typename RefineFn>
-static void run3D(const char* name, int n, int blockLen, RefineFn&& refine) {
+static void run3D(const char* name, int n, int blockLen, RefineFn&& refine,
+                  int overlap = 1, int bx = 0, int by = 0, int bz = 0) {
   AABB<T, 3> domain(Vector<T, 3>{T(0), T(0), T(0)}, Vector<T, 3>{T(n), T(n), T(n)});
-  BlockGeometryHelper3D<T> helper(n, n, n, domain, T(1), blockLen);
+  BlockGeometryHelper3D<T> helper(n, n, n, domain, T(1), blockLen, overlap);
   helper.forEachBlockCell([&](BasicBlock<T, 3>& b) { refine(b); });
   helper.CheckRefine();
-  helper.CreateBlocks();
+  if (bx > 0) helper.CreateBlocks(bx, by, bz);
+  else helper.CreateBlocks();
   helper.LoadBalancing(mpi().getSize());
   BlockGeometry3D<T> geo(helper);
+  CHECK_EQ(countNoneDirections(geo), 0L);
 
   Verdict v;
   const std::size_t kSrc = flbcomm::AverSrcNum(3);
@@ -249,6 +271,7 @@ int main(int argc, char* argv[]) {
 
   // --- 2D: no refinement, so no cross-level list exists at all --------------
   run2D("2D uniform", 64, 64, 16, [](BasicBlock<T, 2>&) {});
+  run2D("2D uniform overlap=2", 64, 64, 16, [](BasicBlock<T, 2>&) {}, 2, 4, 4);
 
   // --- 2D: refined island, inset (the transition ring is generated) --------
   {
@@ -314,6 +337,8 @@ int main(int argc, char* argv[]) {
       if (isOverlapped(b, in)) b.refine(2);
     });
   }
+
+  run3D("3D uniform overlap=2", 64, 16, [](BasicBlock<T, 3>&) {}, 2, 2, 2, 2);
 
   // The run must actually exercise all three list families; otherwise a test
   // that silently stopped building them would still pass.
