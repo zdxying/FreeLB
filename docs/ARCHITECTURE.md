@@ -1,6 +1,6 @@
 # FreeLB architecture and module map
 
-Status: current (factual; no implementation phase) | Updated: 2026-12-17 | Target: let a change find its place before any code is written
+Status: current (factual; no implementation phase) | Updated: 2026-12-19 | Target: let a change find its place before any code is written
 
 > This file records the present: where things are, which way dependencies point, how data is
 > organised. It records no open work; a defect or todo belongs to the topic that owns it.
@@ -129,14 +129,17 @@ void/unmatched cells do no POP traffic). The policy is a template parameter, nev
 branch.
 
 **Communication plans** belong to the managers and are built per `(CommMode, depth)`:
-`Partial` (Dir, same level), `Full`, `All`, each split by refinement depth. The population plans
-live in `BlockLatticeManager`; `BlockFieldManager` keeps a second stack for scalar/vector fields
-with its own tag range. A plan owns its buffers **and** its persistent requests: both are created
-together (`MPI_Send_init`/`MPI_Recv_init`) and only started per step, so an exchange allocates
-nothing and a rebuild must recreate both — a buffer outliving its request, or the reverse, is
-silent corruption. A plan also checks its links at build time (hash + world XOR, and the order
-key must be unique per peer), so a mismatch aborts instead of hanging; an equal key set is one
-packing order (`buildGroups`, `tests/block/plan_layout`).
+`Partial` (experimental, dir-filtered, same level), `Full`, `All`, each split by refinement
+depth. `Full`/`All` are the supported ghost contract; `Communicate()` uses the full exchange, and
+Partial's direction tables (`flbexperimental::getCommPopDir()`) are built lazily only when
+requested. Full/Partial refresh the first halo layer, All every overlap layer; field exchanges
+copy whole values. The population plans live in `BlockLatticeManager`; `BlockFieldManager` keeps
+a second stack for scalar/vector fields with its own tag range. A plan owns its buffers **and** its
+persistent requests: both are created together (`MPI_Send_init`/`MPI_Recv_init`) and only started
+per step, so an exchange allocates nothing and a rebuild must recreate both — a buffer outliving
+its request, or the reverse, is silent corruption. A plan also checks its links at build time
+(hash + world XOR, and the order key must be unique per peer), so a mismatch aborts instead of
+hanging; an equal key set is one packing order (`buildGroups`, `tests/block/plan_layout`).
 
 **Plan stamps**: the generation a plan was built against lives on `flbcomm::CommPlan`, not on the
 manager, so one depth's build cannot vouch for another. It advances on block-set creation/rebuild
@@ -157,6 +160,7 @@ before packing and sending, and pack/unpack run per group under OpenMP with ever
 outside the parallel region. Under the default `CommMode::Full` the hidden step's interior
 collision omits the neighbour-supplied receive cells, because the full copy/unpack rewrites every
 population of those cells before the next `Stream`; `Partial` and `All` keep the full cell set.
+The voxel path ignores the skip, and hidden `All` with a block overlap > 1 uses the plain path.
 
 **Tags**: seven constant slots (`DirTag/FullTag/AllTag/AverTag/IntpTag/AllAverTag/AllIntpTag` in
 `parallel/comm_plan.h`) plus a per-field-manager base above `FieldTagBase = 1 << 14`. Order
@@ -241,7 +245,7 @@ Three things are separate:
   a non-blocking exchange, so the MPI latency hides behind the interior collision;
   `BlockLatticeManager::ApplyCellDynamicsWithHiddenComm`) runs after `Stream()` in `cavity2d`;
   `couette2d` runs `ApplyCellDynamics`/`Stream`/`NormalFullCommunicate`. They are not
-  interchangeable: the partial-copy path depends on loop order.
+  interchangeable: the experimental partial path depends on loop order.
 
 A `BoundaryPipeline` may assemble boundary descriptors and phase callbacks
 (`examples/couette3d`); `validate()` runs once at setup, and callbacks call the existing

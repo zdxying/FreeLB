@@ -146,14 +146,13 @@ every depth whenever blocks or fields are rebuilt, own their buffers and persist
 and check their links at build time (hash across ranks plus a unique order key per peer), so a
 mismatch aborts instead of hanging.
 
-**Known defect: partial exchange.** `NormalCommunicate()` refreshes only the populations selected
-by `getCommPopDir()`; no proper subset is closed under collision, and `Stream()` carries the
-unrefreshed slots around the ring. `NormalFullCommunicate()` is the correct reference. In
-measured 2-D same-level runs with `Collide → Stream → Communicate`, partial is bit-identical on
-block interfaces; with the repository's `Stream → Collide → Communicate` order it diverges within
-a few steps. 3-D has no consistency evidence and AMR is not supported. `cazsAref2d` and
-`openboundary2d` use partial; `cavity2d`/`cavity3d` default to `CommMode::Full`; `couette2d` and
-`cavref2d` use full.
+**Experimental partial exchange.** `NormalCommunicate()` refreshes only the populations selected
+by `flbexperimental::getCommPopDir()`; no proper subset is closed under collision, and `Stream()`
+carries the unrefreshed slots around the ring. `NormalFullCommunicate()` is the reference;
+`Communicate()`/`Communicate(count)` use the full exchange, and partial is explicit-only
+experimental with lazy direction tables. 3-D has no consistency evidence and AMR is not supported.
+Main examples use `Full`/`All` (`cazsAref2d`: `AllCommunicate`, `openboundary2d`: `FullCommunicate`,
+`cavity2d`/`cavity3d` default to `CommMode::Full`); legacy `cavblock*mpi` examples remain partial.
 
 ## Benchmark
 

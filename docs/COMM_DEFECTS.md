@@ -1,6 +1,6 @@
 # Communication defects and open boundaries
 
-Status: same-level partial refresh, `cazsAref2d` MPI/refinement and hidden-path gaps are unfixed | Updated: 2026-12-19 | Target: keep only unfixed defects and the invariants that prevent regressions
+Status: experimental partial refresh, `cazsAref2d` MPI/refinement and hidden-path gaps are unfixed | Updated: 2026-12-19 | Target: keep only unfixed defects and the invariants that prevent regressions
 
 > Exit condition: the partial path is fixed or deleted, and `examples/cazsAref2d` is either fixed
 > or retired as a gate. Fixed items are deleted; git carries their history.
@@ -9,7 +9,7 @@ Status: same-level partial refresh, `cazsAref2d` MPI/refinement and hidden-path 
 
 | Defect | Scope | Guard |
 | --- | --- | --- |
-| Same-level partial refreshes only the `getCommPopDir()` set | 2D/3D same level; 2D magnitude depends on loop order; 3D untested; AMR forbidden | `tests/block/normal_comm_correctness` (reports by default) |
+| Same-level partial refreshes only the `getCommPopDir()` set | experimental `CommMode::Partial` only; 2D/3D same level; 2D magnitude depends on loop order; 3D untested; AMR forbidden | `tests/block/normal_comm_correctness` (reports by default) |
 | `MPI_ERR_TRUNCATE` after the `cazsAref2d` MPI output step | MPI + AMR + field exchange | none |
 | Runtime-refinement failures in `cazsAref2d` | example-owned, not communication | none |
 | Hidden-path boundaries: no count/level filter; non-MPI falls back to the serial plain path | hidden schedule | `tests/feature/hidden_comm`, `tests/feature/multiblock_local` |
@@ -17,8 +17,10 @@ Status: same-level partial refresh, `cazsAref2d` MPI/refinement and hidden-path 
 ## 2. Same-level partial communication
 
 `NormalCommunicate()` (`block_lattice.hh`) refreshes, for every halo cell, only the direction set
-`D` from `getCommPopDir()`. `NormalFullCommunicate()` refreshes all `q`. They differ only in the
-unrefreshed slots `D̄`. The defect reproduces at np=1 in 2D and 3D.
+`D` from `flbexperimental::getCommPopDir()`. `NormalFullCommunicate()` refreshes all `q`. They
+differ only in the unrefreshed slots `D̄`. The defect reproduces at np=1 in 2D and 3D. The path is
+explicit-only experimental: `Communicate()` uses the full exchange, and direction tables are
+materialized lazily only when Partial is used.
 
 **Why only the full set closes.** `D` is the deduplicated union of `c(i)[axis] > 0` per axis: D2Q9
 face 3 / corner 5, D3Q19 face 5 / edge 9 / corner 12. `opp(D) != D`, while a pure bounce-back
@@ -39,8 +41,9 @@ subset closes. Bit-identical equality therefore requires that every operation re
   hidden overlap window;
 - 3D has no bit-identical evidence; AMR is forbidden.
 
-Affected: `cazsAref2d` and `openboundary2d`. `cavity2d`/`cavity3d` default to `CommMode::Full`;
-`couette2d`/`cavref2d` use full; `cazsblock2d`'s field path is unaffected. Rejected subsets:
+Main examples use `Full`/`All`: `cazsAref2d` uses `AllCommunicate`, `openboundary2d` uses
+`FullCommunicate`, `cavity2d`/`cavity3d` default to `CommMode::Full`; legacy `cavblock*mpi`
+examples remain partial; `cazsblock2d`'s field path is unaffected. Rejected subsets:
 patching corners, patching only edges/faces, enlarging `D`. Cost of full (np=2, one node, median
 of 3–5): 2D 120²/10×10 +5.4%, 3D 48³/4×4×4 +37.3%.
 
@@ -95,6 +98,8 @@ serve as a gate for AMR communication.
   as a ghost read.
 - Level filtering has one predicate (`flbcomm::isActive` over `activeDepth`); plan selection and
   per-block local work share it.
+- Free-surface neighbour-of-neighbour reads require overlap ≥ 2 and the `All` exchange
+  (`dambreak2d`/`dambreak3d` construct overlap 2).
 
 Guards: `tests/block/comm_index`, `tests/block/amr_comm` (`intp-count`, `aver-count`),
 `tests/block/normal_comm_correctness` (`--strict` is the pass condition),

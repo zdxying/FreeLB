@@ -1,6 +1,6 @@
 # Performance measurements: one node and the cancon cluster
 
-Status: current | Updated: 2026-12-11 | Target: measured answers to "how does this solver scale, and where does the time go"
+Status: current | Updated: 2026-12-19 | Target: measured answers to "how does this solver scale, and where does the time go"
 
 Exit condition: a change to the block-to-rank assignment, to the hidden-communication step, or to
 the full loop makes one of the tables below wrong.
@@ -124,8 +124,8 @@ With both engines at `-O3` in one 4-node allocation (N=512, RCB, 32/64/128 ranks
 **0.5-1.9% faster** at every count (`benchmarks/scaling/results/cancon_2026-11_gcc13.3/`). At 128
 ranks its comm share is 19.9% against 21.4%, split into send 4.8, waitall 10.3 and set 4.8: the
 exchange is overlapped with the collision, not removed. An earlier 13-21% deficit was a build-flag
-artifact (the hidden engine at `-O2`), not a schedule result. `CommMode::Partial` still carries
-the partial-exchange defect; the default `Full` does not.
+artifact (the hidden engine at `-O2`), not a schedule result. `CommMode::Partial` is experimental
+and still carries the partial-exchange defect; the default `Full` does not.
 
 ### 2.3 The hidden/Full step skips the receive-cell collision
 
