@@ -44,12 +44,8 @@ class vtmWriter {
   BlockGeometry<T, D>& BlockGeo;
 
  public:
-  // if block overlap is larger than this value, use overlap - threshold
-  // if block overlap is smaller than or equal to this value, use 0
-  // you could set it as:
-  // default: -1, use no block overlap (same output as the old non-overlap writer)
-  // 0, no overlap, not recommended for paraview-surface rendering
-  // 1, each block has 1 overlap
+  // overlapth == -1 (default): no block overlap (same as the old non-overlap writer)
+  // overlapth >= 0: overlap = max(0, block.getOverlap() - overlapth)
   vtmWriter(std::string filename, BlockGeometry<T, D>& blockgeo, int overlapth = -1)
       : _filename(filename), _Overlap_Threshold(overlapth), BlockGeo(blockgeo) {
     DirCreator::Create_Dir(_dirname);
@@ -224,6 +220,7 @@ class PhysScalarWriter : public vti::AbstWriterSet {
  private:
   std::vector<vti::physScalarWriter<ArrayType, Dim, datatype>> _ScalarWriters;
   std::string VarName;
+  std::function<typename ArrayType::value_type(typename ArrayType::value_type)> unitConvert;
 
  public:
   // std::bind(&uintConvclass::func, &unitConv, std::placeholders::_1); or 
@@ -232,7 +229,7 @@ class PhysScalarWriter : public vti::AbstWriterSet {
   PhysScalarWriter(std::string varname,
                const BlockFieldManager<FieldType, FloatType, Dim>& blockFM, 
                std::function<typename ArrayType::value_type(typename ArrayType::value_type)> f)
-      : VarName(varname) {
+      : VarName(varname), unitConvert(f) {
     for (const BlockField<FieldType, FloatType, Dim>& blockF : blockFM.getBlockFields()) {
       _ScalarWriters.emplace_back(varname, blockF.getField(0), blockF.getBlock().getMesh(), f);
     }
@@ -243,7 +240,7 @@ class PhysScalarWriter : public vti::AbstWriterSet {
     _ScalarWriters.clear();
     for (const BlockField<FieldType, FloatType, Dim>& blockF : blockFM.getBlockFields()) {
       _ScalarWriters.emplace_back(VarName, blockF.getField(0),
-                                  blockF.getBlock().getMesh());
+                                  blockF.getBlock().getMesh(), unitConvert);
     }
   }
 
@@ -301,6 +298,7 @@ class PhysVectorWriter : public vti::AbstWriterSet {
  private:
   std::vector<vti::physVectorWriter<ArrayType, Dim, datatype>> _vectorwriters;
   std::string VarName;
+  std::function<vectortype(vectortype)> unitConvert;
 
  public:
   // std::bind(&uintConvclass::func, &unitConv, std::placeholders::_1); or 
@@ -309,7 +307,7 @@ class PhysVectorWriter : public vti::AbstWriterSet {
   PhysVectorWriter(std::string varname,
                const BlockFieldManager<FieldType, FloatType, Dim>& blockFM, 
                std::function<vectortype(vectortype)> f)
-      : VarName(varname) {
+      : VarName(varname), unitConvert(f) {
     for (const BlockField<FieldType, FloatType, Dim>& blockF : blockFM.getBlockFields()) {
       _vectorwriters.emplace_back(varname, blockF.getField(0),
                                   blockF.getBlock().getMesh(), f);
@@ -321,7 +319,7 @@ class PhysVectorWriter : public vti::AbstWriterSet {
     _vectorwriters.clear();
     for (const BlockField<FieldType, FloatType, Dim>& blockF : blockFM.getBlockFields()) {
       _vectorwriters.emplace_back(VarName, blockF.getField(0),
-                                  blockF.getBlock().getMesh());
+                                  blockF.getBlock().getMesh(), unitConvert);
     }
   }
 
@@ -375,6 +373,7 @@ class PhysVectorSOAWriter : public vti::AbstWriterSet {
  private:
   std::vector<vti::physVectorSOAWriter<ArrayType, Dim, D>> _vectorsoawriters;
   std::string VarName;
+  std::function<datatype(datatype)> unitConvert;
 
  public:
   // std::bind(&uintConvclass::func, &unitConv, std::placeholders::_1); or 
@@ -383,7 +382,7 @@ class PhysVectorSOAWriter : public vti::AbstWriterSet {
   PhysVectorSOAWriter(std::string varname,
                   const BlockFieldManager<FieldType, FloatType, Dim>& blockFM, 
                   std::function<datatype(datatype)> f)
-      : VarName(varname) {
+      : VarName(varname), unitConvert(f) {
     for (const BlockField<FieldType, FloatType, Dim>& blockF : blockFM.getBlockFields()) {
       _vectorsoawriters.emplace_back(varname, blockF,
                                      blockF.getBlock().getMesh(), f);
@@ -395,7 +394,7 @@ class PhysVectorSOAWriter : public vti::AbstWriterSet {
     _vectorsoawriters.clear();
     for (const BlockField<FieldType, FloatType, Dim>& blockF : blockFM.getBlockFields()) {
       _vectorsoawriters.emplace_back(VarName, blockF,
-                                     blockF.getBlock().getMesh());
+                                     blockF.getBlock().getMesh(), unitConvert);
     }
   }
 
