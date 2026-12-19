@@ -41,13 +41,11 @@ namespace flbcomm {
 
 // Which communicator set an exchange uses.  Partial is the direction-filtered
 // DirSends/DirRecvs pair, Full is MPIComm and All is the wider AllMPIComm.
-// The three sets have their own cell lists and message sizes; the hidden step
-// only needs to know which plan and which pack/unpack to use.
 enum class CommMode { Partial, Full, All };
 
 // Cross-level exchanges.  Aver (fine -> coarse) and Intp (coarse -> fine) have
 // their own cell lists and message layout; the All variants use the wider
-// overlap set.  Each is a separate call, so it only needs one tag slot.
+// overlap set.
 enum class CrossMode { Aver, Intp, AllAver, AllIntp };
 
 inline constexpr bool crossIsAll(CrossMode mode) {
@@ -59,9 +57,7 @@ inline constexpr bool crossIsAver(CrossMode mode) {
 
 // One message per peer rank is posted per plan, so the MPI tag only has to
 // distinguish concurrently pending exchanges, not individual links.  The links
-// inside a plan are ordered by CommRef::Order.  Keeping the tags small also
-// removes the old need to derive them from a global block/link counter, which
-// silently approached MPI_TAG_UB on large decompositions.
+// inside a plan are ordered by CommRef::Order.
 inline constexpr int DirTag = 1;
 inline constexpr int FullTag = 2;
 inline constexpr int AllTag = 3;
@@ -79,12 +75,10 @@ inline constexpr int crossTag(CrossMode mode) {
 
 // Field plans start here, above every lattice tag.  A field exchange can be in
 // flight while a lattice exchange is pending (the hidden step), and MPI matches
-// on (communicator, source, tag), so the ranges must not overlap.
+// on (communicator, source, tag).
 inline constexpr int FieldTagBase = 1 << 14;
 // Each field manager reserves six slots (normal, all, aver, intp, all-aver,
-// all-intp).  The bases are handed out in construction order, which every rank
-// must follow identically: the application builds the same field managers
-// everywhere.
+// all-intp).  The bases are handed out in construction order.
 inline constexpr int FieldTagStride = 6;
 inline constexpr int FieldTagSpace = 1 << 12;
 
@@ -135,6 +129,14 @@ inline std::size_t activeDepth(std::int64_t count, std::size_t maxLevel) {
   return v;
 }
 
+// Per-block predicate matching activeDepth(): a block at `level` is active for
+// `count` when deLevel (maxLevel - level) is at most the active depth.  Local
+// work and plan selection must use the same definition.
+inline bool isActive(std::int64_t count, std::size_t level, std::size_t maxLevel) {
+  if (level > maxLevel) return false;
+  return activeDepth(count, maxLevel) >= maxLevel - level;
+}
+
 // One logical link (a single DistributedComm of a single block) inside a
 // coalesced message.  Block and Comm index into the owner's block vector and
 // that block's comm list; Offset is where the link starts inside the group
@@ -148,15 +150,13 @@ struct CommRef {
   // Total order inside the group.  The builder picks a key that both sides can
   // derive from the geometry alone; the refs of a group are sorted by it.
   LinkKey Order{};
-  // Elements this ref contributes to its group buffer.  The engine uses it to
-  // compute offsets; managers no longer pass a size lambda to buildGroups().
+  // Elements this ref contributes to its group buffer, used to compute offsets
   std::size_t Size{};
 };
 
 // One MPI message: every link to or from the same peer, packed back to back.
 // The sender and the receiver build their plans independently, so the ref
-// order must be derivable from the geometry alone (see the builders in
-// block_lattice.hh).
+// order must be derivable from the geometry alone
 template <typename buffer_type>
 struct CommGroup {
   int TargetRank{};
@@ -204,9 +204,7 @@ class PlanRequests {
 
 #endif  // MPI_ENABLED
 
-// Send and receive plans for one communication path.  The buffers live in the
-// plan, so a step only resizes them instead of allocating a buffer per block
-// per communicator.
+// Send and receive plans for one communication path.
 template <typename buffer_type>
 struct CommPlan {
   using buffer_t = buffer_type;
@@ -390,9 +388,7 @@ inline std::uint64_t linkDigest(int sender, int receiver, int tag,
 // XOR-reducing every link over the world turns it into a startup answer: identical
 // descriptions cancel, so the total is zero exactly when every send has its match.
 // That is order-insensitive, so it proves the link set; the order follows from
-// buildGroups() sorting by a key that has to be unique per peer.  The collective
-// assumes every rank builds this plan in the same order, which tag allocation
-// already requires.
+// buildGroups() sorting by a key that has to be unique per peer.
 template <typename Plan>
 bool planLayoutMatches(const Plan& plan, std::uint64_t* worldHashOut = nullptr) {
   int self = 0;

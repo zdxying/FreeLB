@@ -116,7 +116,7 @@ class BBLikeFixedBlockBdManager final : public AbstractBlockBoundary {
 #pragma omp parallel for num_threads(Thread_Num)
 #endif
     for (auto &bdBlock : BdBlocks) {
-      if (count % (static_cast<int>(std::pow(2, int(MaxLevel - bdBlock.getLat().getLevel())))) == 0)
+      if (flbcomm::isActive(count, bdBlock.getLat().getLevel(), MaxLevel))
         bdBlock.template ApplyCellDynamics<CELLDYNAMICS>();
     }
   }
@@ -206,7 +206,7 @@ class BBLikeMovingBlockBdManager final : public AbstractBlockBoundary {
 #pragma omp parallel for num_threads(Thread_Num)
 #endif
     for (auto &bdBlock : BdBlocks) {
-      if (count % (static_cast<int>(std::pow(2, int(MaxLevel - bdBlock.getLat().getLevel())))) == 0)
+      if (flbcomm::isActive(count, bdBlock.getLat().getLevel(), MaxLevel))
         bdBlock.template ApplyCellDynamics<CELLDYNAMICS>();
     }
   }

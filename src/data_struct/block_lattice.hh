@@ -71,10 +71,11 @@ void BlockLattice<T, LatSet, TypePack>::initHiddenCommunication() {
   // the other directions keep whatever is in the cell.  The plain path has just
   // collided them (it collides every cell), so these must be collided here too,
   // otherwise the two paths differ in the overlap, and that difference reaches
-  // the fluid through the array rotation and the boundary conditions'
-  // getPrevious() (which reads a neighbour cell).  In other words: both paths
-  // must collide exactly the same set of cells; the only difference may be
-  // whether the collision or the halo refresh comes first.
+  // the fluid through the array rotation (and the boundary conditions'
+  // getPrevious(), which reads this cell's pre-stream value, not a neighbour's).
+  // In other words: both paths must collide exactly the same set of cells; the
+  // only difference may be whether the collision or the halo refresh comes
+  // first.
   //
   // The full exchange is the exception: its copy (same rank) and unpack
   // (remote) write every population of the receive cells before the next
@@ -82,10 +83,10 @@ void BlockLattice<T, LatSet, TypePack>::initHiddenCommunication() {
   // _collideLast without them.  Precondition: the exchange must be the full
   // one; a partial copy leaves slots stale, and the rotation then carries them
   // into positions the interior reads.  Partial and All keep _collideLast.
-  std::vector<bool> isFirst(this->getN(), false);
-  for (std::size_t id : _collideFirst) isFirst[id] = true;
+  _isCollideFirst.assign(this->getN(), false);
+  for (std::size_t id : _collideFirst) _isCollideFirst[id] = true;
   for (std::size_t id = 0; id < this->getN(); ++id) {
-    if (!isFirst[id]) _collideLast.push_back(id);
+    if (!_isCollideFirst[id]) _collideLast.push_back(id);
   }
 
   std::vector<bool> isReceive(this->getN(), false);
@@ -234,10 +235,24 @@ void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommFirst(
 #ifdef _HIDDEN_PROFILE
   const double _t0 = MPI_Wtime();
 #endif
-  // apply first cell dynamics
-  for (std::size_t id : _collideFirst) {
-    cell.setId(id);
-    CELLDYNAMICS::Execute(flagarr[id], cell);
+#ifdef _VOX_ENABLED
+  const VoxelMap& map = this->getBlock().getVoxelMap();
+  if (map.isInitialized()) {
+    const std::size_t voxNum = this->getVoxNum();
+    for (std::size_t slot = 0; slot < voxNum; ++slot) {
+      const std::size_t cellId = map[slot];
+      if (!_isCollideFirst[cellId]) continue;
+      cell.setId(cellId);
+      CELLDYNAMICS::Execute(flagarr[cellId], cell);
+    }
+  } else
+#endif
+  {
+    // apply first cell dynamics
+    for (std::size_t id : _collideFirst) {
+      cell.setId(id);
+      CELLDYNAMICS::Execute(flagarr[id], cell);
+    }
   }
 #ifdef _HIDDEN_PROFILE
   g_hiddenCommProfile.collideFirst += MPI_Wtime() - _t0;
@@ -328,10 +343,29 @@ void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommLast(
 #ifdef _HIDDEN_PROFILE
   const double _t0 = MPI_Wtime();
 #endif
-  const std::vector<std::size_t>& cells = skipReceive ? _collideLastFull : _collideLast;
-  for (std::size_t id : cells) {
-    cell.setId(id);
-    CELLDYNAMICS::Execute(flagarr[id], cell);
+#ifdef _VOX_ENABLED
+  const VoxelMap& map = this->getBlock().getVoxelMap();
+  if (map.isInitialized()) {
+    // The plain path collides every active voxel.  _collideLastFull is built
+    // from the communicator at construction and can go stale when
+    // InitVoxelMap() re-prunes it, so voxel mode collides every active cell
+    // outside the inner ring; a full exchange overwrites receive cells just as
+    // in the plain path.
+    const std::size_t voxNum = this->getVoxNum();
+    for (std::size_t slot = 0; slot < voxNum; ++slot) {
+      const std::size_t cellId = map[slot];
+      if (_isCollideFirst[cellId]) continue;
+      cell.setId(cellId);
+      CELLDYNAMICS::Execute(flagarr[cellId], cell);
+    }
+  } else
+#endif
+  {
+    const std::vector<std::size_t>& cells = skipReceive ? _collideLastFull : _collideLast;
+    for (std::size_t id : cells) {
+      cell.setId(id);
+      CELLDYNAMICS::Execute(flagarr[id], cell);
+    }
   }
 #ifdef _HIDDEN_PROFILE
   g_hiddenCommProfile.collideLast += MPI_Wtime() - _t0;
@@ -840,7 +874,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::Init(
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::Stream(std::int64_t count) {
   for (auto& BLat : BlockLats) {
-    if (count % (static_cast<int>(std::pow(2, int(getMaxLevel() - BLat.getLevel())))) == 0)
+    if (flbcomm::isActive(count, BLat.getLevel(), getMaxLevel()))
       BLat.Stream();
   }
 }
@@ -858,8 +892,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamics(
 #pragma omp parallel for num_threads(Thread_Num)
 #endif
   for (std::size_t i = 0; i < BlockLats.size(); ++i) {
-    const int deLevel = static_cast<int>(getMaxLevel() - BlockLats[i].getLevel());
-    if (count % (static_cast<int>(std::pow(2, deLevel))) == 0) {
+    if (flbcomm::isActive(count, BlockLats[i].getLevel(), getMaxLevel())) {
       BlockLats[i]
         .template ApplyCellDynamics<CELLDYNAMICS, typename FieldType::array_type>(
           BFM.getBlockField(i).getField(0));
@@ -888,8 +921,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamics(std::int64_t co
 #pragma omp parallel for num_threads(Thread_Num)
 #endif
   for (std::size_t i = 0; i < BlockLats.size(); ++i) {
-    const int deLevel = static_cast<int>(getMaxLevel() - BlockLats[i].getLevel());
-    if (count % (static_cast<int>(std::pow(2, deLevel))) == 0) {
+    if (flbcomm::isActive(count, BlockLats[i].getLevel(), getMaxLevel())) {
       BlockLats[i].template ApplyCellDynamics<CELLDYNAMICS>();
     }
   }
@@ -914,8 +946,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamics(
 #pragma omp parallel for num_threads(Thread_Num)
 #endif
   for (std::size_t i = 0; i < BlockLats.size(); ++i) {
-    const int deLevel = static_cast<int>(getMaxLevel() - BlockLats[i].getLevel());
-    if (count % (static_cast<int>(std::pow(2, deLevel))) == 0) {
+    if (flbcomm::isActive(count, BlockLats[i].getLevel(), getMaxLevel())) {
       BlockLats[i].template ApplyCellDynamics<CELLDYNAMICS>(blockids.getvector(i));
     }
   }
@@ -941,8 +972,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyDynamics(
 #pragma omp parallel for num_threads(Thread_Num)
 #endif
   for (std::size_t i = 0; i < BlockLats.size(); ++i) {
-    const int deLevel = static_cast<int>(getMaxLevel() - BlockLats[i].getLevel());
-    if (count % (static_cast<int>(std::pow(2, deLevel))) == 0) {
+    if (flbcomm::isActive(count, BlockLats[i].getLevel(), getMaxLevel())) {
       BlockLats[i].template ApplyDynamics<DYNAMICS, elementType>(blockids.getvector(i));
     }
   }
@@ -968,8 +998,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyInnerCellDynamics(
 #pragma omp parallel for num_threads(Thread_Num)
 #endif
   for (std::size_t i = 0; i < BlockLats.size(); ++i) {
-    const int deLevel = static_cast<int>(getMaxLevel() - BlockLats[i].getLevel());
-    if (count % (static_cast<int>(std::pow(2, deLevel))) == 0) {
+    if (flbcomm::isActive(count, BlockLats[i].getLevel(), getMaxLevel())) {
       BlockLats[i]
         .template ApplyInnerCellDynamics<CELLDYNAMICS, typename FieldType::array_type>(
           BFM.getBlockField(i).getField(0));
@@ -998,8 +1027,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyInnerCellDynamics(
 #pragma omp parallel for num_threads(Thread_Num)
 #endif
   for (std::size_t i = 0; i < BlockLats.size(); ++i) {
-    const int deLevel = static_cast<int>(getMaxLevel() - BlockLats[i].getLevel());
-    if (count % (static_cast<int>(std::pow(2, deLevel))) == 0) {
+    if (flbcomm::isActive(count, BlockLats[i].getLevel(), getMaxLevel())) {
       BlockLats[i].template ApplyInnerCellDynamics<CELLDYNAMICS>();
     }
   }
@@ -1667,7 +1695,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::AverageCommunicate(std::int64_t c
 #pragma omp parallel for num_threads(Thread_Num)
 #endif
   for (auto& BLat : BlockLats) {
-    if (count % (static_cast<int>(std::pow(2, int(getMaxLevel() - BLat.getLevel())))) == 0){
+    if (flbcomm::isActive(count, BLat.getLevel(), getMaxLevel())) {
       averCommunicate(BLat, BLat.getBlock().getCommunicator().Comm.AverComm);
     }
   }
@@ -1696,7 +1724,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::InterpolateCommunicate(std::int64
 #pragma omp parallel for num_threads(Thread_Num)
 #endif
   for (auto& BLat : BlockLats) {
-    if (count % (static_cast<int>(std::pow(2, int(getMaxLevel() - BLat.getLevel())))) == 0) {
+    if (flbcomm::isActive(count, BLat.getLevel(), getMaxLevel())) {
       intpCommunicate(BLat, BLat.getBlock().getCommunicator().Comm.IntpComm);
     }
   }

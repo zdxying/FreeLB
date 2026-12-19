@@ -228,6 +228,13 @@ int main(int argc, char* argv[]) {
     CHECK_EQ(CountDynamics::count, expected);
     const std::size_t globalCount = globalSum(CountDynamics::count);
     CHECK_EQ(globalCount, globalSum(expected));
+    // The voxel-filtered hidden step must visit the same active cells only;
+    // raw-id iteration would also run the dynamics on void cells.
+    CountDynamics::count = 0;
+    NSLattice
+      .template ApplyCellDynamicsWithHiddenComm<CountDynamics, flbcomm::CommMode::Full>(
+        FlagFM);
+    CHECK_EQ(CountDynamics::count, expected);
     if (mpi().getRank() == 0) {
       std::cout << "[block/compact_mpi] " << phase << ": active cells "
                 << globalCount << std::endl;
@@ -246,6 +253,9 @@ int main(int argc, char* argv[]) {
   const std::uint64_t slabGeneration = geo.getGeometryGeneration();
   geo.InitVoxelMap(FlagFM);
   CHECK(geo.getGeometryGeneration() > slabGeneration);
+  // The geometry changed again, so rebuild the lattices and drop the stale
+  // plans before the hidden step below.
+  NSLattice.Init();
   checkActiveCount("slab");
 
   if (mpi().getRank() == 0) {

@@ -1044,9 +1044,8 @@ void BlockFieldManager<FieldType, FloatType, Dim>::NormalCommunicate(std::int64_
   static constexpr unsigned int ArrayDim = FieldType::array_dim;
 #pragma omp parallel for num_threads(Thread_Num)
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    const int deLevel =
-      static_cast<int>(_BlockGeo.getMaxLevel() - blockF.getBlock().getLevel());
-    if (count % (static_cast<int>(std::pow(2, deLevel))) == 0) {
+    if (flbcomm::isActive(count, blockF.getBlock().getLevel(),
+                          _BlockGeo.getMaxLevel())) {
       // normal communicate
       const Block<FloatType, Dim>& block = blockF.getBlock();
       const Communicator& communicator = block.getCommunicator();
@@ -1080,9 +1079,8 @@ void BlockFieldManager<FieldType, FloatType, Dim>::AverCommunicate(std::int64_t 
   static constexpr FloatType weight = Dim == 2 ? FloatType(0.25) : FloatType(0.125);
 #pragma omp parallel for num_threads(Thread_Num)
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    const int deLevel =
-      static_cast<int>(_BlockGeo.getMaxLevel() - blockF.getBlock().getLevel());
-    if (count % (static_cast<int>(std::pow(2, deLevel))) == 0) {
+    if (flbcomm::isActive(count, blockF.getBlock().getLevel(),
+                          _BlockGeo.getMaxLevel())) {
       // average communicate
       const Block<FloatType, Dim>& block = blockF.getBlock();
       const Communicator& communicator = block.getCommunicator();
@@ -1120,9 +1118,8 @@ void BlockFieldManager<FieldType, FloatType, Dim>::IntpCommunicate(std::int64_t 
   static constexpr std::size_t RecvOffset = flbcomm::AverSrcNum(Dim);
 #pragma omp parallel for num_threads(Thread_Num)
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    const int deLevel =
-      static_cast<int>(_BlockGeo.getMaxLevel() - blockF.getBlock().getLevel());
-    if (count % (static_cast<int>(std::pow(2, deLevel))) == 0) {
+    if (flbcomm::isActive(count, blockF.getBlock().getLevel(),
+                          _BlockGeo.getMaxLevel())) {
       // interp communicate
       const Block<FloatType, Dim>& block = blockF.getBlock();
       const Communicator& communicator = block.getCommunicator();
@@ -1288,9 +1285,8 @@ void BlockFieldManager<FieldType, FloatType, Dim>::AllNormalCommunicate(
   static constexpr unsigned int ArrayDim = FieldType::array_dim;
 #pragma omp parallel for num_threads(Thread_Num)
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    const int deLevel =
-      static_cast<int>(_BlockGeo.getMaxLevel() - blockF.getBlock().getLevel());
-    if (count % (static_cast<int>(std::pow(2, deLevel))) == 0) {
+    if (flbcomm::isActive(count, blockF.getBlock().getLevel(),
+                          _BlockGeo.getMaxLevel())) {
       // normal communicate
       const Block<FloatType, Dim>& block = blockF.getBlock();
       const Communicator& communicator = block.getCommunicator();
@@ -1324,9 +1320,8 @@ void BlockFieldManager<FieldType, FloatType, Dim>::AllAverCommunicate(
   static constexpr std::size_t RecvOffset = flbcomm::AverSrcNum(Dim);
 #pragma omp parallel for num_threads(Thread_Num)
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    const int deLevel =
-      static_cast<int>(_BlockGeo.getMaxLevel() - blockF.getBlock().getLevel());
-    if (count % (static_cast<int>(std::pow(2, deLevel))) == 0) {
+    if (flbcomm::isActive(count, blockF.getBlock().getLevel(),
+                          _BlockGeo.getMaxLevel())) {
       // average communicate
       const Block<FloatType, Dim>& block = blockF.getBlock();
       const Communicator& communicator = block.getCommunicator();
@@ -1364,9 +1359,8 @@ void BlockFieldManager<FieldType, FloatType, Dim>::AllIntpCommunicate(
   static constexpr std::size_t RecvOffset = flbcomm::AverSrcNum(Dim);
 #pragma omp parallel for num_threads(Thread_Num)
   for (BlockField<FieldType, FloatType, Dim>& blockF : _Fields) {
-    const int deLevel =
-      static_cast<int>(_BlockGeo.getMaxLevel() - blockF.getBlock().getLevel());
-    if (count % (static_cast<int>(std::pow(2, deLevel))) == 0) {
+    if (flbcomm::isActive(count, blockF.getBlock().getLevel(),
+                          _BlockGeo.getMaxLevel())) {
       // interp communicate
       const Block<FloatType, Dim>& block = blockF.getBlock();
       const Communicator& communicator = block.getCommunicator();

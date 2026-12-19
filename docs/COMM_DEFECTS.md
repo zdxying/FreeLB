@@ -1,6 +1,6 @@
 # Communication defects and open boundaries
 
-Status: same-level partial refresh, `cazsAref2d` MPI/refinement and hidden-path gaps are unfixed | Updated: 2026-12-16 | Target: keep only unfixed defects and the invariants that prevent regressions
+Status: same-level partial refresh, `cazsAref2d` MPI/refinement and hidden-path gaps are unfixed | Updated: 2026-12-19 | Target: keep only unfixed defects and the invariants that prevent regressions
 
 > Exit condition: the partial path is fixed or deleted, and `examples/cazsAref2d` is either fixed
 > or retired as a gate. Fixed items are deleted; git carries their history.
@@ -12,7 +12,7 @@ Status: same-level partial refresh, `cazsAref2d` MPI/refinement and hidden-path 
 | Same-level partial refreshes only the `getCommPopDir()` set | 2D/3D same level; 2D magnitude depends on loop order; 3D untested; AMR forbidden | `tests/block/normal_comm_correctness` (reports by default) |
 | `MPI_ERR_TRUNCATE` after the `cazsAref2d` MPI output step | MPI + AMR + field exchange | none |
 | Runtime-refinement failures in `cazsAref2d` | example-owned, not communication | none |
-| Hidden-path boundaries: no level filter, no exchange in non-MPI, wrong `_VOX` indices | hidden schedule | `tests/feature/hidden_comm` (plain vs hidden only) |
+| Hidden-path boundaries: no count/level filter; non-MPI falls back to the serial plain path | hidden schedule | `tests/feature/hidden_comm`, `tests/feature/multiblock_local` |
 
 ## 2. Same-level partial communication
 
@@ -67,19 +67,11 @@ serve as a gate for AMR communication.
 - `ApplyCellDynamicsWithHiddenComm` has only one overload, with no `count`/level filter, so
   sub-cycled AMR steps cannot use it: the first step differs from the level-filtered plain path
   (`ndiff = 116901`, `maxdiff = 0.0667`).
-- In non-MPI builds a hidden step does no halo exchange; `block_lattice.hh` falls straight back
-  to `ApplyCellDynamics`.
-- Under `_VOX_ENABLED` both half-passes use the raw `id` and `flagarr[id]`, whereas
-  `ApplyCellDynamics` uses `map[id]`/`getVoxNum()`.
-- `getPrevious()` reads this cell's pre-stream value, not the neighbour. A BC must not treat it
-  as a ghost read; the comment at `block_lattice.hh:74-76` says otherwise and is stale.
+- In non-MPI builds there is no hidden schedule: the step falls back to `ApplyCellDynamics`
+  followed by a local halo exchange, so collision and exchange are serialized.
 
 ## 5. Maintenance notes
 
-- The sub-cycling level test is still inline as
-  `count % static_cast<int>(std::pow(2, deLevel))` at each call site
-  (`data_struct/block_lattice.hh`), while plans are selected through `flbcomm::activeDepth()`.
-  There is no single `isActive(level, count, role)`; changing the filter touches every site.
 - `BasicCommSet`/`LatticeCommSet` still live in `parallel/communicator.h` beside the plan stack
   and serve the periodic boundary (`boundary/periodic_boundary.h`), a local-only path with no MPI
   exchange. Fold them into the plan structures or mark them explicitly legacy/local-only.
@@ -99,6 +91,11 @@ serve as a gate for AMR communication.
   the bug in the numbers.
 - Changing an enumeration is a numerical change: take a per-configuration checksum, not one
   aggregate.
+- `getPrevious()` reads this cell's pre-stream value, not a neighbour's; a BC must not treat it
+  as a ghost read.
+- Level filtering has one predicate (`flbcomm::isActive` over `activeDepth`); plan selection and
+  per-block local work share it.
 
 Guards: `tests/block/comm_index`, `tests/block/amr_comm` (`intp-count`, `aver-count`),
-`tests/block/normal_comm_correctness` (`--strict` is the pass condition), `tests/feature/hidden_comm`.
+`tests/block/normal_comm_correctness` (`--strict` is the pass condition),
+`tests/feature/hidden_comm`, `tests/feature/multiblock_local` (non-MPI hidden vs plain).

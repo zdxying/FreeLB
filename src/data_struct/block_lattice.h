@@ -75,6 +75,8 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
   std::vector<std::size_t> _collideLast;
   // _collideLast minus the cells a full exchange refreshes
   std::vector<std::size_t> _collideLastFull;
+  // membership of _collideFirst by cell id, for the voxel-filtered iteration
+  std::vector<bool> _isCollideFirst;
 
   void initHiddenCommunication();
 #endif
@@ -600,8 +602,7 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   template <typename Func>
   void ForEachBlockLattice(std::int64_t count, Func&& func) {
     for (auto& blocklat : BlockLats) {
-      const int deLevel = static_cast<int>(getMaxLevel() - blocklat.getLevel());
-      if (count % (static_cast<int>(std::pow(2, deLevel))) == 0) {
+      if (flbcomm::isActive(count, blocklat.getLevel(), getMaxLevel())) {
         func(blocklat);
       }
     }
@@ -695,8 +696,7 @@ class BlockLatManagerCoupling {
     for (int iblock = 0; iblock < size; ++iblock) {
       auto& blocklat0 = BlockLatMan0.getBlockLat(iblock);
       auto& blocklat1 = BlockLatMan1.getBlockLat(iblock);
-      const int deLevel = static_cast<int>(BlockLatMan0.getMaxLevel() - blocklat0.getLevel());
-      if (count % (static_cast<int>(std::pow(2, deLevel))) == 0) {
+      if (flbcomm::isActive(count, blocklat0.getLevel(), BlockLatMan0.getMaxLevel())) {
         const auto& flagArray = BFM.getBlockField(iblock).getField(0);
         CELL0 cell0(0, blocklat0);
         CELL1 cell1(0, blocklat1);
@@ -790,8 +790,7 @@ class BlockLatManagerCoupling {
     for (int iblock = 0; iblock < size; ++iblock) {
       auto& blocklat0 = BlockLatMan0.getBlockLat(iblock);
       auto& blocklat1 = BlockLatMan1.getBlockLat(iblock);
-      const int deLevel = static_cast<int>(BlockLatMan0.getMaxLevel() - blocklat0.getLevel());
-      if (count % (static_cast<int>(std::pow(2, deLevel))) == 0) {
+      if (flbcomm::isActive(count, blocklat0.getLevel(), BlockLatMan0.getMaxLevel())) {
         const auto& flagArray = BFM.getBlockField(iblock).getField(0);
         CELL0 cell0(0, blocklat0);
         CELL1 cell1(0, blocklat1);
