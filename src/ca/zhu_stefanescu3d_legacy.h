@@ -30,7 +30,7 @@
 #include "ca/cazs.h"
 #include "lbm/lattice_set.h"
 #include "lbm/unit_converter.h"
-#include "utils/fdm_solver.h"
+#include "data_struct/fdm_solver.h"
 #include "utils/util.h"
 
 //----[driving force]----

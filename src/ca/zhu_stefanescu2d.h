@@ -28,7 +28,7 @@
 #include "ca/cazs.h"
 #include "data_struct/block_lattice.h"
 #include "lbm/lattice_set.h"
-#include "utils/fdm_solver.h"
+#include "data_struct/fdm_solver.h"
 #include "utils/util.h"
 
 // curvature of Solid-Liquid interface, K is calculated by:

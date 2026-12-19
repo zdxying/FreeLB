@@ -30,6 +30,8 @@
 #include "lbm/equilibrium.h"
 // shared plan post/wait/unpack runner (lattice, field and hidden steps)
 #include "parallel/plan_runner.h"
+// FDM2D used by DynamicBlockLatticeHelper2D::ComputeGradNorm2
+#include "data_struct/fdm_solver.h"
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLattice<T, LatSet, TypePack>::initHiddenCommunication() {
@@ -2067,8 +2069,6 @@ const GenericArray<T>& nRhoF, const GenericArray<Vector<T, LatSet::d>>& nUF, std
 }
 
 // DynamicBlockLatticeHelper2D
-
-#include "utils/fdm_solver.h"
 
 template <typename T, typename LatSet, typename TypePack>
 void DynamicBlockLatticeHelper2D<T, LatSet, TypePack>::ComputeGradNorm2() {

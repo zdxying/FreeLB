@@ -34,17 +34,17 @@ lbm.
 
 - `data_struct` -> `lbm`/`parallel`: `block_lattice.h` -> `lbm/unit_converter.h`,
   `parallel/comm_plan.h`; `block_lattice.hh` -> `lbm/equilibrium.h`,
-  `parallel/comm_plan.h`, `parallel/plan_runner.h`, `utils/fdm_solver.h`;
+  `parallel/comm_plan.h`, `parallel/plan_runner.h`;
   `field_struct.h`/`field_struct.hh`/`cuda_field_struct.h` -> `parallel/communicator.h`,
   `parallel/comm_plan.h`, `parallel/plan_runner.h`.
 - `geometry` -> `io`/`parallel`/`lbm`: `block_geometry2d/3d.h` -> `io/block_reader.h`,
   `io/stlreader.h`; `geometry2d/3d.h` -> `lbm/lattice_set.h`; `block_geometry*.hh` ->
   `parallel/comm_plan.h`; `basic_geometry.hh` -> `parallel/mpi_manager.h`; `geometry.hh` ->
   `io/stlreader.hh`.
-- `utils/fdm_solver.h` -> `data_struct/field.h`; `offLattice/triangleSet.h` ->
-  `parallel/mpi_manager.h`; `utils/alias.h` -> `xcore/src/memory/poolAllocator.h`;
-  `parallel/communicator.h` -> `xcore/src/util/assert.h`; the frozen PopLattice path
-  (`data_struct/lattice.*`) has its own legacy edges.
+- `offLattice/triangleSet.h` -> `parallel/mpi_manager.h`; `utils/alias.h` ->
+  `xcore/src/memory/poolAllocator.h`; `parallel/communicator.h` ->
+  `xcore/src/util/assert.h`; the frozen PopLattice path (`data_struct/lattice.*`) has
+  its own legacy edges.
 
 These are historical shape, not precedent. **New code must not add another reverse
 dependency.**
@@ -209,6 +209,7 @@ Paths are relative to `src/`.
 | free surface, non-Newtonian | `lbm/freeSurface.h`, `lbm/nonNewtonian.h` |
 | units <-> lattice | `lbm/unit_converter.h` |
 | Cell, fields, POP policy | `data_struct/cell.h`, `data_struct/field.h`, `data_struct/pop_policy.h` |
+| 2D/3D finite difference helpers | `data_struct/fdm_solver.h` |
 | block manager, field manager, comm plan | `data_struct/block_lattice.h`, `data_struct/field_struct.h`, `parallel/comm_plan.h` |
 | field aliases (`RHO`/`VELOCITY`/`FLAG`/`POP`...) | `utils/alias.h` |
 | blocks, AABB, shapes, decomposition (`RCB`, `FillAwareDecomposition`), active mask (`InitVoxelMap`) | `geometry/block_geometry2d.h`, `geometry/block_geometry3d.h`, `geometry/basic_shape2d.h`, `geometry/basic_shape3d.h` |
