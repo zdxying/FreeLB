@@ -178,13 +178,9 @@ int main() {
 
     BM.Apply(MainLoopTimer());
 
-    NSLattice.Communicate(MainLoopTimer());
-    // use Communicate() (less efficient) instead, 
-    // because bounceback::normal used only inner cells to apply Bounceback
-    // however, Bounceback is not applied to the outer cells which are to be communicated 
-    // and partial(efficient) communication only communicate pops in certain directions
-    // the bounce-back direction might not be communicated, becomming invalid pop
-    // NSLattice.getField<POP<T, LatSet::q>>().Communicate(MainLoopTimer());
+    // Full ghost exchange: anti_pressure reads the neighbouring VELOCITY, so
+    // the halo must hold all q populations.  Partial is experimental.
+    NSLattice.FullCommunicate(MainLoopTimer());
 
     ++MainLoopTimer;
     ++OutputTimer;

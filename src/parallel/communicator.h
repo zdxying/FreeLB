@@ -61,6 +61,11 @@ inline NbrDirection getOpposite(NbrDirection direction) {
   return static_cast<NbrDirection>(opp);
 }
 
+// Experimental: direction classification for the CommMode::Partial exchange
+// only.  Full/All do not use it, and the per-block tables are materialized
+// lazily only when Partial is actually requested.
+namespace flbexperimental {
+
 // find pop directions to be reconstructed after streaming
 template <typename LatSet>
 void getCommPopDir(NbrDirection direction, std::vector<unsigned int>& commdirection) {
@@ -145,9 +150,11 @@ void getCommPopDir(NbrDirection direction, std::vector<unsigned int>& commdirect
   commdirection.erase(std::unique(commdirection.begin(), commdirection.end()), commdirection.end());
 }
 
+}  // namespace flbexperimental
+
 // find pop directions crossing every axis flagged in `direction`, taking the
 // sign of each flag: a face mask has one axis, for which this equals
-// getCommPopDir; an edge or corner mask needs this intersection, not the union
+// flbexperimental::getCommPopDir; an edge or corner mask needs this intersection, not the union
 // getCommPopDir accumulates (a union would overwrite the axis-aligned
 // directions of the same cell with the diagonal partner's values).
 template <typename LatSet>
@@ -545,7 +552,8 @@ struct DistributedComm {
   int TargetRank;
   // send / recv block id; also the peer block in the plan's LinkKey
   int TargetBlockId;
-  // neighbor direction
+  // neighbor direction (experimental: consumed only by CommMode::Partial
+  // direction classification; Full/All do not use it)
   NbrDirection Direction;
   // Stable order of this link inside a coalesced plan.  The sender and the
   // receiver derive it from the receiver's block ids and link kind/index, so
@@ -594,9 +602,9 @@ struct Communicator {
   DistributedCommSet MPIComm;
   // all overlapped cells' MPI communicator
   DistributedCommSet AllMPIComm;
-  // efficient MPI Recvs using direction info for pop communication
+  // Experimental: direction-filtered MPI links for CommMode::Partial only.
   std::vector<DistributedComm> DirRecvs;
-  // efficient MPI Sends using direction info for pop communication
+  // Experimental: direction-filtered MPI links for CommMode::Partial only.
   std::vector<DistributedComm> DirSends;
 #endif
 };

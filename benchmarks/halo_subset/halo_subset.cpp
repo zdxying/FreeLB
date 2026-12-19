@@ -45,7 +45,7 @@
 // (2) vs (1) asks whether skipping the receive cells' collision is observable
 // at all.  (3) vs (2) asks the S0.5 question: with the halo no longer collided,
 // is the outward direction subset (CommDirection, the per-link
-// getCommPopDir()) enough to reproduce the full copy?  If it is not, S2 is dead.
+// flbexperimental::getCommPopDir()) enough to reproduce the full copy?  If it is not, S2 is dead.
 // (4) is the control that separates the two: the same-level partial copy
 // already has a recorded defect (same-level partial copy), so
 // without it a (3) vs (2) difference could not be attributed.  (3) vs (4)

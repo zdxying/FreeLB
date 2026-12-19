@@ -163,6 +163,9 @@ struct Sim {
       Lattice->NormalCommunicate();
     } else if (mode == "full") {
       Lattice->NormalFullCommunicate();
+    } else if (mode == "communicate") {
+      // Communicate() must be the supported full exchange, not Partial.
+      Lattice->Communicate();
     } else if (mode == "mixed") {
       // Both plans in one step: they must not share or clobber each other's
       // buffers.  The full exchange is a superset of the partial one, so the
@@ -269,12 +272,13 @@ int main(int argc, char* argv[]) {
   }
 
   // ---- parent: one rank, all blocks local, no MPI in the reference --------
-  const char* modes[] = {"partial", "full", "all",    "mixed",
+  const char* modes[] = {"partial", "full", "communicate", "all", "mixed",
                          "fieldrho", "fieldvel", "fieldflag", "fieldall"};
   const int counts[] = {2, 4};
 
   if (std::system("rm -f child_*.txt ref_*.txt") != 0) CHECK(false);
 
+  std::map<std::string, BlockMap> refs;
   for (const char* m : modes) {
     BlockMap ref;
     {
@@ -283,6 +287,7 @@ int main(int argc, char* argv[]) {
       ref = sim.checksum(m);
     }
     CHECK(!ref.empty());
+    refs[m] = ref;
 
     for (int np : counts) {
       if (!spawnChildren("plain_comm_mpi.exe", np, {"child", m})) {
@@ -322,6 +327,23 @@ int main(int argc, char* argv[]) {
         std::cout << "[plain_comm_mpi] " << m << " np=" << np << ": " << got.size()
                   << " blocks match the single-rank reference" << std::endl;
       }
+    }
+  }
+
+  // Communicate() must be the supported full exchange, identical to the
+  // reference full mode.
+  {
+    const BlockMap& fullRef = refs.at("full");
+    const BlockMap& commRef = refs.at("communicate");
+    CHECK_EQ(commRef.size(), fullRef.size());
+    for (const auto& kv : fullRef) {
+      auto it = commRef.find(kv.first);
+      if (it == commRef.end()) {
+        CHECK(false);
+        continue;
+      }
+      for (std::size_t k = 0; k < kv.second.size(); ++k)
+        CHECK(it->second[k] == kv.second[k]);
     }
   }
 

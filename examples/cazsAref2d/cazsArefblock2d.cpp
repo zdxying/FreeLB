@@ -398,7 +398,9 @@ int main(int argc, char* argv[]) {
     NSLattice.Stream(MainLoopTimer());
     NS_BB.Apply(MainLoopTimer());
     NS_MBB.Apply(MainLoopTimer());
-    NSLattice.Communicate(MainLoopTimer());
+    // Refined blocks need the full population exchange across all overlap
+    // layers; Partial is experimental.
+    NSLattice.AllCommunicate(MainLoopTimer());
 
     // SO task
     SOLattice.ApplyCellDynamics<SOTaskSelector>(MainLoopTimer(),
@@ -406,7 +408,7 @@ int main(int argc, char* argv[]) {
     SOLattice.Stream(MainLoopTimer());
     SO_BB.Apply(MainLoopTimer());
     SO_MBB.Apply(MainLoopTimer());
-    SOLattice.Communicate(MainLoopTimer());
+    SOLattice.AllCommunicate(MainLoopTimer());
 
     CA.Apply_SimpleCapture();
 

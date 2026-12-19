@@ -116,31 +116,42 @@ BlockLattice<T, LatSet, TypePack>::BlockLattice(Block<T, LatSet::d>& block,
   _Omega = T{1} - Omega;
   fOmega = T{1} - T{0.5} * Omega;
 
-  std::size_t i{};
-  CommDirection.resize(block.getCommunicator().Comm.Comms.size(), std::vector<unsigned int>{});
-  for (SharedComm& comm : block.getCommunicator().Comm.Comms) {
-    getCommPopDir<LatSet>(comm.Direction, CommDirection[i]);
-    ++i;
-  }
 #ifdef MPI_ENABLED
-  i = 0;
-  RecvDirection.resize(block.getCommunicator().DirRecvs.size(), std::vector<unsigned int>{});
-  for (DistributedComm& comm : block.getCommunicator().DirRecvs) {
-    getCommPopDir<LatSet>(comm.Direction, RecvDirection[i]);
-    ++i;
-  }
-  i = 0;
-  SendDirection.resize(block.getCommunicator().DirSends.size(), std::vector<unsigned int>{});
-  for (DistributedComm& comm : block.getCommunicator().DirSends) {
-    getCommPopDir<LatSet>(comm.Direction, SendDirection[i]);
-    ++i;
-  }
   initHiddenCommunication();
 #endif
 
 #ifdef __CUDACC__
   InitDeviceData();
 #endif
+}
+
+// Experimental Partial only: build the direction tables on first use so the
+// constructor and the default Full/All exchanges never classify populations.
+template <typename T, typename LatSet, typename TypePack>
+void BlockLattice<T, LatSet, TypePack>::ensurePartialDirections() const {
+  if (_partialDirectionsReady) return;
+  const Communicator& communicator = this->getBlock().getCommunicator();
+  CommDirection.assign(communicator.Comm.Comms.size(), std::vector<unsigned int>{});
+  std::size_t i{};
+  for (const SharedComm& comm : communicator.Comm.Comms) {
+    flbexperimental::getCommPopDir<LatSet>(comm.Direction, CommDirection[i]);
+    ++i;
+  }
+#ifdef MPI_ENABLED
+  RecvDirection.assign(communicator.DirRecvs.size(), std::vector<unsigned int>{});
+  i = 0;
+  for (const DistributedComm& comm : communicator.DirRecvs) {
+    flbexperimental::getCommPopDir<LatSet>(comm.Direction, RecvDirection[i]);
+    ++i;
+  }
+  SendDirection.assign(communicator.DirSends.size(), std::vector<unsigned int>{});
+  i = 0;
+  for (const DistributedComm& comm : communicator.DirSends) {
+    flbexperimental::getCommPopDir<LatSet>(comm.Direction, SendDirection[i]);
+    ++i;
+  }
+#endif
+  _partialDirectionsReady = true;
 }
 
 
@@ -265,6 +276,7 @@ template <typename T, typename LatSet, typename TypePack>
 template <typename buffer_type>
 void BlockLattice<T, LatSet, TypePack>::packNormalSend(
   std::size_t commIdx, buffer_type& buffer, std::size_t offset) {
+  this->ensurePartialDirections();
   const std::vector<DistributedComm>& sends = this->getBlock().getCommunicator().DirSends;
   const std::vector<std::size_t>& cells = sends[commIdx].Cells;
   for (unsigned int iArr : SendDirection[commIdx]) {
@@ -281,6 +293,7 @@ template <typename T, typename LatSet, typename TypePack>
 template <typename buffer_type>
 void BlockLattice<T, LatSet, TypePack>::unpackNormalRecv(
   std::size_t commIdx, const buffer_type& buffer, std::size_t offset) {
+  this->ensurePartialDirections();
   const std::vector<DistributedComm>& recvs = this->getBlock().getCommunicator().DirRecvs;
   const std::vector<std::size_t>& cells = recvs[commIdx].Cells;
   for (unsigned int iArr : RecvDirection[commIdx]) {
@@ -1492,6 +1505,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
                    "use CommMode::Full or CommMode::All.\n";
       std::exit(1);
     }
+    ensurePartialDirections();
   }
   // Pick the plan that matches the requested exchange.  The three plans differ
   // only in the cell lists and message sizes; the schedule below is the same.
@@ -1604,10 +1618,20 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
 
 }
 
+// Experimental Partial only: materialize every block's direction tables before
+// the exchange packs/unpacks them (the plan runner may parallelise groups).
+template <typename T, typename LatSet, typename TypePack>
+void BlockLatticeManager<T, LatSet, TypePack>::ensurePartialDirections() {
+  for (auto& blocklat : BlockLats) (void)blocklat.getCommDirection();
+}
+
 template <typename T, typename LatSet, typename TypePack>
 template <flbcomm::CommMode Mode>
 void BlockLatticeManager<T, LatSet, TypePack>::normalCommunicateOverlapped(
   std::size_t depth) {
+  if constexpr (Mode == flbcomm::CommMode::Partial) {
+    ensurePartialDirections();
+  }
 #ifdef MPI_ENABLED
   flbcomm::CommPlan<buffer_type>& plan = planFor(Mode, depth);
   postPlanExchange(plan, Mode);
@@ -1634,11 +1658,11 @@ void BlockLatticeManager<T, LatSet, TypePack>::normalCommunicateOverlapped(
 #endif
 }
 
-// Although the new communication scheme of populations is efficient, it did not communicate all directions,
-// when you use other post-stream processors(after stream and before communication) in cells to be communicated,
-// if they might use invalid pop in one direction to get pop in anohter direction which will not be communicated
-// e.g. the half-way bounce-back boundary condition,
-// then you should use Lattice.getField<POP<T, LatSet::q>>().Communicate() instead
+// Experimental Partial exchange: refresh only the populations in the
+// flbexperimental::getCommPopDir() direction subset of the first halo layer.
+// This is not a complete ghost exchange; use NormalFullCommunicate() or
+// NormalAllCommunicate() for the supported ghost contract.  The direction
+// tables are materialized lazily, so Full/All never pay for the classification.
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::NormalCommunicate() {
   normalCommunicateOverlapped<flbcomm::CommMode::Partial>(
@@ -1736,16 +1760,14 @@ void BlockLatticeManager<T, LatSet, TypePack>::InterpolateCommunicate(std::int64
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::Communicate() {
-  NormalCommunicate();
-  AverageCommunicate();
-  InterpolateCommunicate();
+  // The supported ghost contract is the full exchange; Partial is explicit-only
+  // experimental (NormalCommunicate / CommMode::Partial).
+  FullCommunicate();
 }
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::Communicate(std::int64_t count) {
-  NormalCommunicate(count);
-  AverageCommunicate(count);
-  InterpolateCommunicate(count);
+  FullCommunicate(count);
 }
 
 

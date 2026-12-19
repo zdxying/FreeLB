@@ -65,11 +65,15 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
 #endif
 
  protected:
-  // --- lattice communication structure ---
-  std::vector<std::vector<unsigned int>> CommDirection;
+  // Experimental: CommMode::Partial only.  The direction tables are built
+  // lazily by ensurePartialDirections() when Partial is actually requested;
+  // the constructor and the Full/All paths do not classify populations.
+  mutable std::vector<std::vector<unsigned int>> CommDirection;
+  mutable bool _partialDirectionsReady = false;
+  void ensurePartialDirections() const;
 #ifdef MPI_ENABLED
-  std::vector<std::vector<unsigned int>> RecvDirection;
-  std::vector<std::vector<unsigned int>> SendDirection;
+  mutable std::vector<std::vector<unsigned int>> RecvDirection;
+  mutable std::vector<std::vector<unsigned int>> SendDirection;
 
   std::vector<std::size_t> _collideFirst;
   std::vector<std::size_t> _collideLast;
@@ -141,10 +145,21 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
   inline T get_Omega() const { return _Omega; }
   inline T getfOmega() const { return fOmega; }
 
-  const std::vector<std::vector<unsigned int>>& getCommDirection () const { return CommDirection; }
+  // Experimental: Partial-only direction tables; calling these materializes the
+  // tables on first use.  getCommDirection() is used by the local Partial copy.
+  const std::vector<std::vector<unsigned int>>& getCommDirection() const {
+    ensurePartialDirections();
+    return CommDirection;
+  }
 #ifdef MPI_ENABLED
-  const std::vector<std::vector<unsigned int>>& getMPIRecvDirection() const { return RecvDirection; }
-  const std::vector<std::vector<unsigned int>>& getMPISendDirection() const { return SendDirection; }
+  const std::vector<std::vector<unsigned int>>& getMPIRecvDirection() const {
+    ensurePartialDirections();
+    return RecvDirection;
+  }
+  const std::vector<std::vector<unsigned int>>& getMPISendDirection() const {
+    ensurePartialDirections();
+    return SendDirection;
+  }
 #endif
 
   void Stream();
@@ -177,13 +192,16 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
   template <typename CELLDYNAMICS, typename ArrayType>
   void ApplyCellDynamicsWithHiddenCommLast(const ArrayType& flagarr, bool skipReceive = false);
 
-  // Packing helpers for the manager-level coalesced messages: the manager owns
-  // one buffer per target rank and asks each block to fill its slice.
+  // Experimental Partial-only packing helpers (the supported Full/All paths
+  // use packFullSend/packFullRecv below).  The manager owns one buffer per
+  // target rank and asks each block to fill its slice.
   std::size_t normalSendSize(std::size_t commIdx) const {
+    ensurePartialDirections();
     return this->getBlock().getCommunicator().DirSends[commIdx].Cells.size() *
            SendDirection[commIdx].size();
   }
   std::size_t normalRecvSize(std::size_t commIdx) const {
+    ensurePartialDirections();
     return this->getBlock().getCommunicator().DirRecvs[commIdx].Cells.size() *
            RecvDirection[commIdx].size();
   }
@@ -412,13 +430,14 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   // lower indices are what the level-filtered (count) overloads use, and each
   // is built on first use.
   //
-  // Dir: shared by the plain NormalCommunicate() and the hidden-communication
-  // step (both exchange exactly the same links).  One message per target rank,
-  // refs ordered by the receiver-derived Order; the group tag is DirTag.
+  // Experimental Partial only: the dir plan drives NormalCommunicate() and the
+  // explicit hidden CommMode::Partial step (they exchange the same links).  One
+  // message per target rank, refs ordered by the receiver-derived Order; the
+  // group tag is DirTag.
+  std::vector<flbcomm::CommPlan<buffer_type>> _dirPlans;
   //
   // Full/All: the group tag is FullTag/AllTag; these order the refs by the
   // (receiver block, sender block) pair instead.
-  std::vector<flbcomm::CommPlan<buffer_type>> _dirPlans;
   std::vector<flbcomm::CommPlan<buffer_type>> _fullPlans;
   std::vector<flbcomm::CommPlan<buffer_type>> _allPlans;
   // Cross-level Aver/Intp plans, one entry per active depth.  They use the
@@ -447,6 +466,10 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   void postPlanExchange(flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode);
   void finishPlanExchange(flbcomm::CommPlan<buffer_type>& plan, flbcomm::CommMode Mode);
 #endif
+
+  // Experimental Partial only: materialize every block's direction tables
+  // before an exchange packs/unpacks them in parallel.
+  void ensurePartialDirections();
 
   // Shared copy + MPI exchange.  The plan is posted first, then the local halo
   // is refreshed while the messages are in flight, then the receives are
@@ -621,17 +644,19 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
 
 
   // ApplyCellDynamics with hidden communicate, no barrier.  Mode selects the
-  // communicator set that is overlapped with the collision: Partial is the
-  // direction-filtered exchange, Full/All the full-population ones.  The
-  // collision split and the send/pack order are identical for all three.
-  // Full is the default: Partial refreshes only a direction-filtered subset and
-  // is equivalent to Full only under narrow conditions, so it must be requested
-  // explicitly.
+  // communicator set that is overlapped with the collision: Full/All are the
+  // full-population exchanges; Partial is the experimental direction-filtered
+  // exchange (equivalent to Full only under narrow conditions and must be
+  // requested explicitly).  The collision split and the send/pack order are
+  // identical for all three.
   template <typename CELLDYNAMICS, flbcomm::CommMode Mode = flbcomm::CommMode::Full,
             typename FieldType>
   void ApplyCellDynamicsWithHiddenComm(const BlockFieldManager<FieldType, T, LatSet::d>& BFM);
 
 
+  // Experimental: direction-filtered Partial exchange.  It refreshes only the
+  // populations in the per-link direction subset and is not a complete ghost
+  // exchange; Full/All are the supported ghost contract.
   void NormalCommunicate();
   void NormalCommunicate(std::int64_t count);
 
@@ -647,6 +672,7 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   void InterpolateCommunicate();
   void InterpolateCommunicate(std::int64_t count);
 
+  // Supported default: the full exchange (equivalent to FullCommunicate).
   void Communicate();
   void Communicate(std::int64_t count);
 

@@ -43,11 +43,11 @@ using VelField = BlockFieldManager<VELOCITY<T, LatSet::d>, T, LatSet::d>;
 enum class Mode { Partial, Full, All, Field };
 
 static Mode parseMode(const char* s) {
-  const std::string m = s ? s : "partial";
-  if (m == "full") return Mode::Full;
+  const std::string m = s ? s : "full";
+  if (m == "partial") return Mode::Partial;
   if (m == "all") return Mode::All;
   if (m == "field") return Mode::Field;
-  return Mode::Partial;
+  return Mode::Full;
 }
 
 static const char* modeName(Mode m) {
@@ -140,7 +140,8 @@ struct Sim {
     } else {
       Lattice->Stream();
       if constexpr (M == Mode::Partial) {
-        Lattice->template ApplyCellDynamicsWithHiddenComm<NSTask>(*FlagFM);
+        Lattice->template ApplyCellDynamicsWithHiddenComm<
+          NSTask, flbcomm::CommMode::Partial>(*FlagFM);
       } else if constexpr (M == Mode::Full) {
         Lattice->template ApplyCellDynamicsWithHiddenComm<
           NSTask, flbcomm::CommMode::Full>(*FlagFM);
