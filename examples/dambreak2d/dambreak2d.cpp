@@ -167,8 +167,8 @@ int main(int argc, char* argv[]) {
   //                [&](auto& field, std::size_t id) { field.SetField(id, AABBFlag); });
   // FlagFM.template SetupBoundary<LatSet>(cavity, BouncebackFlag);
 
-  // vtmo::ScalarWriter Flagvtm("Flag", FlagFM);
-  // vtmo::vtmWriter<T, LatSet::d> FlagWriter("Flag", Geo, 1);
+  // vtm::ScalarWriter Flagvtm("Flag", FlagFM);
+  // vtm::vtmWriter<T, LatSet::d> FlagWriter("Flag", Geo, 1);
   // FlagWriter.addWriterSet(Flagvtm);
   // FlagWriter.WriteBinary();
 
@@ -240,12 +240,12 @@ int main(int argc, char* argv[]) {
   // NS_BB("NS_BB", NSLattice, FlagFM, BouncebackFlag, VoidFlag);
 
   // ------------------ define writers ------------------
-  vtmo::ScalarWriter rhovtm("rho", NSLattice.getField<RHO<T>>());
-  vtmo::ScalarWriter MassWriter("Mass", NSLattice.getField<olbfs::MASS<T>>());
-  vtmo::VectorWriter VeloWriter("Velo", NSLattice.getField<VELOCITY<T, LatSet::d>>());
-  vtmo::ScalarWriter VOFWriter("VOF", NSLattice.getField<olbfs::VOLUMEFRAC<T>>());
-  vtmo::ScalarWriter StateWriter("State", NSLattice.getField<olbfs::STATE>());
-  vtmo::vtmWriter<T, LatSet::d> Writer("dambreak2d", Geo, 1);
+  vtm::ScalarWriter rhovtm("rho", NSLattice.getField<RHO<T>>());
+  vtm::ScalarWriter MassWriter("Mass", NSLattice.getField<olbfs::MASS<T>>());
+  vtm::VectorWriter VeloWriter("Velo", NSLattice.getField<VELOCITY<T, LatSet::d>>());
+  vtm::ScalarWriter VOFWriter("VOF", NSLattice.getField<olbfs::VOLUMEFRAC<T>>());
+  vtm::ScalarWriter StateWriter("State", NSLattice.getField<olbfs::STATE>());
+  vtm::vtmWriter<T, LatSet::d> Writer("dambreak2d", Geo, 1);
   Writer.addWriterSet(rhovtm, MassWriter, VOFWriter, VeloWriter, StateWriter);
 
   FieldStatistics RhoStat(NSLattice.getField<RHO<T>>());

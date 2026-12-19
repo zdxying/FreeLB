@@ -226,11 +226,11 @@ int main(int argc, char* argv[]) {
     lattice.NormalFullCommunicate();
   });
 
-  vtmo::PhysVectorWriter velocityWriter(
+  vtm::PhysVectorWriter velocityWriter(
     "physVelocity", velFM,
     std::bind(&BaseConverter<T>::getPhysU<LatSet::d>, &conv,
               std::placeholders::_1));
-  vtmo::vtmWriter<T, LatSet::d> writer("couette3d", geo);
+  vtm::vtmWriter<T, LatSet::d> writer("couette3d", geo);
   writer.addWriterSet(velocityWriter);
 
   for (int step = 0; step < MaxStep; ++step) {

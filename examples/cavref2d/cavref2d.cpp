@@ -150,8 +150,8 @@ int main(int argc, char* argv[]) {
     if (util::isFlag(field.get(id), BouncebackFlag)) field.SetField(id, BBMovingWallFlag);
   });
 
-  vtmo::ScalarWriter FlagWriter("flag", FlagFM);
-  vtmo::vtmWriter<T, LatSet::d> GeoWriter("GeoFlag", Geo, 1);
+  vtm::ScalarWriter FlagWriter("flag", FlagFM);
+  vtm::vtmWriter<T, LatSet::d> GeoWriter("GeoFlag", Geo, 1);
   GeoWriter.addWriterSet(FlagWriter);
   GeoWriter.WriteBinary();
 
@@ -198,9 +198,9 @@ int main(int argc, char* argv[]) {
   // using TaskSelectorRhoU = tmp::TaskSelector<TaskCollectionRhoU, std::uint8_t, CELL>;
 
   // writers
-  vtmo::ScalarWriter RhoWriter("Rho", NSLattice.getField<RHO<T>>());
-  vtmo::VectorWriter VecWriter("Velocity", NSLattice.getField<VELOCITY<T, 2>>());
-  vtmo::vtmWriter<T, LatSet::d> NSWriter("cavref2d", Geo, 1);
+  vtm::ScalarWriter RhoWriter("Rho", NSLattice.getField<RHO<T>>());
+  vtm::VectorWriter VecWriter("Velocity", NSLattice.getField<VELOCITY<T, 2>>());
+  vtm::vtmWriter<T, LatSet::d> NSWriter("cavref2d", Geo, 1);
   NSWriter.addWriterSet(RhoWriter, VecWriter);
 
   // count and timer

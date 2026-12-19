@@ -111,8 +111,8 @@ int main() {
   FlagFM.ReadOctree(reader.getTree(), AABBFlag);
   FlagFM.SetupBoundary<LatSet>(AABBFlag, VoidFlag, BdFlag);
 
-  vtmwriter::ScalarWriter GeoFlagWriter("flag", FlagFM);
-  vtmwriter::vtmWriter<T, LatSet::d> GeoWriter("GeoFlag", blockgeometry);
+  vtm::ScalarWriter GeoFlagWriter("flag", FlagFM);
+  vtm::vtmWriter<T, LatSet::d> GeoWriter("GeoFlag", blockgeometry);
   GeoWriter.addWriterSet(GeoFlagWriter);
   GeoWriter.WriteBinary();
 

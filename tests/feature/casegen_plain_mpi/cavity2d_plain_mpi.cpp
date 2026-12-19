@@ -170,9 +170,9 @@ int main(int argc, char* argv[]) {
   BlockBoundaryManager BM(&NS_Bd_1_Wall, &NS_Bd_2_MovingWall);
 
   // ------------------ writers ------------------
-  vtmo::ScalarWriter RhoWriter("Rho", NSLattice.getField<RHO<T>>());
-  vtmo::VectorWriter VelocityWriter("Velocity", NSLattice.getField<VELOCITY<T, LatSet::d>>());
-  vtmo::vtmWriter<T, LatSet::d> NSWriter("cavity2d_plain_mpi", Geo);
+  vtm::ScalarWriter RhoWriter("Rho", NSLattice.getField<RHO<T>>());
+  vtm::VectorWriter VelocityWriter("Velocity", NSLattice.getField<VELOCITY<T, LatSet::d>>());
+  vtm::vtmWriter<T, LatSet::d> NSWriter("cavity2d_plain_mpi", Geo);
   NSWriter.addWriterSet(RhoWriter, VelocityWriter);
 
   // ------------------ restart ------------------

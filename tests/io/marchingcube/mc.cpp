@@ -109,9 +109,9 @@ int main() {
   // vector field
   BlockFieldManager<VELOCITY<T, 3>, T, 3> velo(Geo, Vector<T, 3>{T{1}, T{2}, T{3}});
 
-  vtmwriter::ScalarWriter FlagWriter("flag", flag);
-  vtmwriter::ScalarWriter ScalarWriter("scalar", scalar);
-  vtmwriter::vtmWriter<T, 3> Writer("mc", Geo);
+  vtm::ScalarWriter FlagWriter("flag", flag);
+  vtm::ScalarWriter ScalarWriter("scalar", scalar);
+  vtm::vtmWriter<T, 3> Writer("mc", Geo);
   Writer.addWriterSet(FlagWriter, ScalarWriter);
   Writer.WriteBinary();
 

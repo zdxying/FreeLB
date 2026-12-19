@@ -264,8 +264,8 @@ int main(int argc, char* argv[]) {
                  [&](auto& field, std::size_t id) { field.SetField(id, AABBFlag); });
   FlagFM.template SetupBoundary<LatSet0>(cavity, BouncebackFlag);
 
-  vtmo::ScalarWriter FlagWriter("flag", FlagFM);
-  vtmo::vtmWriter<T, 2> GeoWriter("GeoFlag", Geo, 1);
+  vtm::ScalarWriter FlagWriter("flag", FlagFM);
+  vtm::vtmWriter<T, 2> GeoWriter("GeoFlag", Geo, 1);
   GeoWriter.addWriterSet(FlagWriter);
   GeoWriter.WriteBinary();
 
@@ -370,10 +370,10 @@ int main(int argc, char* argv[]) {
   BlockLatManagerCoupling THbuoyancy(NSLattice, THLattice);
 
   // writer
-  vtmo::ScalarWriter CWriter("Conc", SOLattice.getField<CONC<T>>());
-  vtmo::ScalarWriter StateWriter("State", CA.getField<CA::STATE>());
-  vtmo::VectorWriter VecWriter("Velocity", NSLattice.getField<VELOCITY<T, 2>>());
-  vtmo::vtmWriter<T, 2> MainWriter("cazsblock2d", Geo, 1);
+  vtm::ScalarWriter CWriter("Conc", SOLattice.getField<CONC<T>>());
+  vtm::ScalarWriter StateWriter("State", CA.getField<CA::STATE>());
+  vtm::VectorWriter VecWriter("Velocity", NSLattice.getField<VELOCITY<T, 2>>());
+  vtm::vtmWriter<T, 2> MainWriter("cazsblock2d", Geo, 1);
   MainWriter.addWriterSet(CWriter, StateWriter, VecWriter);
 
   // count and timer

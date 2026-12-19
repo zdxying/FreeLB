@@ -895,22 +895,22 @@ def _writer_lines(spec: CaseSpec) -> Tuple[List[str], List[str]]:
         if "RHO" not in spec.fields:
             raise CasegenError("[output] rho writer requires RHO in [fields]")
         decls.append(
-            'vtmo::ScalarWriter RhoWriter("Rho", NSLattice.getField<RHO<T>>());'
+            'vtm::ScalarWriter RhoWriter("Rho", NSLattice.getField<RHO<T>>());'
         )
         built.append("RhoWriter")
     if "velocity" in writers:
         decls.append(
-            'vtmo::VectorWriter VelocityWriter("Velocity", '
+            'vtm::VectorWriter VelocityWriter("Velocity", '
             "NSLattice.getField<VELOCITY<T, LatSet::d>>());"
         )
         built.append("VelocityWriter")
     if "flag" in writers:
-        decls.append('vtmo::ScalarWriter FlagWriter("flag", FlagFM);')
+        decls.append('vtm::ScalarWriter FlagWriter("flag", FlagFM);')
         built.append("FlagWriter")
 
     if not built:
         return [], []
-    use = ['vtmo::vtmWriter<T, LatSet::d> NSWriter("%s", Geo);' % spec.name]
+    use = ['vtm::vtmWriter<T, LatSet::d> NSWriter("%s", Geo);' % spec.name]
     use.append("NSWriter.addWriterSet(%s);" % ", ".join(built))
     return decls + use, ["NSWriter.WriteBinary(MainLoopTimer());"]
 

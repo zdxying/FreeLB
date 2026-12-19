@@ -114,8 +114,8 @@ int main() {
     if (util::isFlag(field.get(id), BouncebackFlag)) field.SetField(id, OutletFlag);
   });
 
-  vtmwriter::ScalarWriter FlagWriter("flag", FlagFM);
-  vtmwriter::vtmWriter<T, LatSet::d> GeoWriter("GeoFlag", Geo);
+  vtm::ScalarWriter FlagWriter("flag", FlagFM);
+  vtm::vtmWriter<T, LatSet::d> GeoWriter("GeoFlag", Geo);
   GeoWriter.addWriterSet(FlagWriter);
   GeoWriter.WriteBinary();
 
@@ -157,9 +157,9 @@ int main() {
   using collisionTask = collision::BGK<moment::useFieldrhoU<CELL>, equilibrium::SecondOrder<CELL>>;
 
   // writers
-  vtmwriter::ScalarWriter RhoWriter("Rho", NSLattice.getField<RHO<T>>());
-  vtmwriter::VectorWriter VecWriter("Velocity", NSLattice.getField<VELOCITY<T, 2>>());
-  vtmwriter::vtmWriter<T, LatSet::d> NSWriter("cavblock2d", Geo);
+  vtm::ScalarWriter RhoWriter("Rho", NSLattice.getField<RHO<T>>());
+  vtm::VectorWriter VecWriter("Velocity", NSLattice.getField<VELOCITY<T, 2>>());
+  vtm::vtmWriter<T, LatSet::d> NSWriter("cavblock2d", Geo);
   NSWriter.addWriterSet(RhoWriter, VecWriter);
 
   // count and timer

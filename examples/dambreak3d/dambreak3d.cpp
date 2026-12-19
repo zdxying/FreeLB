@@ -158,8 +158,8 @@ int main(int argc, char* argv[]) {
   //                [&](auto& field, std::size_t id) { field.SetField(id, AABBFlag); });
   // FlagFM.template SetupBoundary<LatSet>(cavity, BouncebackFlag);
 
-  // vtmo::ScalarWriter Flagvtm("Flag", FlagFM);
-  // vtmo::vtmWriter<T, LatSet::d> FlagWriter("Flag", Geo, 1);
+  // vtm::ScalarWriter Flagvtm("Flag", FlagFM);
+  // vtm::vtmWriter<T, LatSet::d> FlagWriter("Flag", Geo, 1);
   // FlagWriter.addWriterSet(Flagvtm);
   // FlagWriter.WriteBinary();
 
@@ -228,16 +228,16 @@ int main(int argc, char* argv[]) {
   // NS_BB("NS_BB", NSLattice, FlagFM, BouncebackFlag, VoidFlag);
 
   // ------------------ define writers ------------------
-  // vtmo::ScalarWriter rhovtm("rho", NSLattice.getField<RHO<T>>());
-  // vtmo::ScalarWriter MassWriter("Mass", NSLattice.getField<olbfs::MASS<T>>());
-  // vtmo::VectorWriter VeloWriter("Velo", NSLattice.getField<VELOCITY<T, LatSet::d>>());
-  // vtmo::ScalarWriter VOFWriter("VOF", NSLattice.getField<olbfs::VOLUMEFRAC<T>>());
-  // vtmo::ScalarWriter StateWriter("State", NSLattice.getField<olbfs::STATE>());
-  vtmo::PhysScalarWriter<StrainRateMag<T>, LatSet::d, float> PhysShearRateWriter("ShearRate", NSLattice.getField<StrainRateMag<T>>(),
+  // vtm::ScalarWriter rhovtm("rho", NSLattice.getField<RHO<T>>());
+  // vtm::ScalarWriter MassWriter("Mass", NSLattice.getField<olbfs::MASS<T>>());
+  // vtm::VectorWriter VeloWriter("Velo", NSLattice.getField<VELOCITY<T, LatSet::d>>());
+  // vtm::ScalarWriter VOFWriter("VOF", NSLattice.getField<olbfs::VOLUMEFRAC<T>>());
+  // vtm::ScalarWriter StateWriter("State", NSLattice.getField<olbfs::STATE>());
+  vtm::PhysScalarWriter<StrainRateMag<T>, LatSet::d, float> PhysShearRateWriter("ShearRate", NSLattice.getField<StrainRateMag<T>>(),
   std::bind(&BaseConverter<T>::getPhysStrainRate, &BaseConv, std::placeholders::_1));
-  vtmo::PhysVectorWriter<VELOCITY<T, LatSet::d>, LatSet::d, float> physVeloWriter("physVelocity",NSLattice.getField<VELOCITY<T, LatSet::d>>(),
+  vtm::PhysVectorWriter<VELOCITY<T, LatSet::d>, LatSet::d, float> physVeloWriter("physVelocity",NSLattice.getField<VELOCITY<T, LatSet::d>>(),
   std::bind(&BaseConverter<T>::getPhysU<LatSet::d>, &BaseConv, std::placeholders::_1));
-  vtmo::vtmWriter<T, LatSet::d> Writer("dambreak3d", Geo, 1);
+  vtm::vtmWriter<T, LatSet::d> Writer("dambreak3d", Geo, 1);
   Writer.addWriterSet(PhysShearRateWriter, physVeloWriter);
 
   FieldStatistics RhoStat(NSLattice.getField<RHO<T>>());

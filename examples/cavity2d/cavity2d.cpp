@@ -139,8 +139,8 @@ int main(int argc, char* argv[]) {
     if (util::isFlag(field.get(id), BouncebackFlag)) field.SetField(id, BBMovingWallFlag);
   });
   // write flag field
-  vtmo::ScalarWriter FlagWriter("flag", FlagFM);
-  vtmo::vtmWriter<T, LatSet::d> GeoWriter("GeoFlag", Geo, 1);
+  vtm::ScalarWriter FlagWriter("flag", FlagFM);
+  vtm::vtmWriter<T, LatSet::d> GeoWriter("GeoFlag", Geo, 1);
   GeoWriter.addWriterSet(FlagWriter);
   GeoWriter.WriteBinary();
 
@@ -189,14 +189,14 @@ int main(int argc, char* argv[]) {
   using TaskSelectorRhoU = tmp::TaskSelector<TaskCollectionRhoU, std::uint8_t, CELL>;
 
   // ------------------ define writers ------------------
-  // vtmo::ScalarWriter RhoWriter("Rho", NSLattice.getField<RHO<T>>());
-  vtmo::PhysScalarWriter physRhoWriter("physRho", NSLattice.getField<RHO<T>>(),
+  // vtm::ScalarWriter RhoWriter("Rho", NSLattice.getField<RHO<T>>());
+  vtm::PhysScalarWriter physRhoWriter("physRho", NSLattice.getField<RHO<T>>(),
     std::bind(&BaseConverter<T>::getPhysRho, &BaseConv, std::placeholders::_1));
-  // vtmo::VectorWriter VecWriter("Velocity", NSLattice.getField<VELOCITY<T, LatSet::d>>());
-  vtmo::PhysVectorWriter physVecWriter("physVelocity",
+  // vtm::VectorWriter VecWriter("Velocity", NSLattice.getField<VELOCITY<T, LatSet::d>>());
+  vtm::PhysVectorWriter physVecWriter("physVelocity",
     NSLattice.getField<VELOCITY<T, LatSet::d>>(),
     std::bind(&BaseConverter<T>::getPhysU<LatSet::d>, &BaseConv, std::placeholders::_1));
-  vtmo::vtmWriter<T, LatSet::d> NSWriter("cavity2d", Geo);
+  vtm::vtmWriter<T, LatSet::d> NSWriter("cavity2d", Geo);
   NSWriter.addWriterSet(physRhoWriter, physVecWriter);
 
   // ------------------ restart: restore the snapshot ------------------

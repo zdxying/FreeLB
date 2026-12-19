@@ -134,8 +134,8 @@ int main() {
     if (util::isFlag(field.get(id), BouncebackFlag)) field.SetField(id, PeriodicFlag);
   });
 
-  vtmwriter::ScalarWriter FlagWriter("flag", FlagFM);
-  vtmwriter::vtmWriter<T, 2> GeoWriter("GeoFlag", Geo);
+  vtm::ScalarWriter FlagWriter("flag", FlagFM);
+  vtm::vtmWriter<T, 2> GeoWriter("GeoFlag", Geo);
   GeoWriter.addWriterSet(FlagWriter);
   GeoWriter.WriteBinary();
 
@@ -181,12 +181,12 @@ int main() {
   using TaskSelectorRhoU = tmp::TaskSelector<TaskCollectionRhoU, std::uint8_t, CELL>;
 
   // writers
-  vtmo::ScalarWriter RhoWriter("Rho", NSLattice.getField<RHO<T>>());
-  vtmo::PhysVectorWriter PhysVecWriter("Velocity", NSLattice.getField<VELOCITY<T, 2>>(),
+  vtm::ScalarWriter RhoWriter("Rho", NSLattice.getField<RHO<T>>());
+  vtm::PhysVectorWriter PhysVecWriter("Velocity", NSLattice.getField<VELOCITY<T, 2>>(),
     std::bind(&BaseConverter<T>::getPhysU<2>, &BaseConv, std::placeholders::_1));
-  vtmo::PhysScalarWriter PhysShearRateWriter("ShearRate", NSLattice.getField<StrainRateMag<T>>(),
+  vtm::PhysScalarWriter PhysShearRateWriter("ShearRate", NSLattice.getField<StrainRateMag<T>>(),
     std::bind(&BaseConverter<T>::getPhysStrainRate, &BaseConv, std::placeholders::_1));
-  vtmo::vtmWriter<T, LatSet::d> NSWriter("couette2d", Geo);
+  vtm::vtmWriter<T, LatSet::d> NSWriter("couette2d", Geo);
   NSWriter.addWriterSet(RhoWriter, PhysVecWriter, PhysShearRateWriter);
   
   // count and timer

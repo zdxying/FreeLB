@@ -178,8 +178,8 @@ int main(int argc, char* argv[]) {
     if (util::isFlag(field.get(id), BouncebackFlag)) field.SetField(id, ColdWallFlag);
   });
 
-  vtmo::ScalarWriter FlagWriter("flag", FlagFM);
-  vtmo::vtmWriter<T, 2> GeoWriter("GeoFlag", Geo, 1);
+  vtm::ScalarWriter FlagWriter("flag", FlagFM);
+  vtm::vtmWriter<T, 2> GeoWriter("GeoFlag", Geo, 1);
   GeoWriter.addWriterSet(FlagWriter);
   GeoWriter.WriteBinary();
 
@@ -253,14 +253,14 @@ int main(int argc, char* argv[]) {
   BlockLatManagerCoupling THBuoyancy(NSLattice, THLattice);
 
   // ------------------ define writers ------------------
-  vtmo::PhysScalarWriter TWriter(
+  vtm::PhysScalarWriter TWriter(
     "Temperature", THLattice.getField<TEMP<T>>(),
     std::bind(&TempConverter<T>::getPhysRho, &TempConv, std::placeholders::_1));
-  vtmo::PhysVectorWriter VWriter(
+  vtm::PhysVectorWriter VWriter(
     "Velocity", NSLattice.getField<VELOCITY<T, 2>>(),
     std::bind(&BaseConverter<T>::template getPhysU<LatSet0::d>, &BaseConv,
               std::placeholders::_1));
-  vtmo::vtmWriter<T, 2> Writer("natconve2d", Geo, 1);
+  vtm::vtmWriter<T, 2> Writer("natconve2d", Geo, 1);
   Writer.addWriterSet(TWriter, VWriter);
 
   // ------------------ run ------------------

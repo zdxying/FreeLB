@@ -160,9 +160,9 @@ int main(int argc, char* argv[]) {
   using TaskSelectorRhoU = tmp::TaskSelector<TaskCollectionRhoU, std::uint8_t, CELL>;
 
   // ------------------ writers ------------------
-  vtmo::ScalarWriter RhoWriter("Rho", NSLattice.getField<RHO<T>>());
-  vtmo::VectorWriter VelocityWriter("Velocity", NSLattice.getField<VELOCITY<T, LatSet::d>>());
-  vtmo::vtmWriter<T, LatSet::d> NSWriter("cavity2d_les", Geo);
+  vtm::ScalarWriter RhoWriter("Rho", NSLattice.getField<RHO<T>>());
+  vtm::VectorWriter VelocityWriter("Velocity", NSLattice.getField<VELOCITY<T, LatSet::d>>());
+  vtm::vtmWriter<T, LatSet::d> NSWriter("cavity2d_les", Geo);
   NSWriter.addWriterSet(RhoWriter, VelocityWriter);
 
   // ------------------ restart ------------------

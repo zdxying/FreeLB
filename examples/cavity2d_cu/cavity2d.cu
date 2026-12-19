@@ -134,8 +134,8 @@ int main() {
   // do not forget to copy to device
   FlagFM.copyToDevice();
 
-  // vtmwriter::ScalarWriter FlagWriter("flag", FlagFM);
-  // vtmwriter::vtmWriter<T, LatSet::d> GeoWriter("GeoFlag", Geo);
+  // vtm::ScalarWriter FlagWriter("flag", FlagFM);
+  // vtm::vtmWriter<T, LatSet::d> GeoWriter("GeoFlag", Geo);
   // GeoWriter.addWriterSet(FlagWriter);
   // GeoWriter.WriteBinary();
 
@@ -184,9 +184,9 @@ int main() {
   using TaskSelectorRhoU = tmp::TaskSelector<TaskCollectionRhoU, std::uint8_t, CELL>;
 
   // writers
-  vtmwriter::ScalarWriter RhoWriter("Rho", NSLattice.getField<RHO<T>>());
-  vtmwriter::VectorWriter VecWriter("Velocity", NSLattice.getField<VELOCITY<T, LatSet::d>>());
-  vtmwriter::vtmWriter<T, LatSet::d> NSWriter("cavblock2dcu", Geo);
+  vtm::ScalarWriter RhoWriter("Rho", NSLattice.getField<RHO<T>>());
+  vtm::VectorWriter VecWriter("Velocity", NSLattice.getField<VELOCITY<T, LatSet::d>>());
+  vtm::vtmWriter<T, LatSet::d> NSWriter("cavblock2dcu", Geo);
   NSWriter.addWriterSet(RhoWriter, VecWriter);
 
   Printer::Print_BigBanner(std::string("Start Calculation..."));

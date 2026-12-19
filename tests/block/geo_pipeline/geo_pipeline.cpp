@@ -49,14 +49,14 @@ void checkBlockReader() {
   CHECK_EQ(geo3d.getTotalCellNum(), std::size_t(3456));
 
   BlockFieldManager<FlagField, T, 2> flag2d(geo2d, std::uint8_t(1));
-  vtmwriter::ScalarWriter writer2d("flag", flag2d);
-  vtmwriter::vtmWriter<T, 2> geoWriter2d("Geo2", geo2d);
+  vtm::ScalarWriter writer2d("flag", flag2d);
+  vtm::vtmWriter<T, 2> geoWriter2d("Geo2", geo2d);
   geoWriter2d.addWriterSet(writer2d);
   geoWriter2d.WriteBinary();
 
   BlockFieldManager<FlagField, T, 3> flag3d(geo3d, std::uint8_t(1));
-  vtmwriter::ScalarWriter writer3d("flag", flag3d);
-  vtmwriter::vtmWriter<T, 3> geoWriter3d("Geo3", geo3d);
+  vtm::ScalarWriter writer3d("flag", flag3d);
+  vtm::vtmWriter<T, 3> geoWriter3d("Geo3", geo3d);
   geoWriter3d.addWriterSet(writer3d);
   geoWriter3d.WriteBinary();
 }
@@ -134,8 +134,8 @@ void checkAdaptiveDecomposition() {
                  [&](FlagField& field, std::size_t id) { field.SetField(id, std::uint8_t(2)); });
   flagFM.template SetupBoundary<D3Q19<T>>(cavity, std::uint8_t(4));
 
-  vtmwriter::ScalarWriter writer("flag", flagFM);
-  vtmwriter::vtmWriter<T, 3> geoWriter("GeoFlag", geo);
+  vtm::ScalarWriter writer("flag", flagFM);
+  vtm::vtmWriter<T, 3> geoWriter("GeoFlag", geo);
   geoWriter.addWriterSet(writer);
   geoWriter.WriteBinary();
 }

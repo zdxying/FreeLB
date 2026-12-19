@@ -188,9 +188,9 @@ int main(int argc, char* argv[]) {
   NS_Peri.Setup(periodic_lo, NbrDirection::XN, periodic_hi, NbrDirection::XP);
 
   // ------------------ writers ------------------
-  vtmo::ScalarWriter RhoWriter("Rho", NSLattice.getField<RHO<T>>());
-  vtmo::VectorWriter VelocityWriter("Velocity", NSLattice.getField<VELOCITY<T, LatSet::d>>());
-  vtmo::vtmWriter<T, LatSet::d> NSWriter("couette2d_plain", Geo);
+  vtm::ScalarWriter RhoWriter("Rho", NSLattice.getField<RHO<T>>());
+  vtm::VectorWriter VelocityWriter("Velocity", NSLattice.getField<VELOCITY<T, LatSet::d>>());
+  vtm::vtmWriter<T, LatSet::d> NSWriter("couette2d_plain", Geo);
   NSWriter.addWriterSet(RhoWriter, VelocityWriter);
 
   // ------------------ restart ------------------
