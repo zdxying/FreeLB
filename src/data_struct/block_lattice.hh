@@ -2179,14 +2179,7 @@ void DynamicBlockLatticeHelper2D<T, LatSet, TypePack>::GeoRefine(int OptProcNum,
 
 template <typename T, typename LatSet, typename TypePack>
 void DynamicBlockLatticeHelper2D<T, LatSet, TypePack>::PopFieldInit() {
-  // rho field data transfer could be done here
-  // BlockLatMan.template getField<GenericRho>().InitAndComm(
-  // BlockGeoHelper, BlockLatMan.getConverter().getLatRhoInit());
-  // pop field data, this assumes that other fields like rho and velocity have been
-  // transfered
-  // BlockLatMan.template getField<POP<T, LatSet::q>>().Init(BlockGeoHelper);
-  // now pops field data is transferred, but conversion of distribution function
-  // between blocks of different refinement levels is not done yet.
+  // Convert populations between blocks of different refinement levels.
   // The new fields already hold old values from every rank, so the conversion
   // walks the global old block set; geometry alone defines the intersection.
   const auto& oldBlocks = BlockGeoHelper.getAllOldBasicBlocks();

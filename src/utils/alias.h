@@ -22,15 +22,9 @@
 
 #pragma once
 
-// ---------------------------------------------------------------------------
-// Distribution-function container.
-//
-// POP is always CyclicArray.  The former VMM double-mapping experiment was
-// retired: a branch-free 1x mapping cannot be correct for arbitrary logical
-// counts (the alias boundary is the device allocation granularity).  The
-// FREELB_POP_ARRAY name is kept because POP is looked up by type in
-// GenericFieldBase and the host/cudev aliases must agree.
-// ---------------------------------------------------------------------------
+// POP storage container is always CyclicArray.  FREELB_POP_ARRAY is kept
+// because POP is looked up by type in GenericFieldBase and host/cudev aliases
+// must agree.
 #define FREELB_POP_ARRAY CyclicArray
 
 // POP storage element type: with FREELB_POP_FP16 (CUDA builds only) the

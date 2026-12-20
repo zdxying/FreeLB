@@ -23,11 +23,7 @@
 
 #include "geometry/geometry2d.h"
 
-///////////////////////////////////////
-// Geometry2D
-////////////////////////////////////////
-
-// peripheral cells will be automatically added to the geometry
+// Geometry2D implementation; peripheral cells are added automatically.
 template <typename T>
 Geometry2D<T>::Geometry2D(int Nx, int Ny, const AABB<T, 2> &AABBs, T voxelSize,
                           const Vector<T, 2> &min, std::uint8_t AABBflag,
@@ -97,30 +93,6 @@ void Geometry2D<T>::SetupBoundary(std::uint8_t AABBflag,
 
 template <typename T>
 void Geometry2D<T>::setFlag(const AABB<T, 2> &AABBs, std::uint8_t flag) {
-  // // get cuboid defined by AABBs
-  // Vector<T, 2> min = AABBs.getMin();
-  // Vector<T, 2> max = AABBs.getMax();
-  // // get index of min and max
-  // Vector<int, 2> idx_min(int((min[0] - this->getMin()[0]) / _voxelSize),
-  //                        int((min[1] - this->getMin()[1]) / _voxelSize));
-  // for (int i = 0; i < 2; ++i) {
-  //   if (idx_min[i] < 0) idx_min[i] = 0;
-  // }
-  // Vector<int, 2> idx_max(int((max[0] - this->getMin()[0]) / _voxelSize),
-  //                        int((max[1] - this->getMin()[1]) / _voxelSize));
-  // if (idx_max[0] > _Nx - 1) idx_max[0] = _Nx - 1;
-  // if (idx_max[1] > _Ny - 1) idx_max[1] = _Ny - 1;
-  // // set flag
-  // for (int j = idx_min[1]; j <= idx_max[1]; ++j) {
-  //   for (int i = idx_min[0]; i <= idx_max[0]; ++i) {
-  //     int id = getIndex(Vector<int, 2>(i, j));
-  //     // check if there is a voxel
-  //     const Vector<T, 2> &voxel = _Voxels[id];
-  //     // check if voxel is inside AABBs
-  //     if (AABBs.isInside(voxel)) GeometryFlag.SetField(id, flag);
-  //   }
-  // }
-  // use lambda function
   forEachVoxel(AABBs,
                [this, flag](int id) { GeometryFlag.SetField(id, flag); });
 }
@@ -128,30 +100,6 @@ void Geometry2D<T>::setFlag(const AABB<T, 2> &AABBs, std::uint8_t flag) {
 template <typename T>
 void Geometry2D<T>::setFlag(const AABB<T, 2> &AABBs, std::uint8_t fromflag,
                             std::uint8_t flag) {
-  // // get cuboid defined by AABBs
-  // Vector<T, 2> min = AABBs.getMin();
-  // Vector<T, 2> max = AABBs.getMax();
-  // // get index of min and max
-  // Vector<int, 2> idx_min(int((min[0] - this->getMin()[0]) / _voxelSize),
-  //                        int((min[1] - this->getMin()[1]) / _voxelSize));
-  // for (int i = 0; i < 2; ++i) {
-  //   if (idx_min[i] < 0) idx_min[i] = 0;
-  // }
-  // Vector<int, 2> idx_max(int((max[0] - this->getMin()[0]) / _voxelSize),
-  //                        int((max[1] - this->getMin()[1]) / _voxelSize));
-  // if (idx_max[0] > _Nx - 1) idx_max[0] = _Nx - 1;
-  // if (idx_max[1] > _Ny - 1) idx_max[1] = _Ny - 1;
-  // // set flag
-  // for (int j = idx_min[1]; j <= idx_max[1]; ++j) {
-  //   for (int i = idx_min[0]; i <= idx_max[0]; ++i) {
-  //     int id = getIndex(Vector<int, 2>(i, j));
-  //     const Vector<T, 2> &voxel = _Voxels[id];
-  //     // check if voxel is inside AABBs
-  //     if (AABBs.isInside(voxel) && GeometryFlag.get(id) == fromflag)
-  //       GeometryFlag.SetField(id, flag);
-  //   }
-  // }
-  // use lambda function
   forEachVoxel(AABBs, fromflag,
                [this, flag](int id) { GeometryFlag.SetField(id, flag); });
 }

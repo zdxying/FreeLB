@@ -65,9 +65,7 @@ void VoxelGeometryBuilder<T>::addStl(StlReader<T>& reader, std::uint16_t entity,
 
   const AABB<T, 3> meshBox(reader.getMin(), reader.getMax());
 
-  // Occupancy: every cell whose center the octree marks as inside.  The octree
-  // leaf grid is centered on the mesh and is not aligned with this geometry's
-  // grid, so the point query, not a leaf-index copy, is the contract.
+  // Classify by octree point query; its leaf grid is not aligned with this grid.
   Vector<int, 3> lo, hi;
   cellRange(meshBox, lo, hi);
   for (int k = lo[2]; k <= hi[2]; ++k) {
@@ -80,10 +78,8 @@ void VoxelGeometryBuilder<T>::addStl(StlReader<T>& reader, std::uint16_t entity,
     }
   }
 
-  // Surface band: mark a superset of the cells within bandWidth of the surface.
-  // A boundary leaf contains surface, so any cell center within bandWidth of the
-  // surface is inside that leaf's box expanded by bandWidth.  This keeps the
-  // O(triangles) exact distance/normal evaluation off the interior and far field.
+  // Candidate band: cells inside boundary leaf boxes expanded by bandWidth;
+  // exact distance/normal is evaluated only for candidates.
   std::vector<Octree<T>*> leaves;
   reader.getTree()->getLeafs(leaves);
   std::vector<std::uint8_t> candidate(_geometry.size(), std::uint8_t{0});
@@ -133,9 +129,7 @@ void VoxelGeometryBuilder<T>::addBox(const AABB<T, 3>& box, std::uint16_t entity
       }
     }
   }
-  // A Domain primitive describes an occupancy region, not a wall; its outer
-  // boundary is the domain edge, not a surface.  Only Solid primitives need
-  // band samples.  An STL keeps the source-surface behavior above.
+  // Domain is an occupancy region, not a wall; only Solid contributes band samples.
   if (role == VoxelRole::Solid) addBoxBand(box, entity);
 }
 
@@ -296,8 +290,7 @@ void VoxelGeometryBuilder<T>::writeVoxel(std::size_t id, VoxelRole role,
                                          std::uint16_t material) {
   switch (role) {
     case VoxelRole::Solid:
-      // A solid always wins: an embedded obstacle must not be erased by a later
-      // domain box, and its entity/material must survive.
+      // Solid always wins; entity/material must survive a later domain box.
       _geometry._role[id] = VoxelRole::Solid;
       _geometry._entity[id] = entity;
       _geometry._material[id] = material;
@@ -345,9 +338,7 @@ void VoxelGeometryBuilder<T>::checkClosed(StlReader<T>& reader, T voxelSize,
     std::exit(1);
   }
 
-  // Quantise before comparing so vertices that were written with different
-  // round-off collapse to one key.  The step is tied to the voxel size because
-  // features smaller than that cannot be represented by this grid anyway.
+  // Quantise by voxel size so round-off differences collapse to one key.
   const T step = std::max(T(1e-9), voxelSize * T(1e-6));
   std::map<std::array<long long, 3>, int> vertexIds;
   std::map<std::pair<int, int>, int> edgeCount;

@@ -346,8 +346,6 @@ __any__ void getRLoc(const Vector<T, 2> &loc, const Vector<T, 2> &loc0,
   T dy = loc[1] - loc0[1];
   result[0] = dx * std::cos(theta) + dy * std::sin(theta);
   result[1] = -dx * std::sin(theta) + dy * std::cos(theta);
-  // return Vector<T, 2>(dx * std::cos(theta) + dy * std::sin(theta),
-  //                     -dx * std::sin(theta) + dy * std::cos(theta));
 }
 template <typename T>
 __any__ constexpr Vector<T, 2> getGLoc(const Vector<T, 2> &loc, const Vector<T, 2> &glob0,
@@ -358,13 +356,6 @@ __any__ constexpr Vector<T, 2> getGLoc(const Vector<T, 2> &loc, const Vector<T, 
                       dx * std::sin(theta) + dy * std::cos(theta)) +
          glob0;
 }
-// template <typename T>
-// Vector<T, 2> getRLoc(T x, T y, const Vector<T, 2> &loc0, T theta) {
-//   T dx = x - loc0[0];
-//   T dy = y - loc0[1];
-//   return Vector<T, 2>(dx * std::cos(theta) + dy * std::sin(theta),
-//                       -dx * std::sin(theta) + dy * std::cos(theta));
-// }
 
 template <typename T>
 __any__ int getQuad2D(const Vector<T, 2> &a) {

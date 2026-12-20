@@ -12,18 +12,11 @@
  * PURPOSE. See the GNU General Public License for more details.
  */
 
-// cuda/containers: device-side checks for the cudev container wrappers.
-//
-// Merged from the former cuda/cyclicarray and cuda/genericarray targets, which
-// both exercised the same host<->device plumbing (copyToDevice / get_devObj /
-// copyToHost) -- the part that silently rots when a container layout changes.
-//
-//   Section A  cudev::CyclicArray  (rotate / getPrevious / set / copyToHost)
-//   Section B  GenericArray / Genericvector / Data / GenericField
-//
-// Section A is the higher-value one: for each (count, offset) inside the
-// container's contract it rotates ON the device through the mirror object and
-// compares the read-back view against an exact-modulo reference model.
+// cuda/containers -- device-side checks for cudev container wrappers:
+//   Section A: cudev::CyclicArray (rotate / getPrevious / set / copyToHost)
+//   Section B: GenericArray / Genericvector / Data / GenericField
+// Section A rotates on device for each (count, offset) and compares the
+// read-back view against an exact-modulo reference model.
 
 #include <cuda_runtime.h>
 

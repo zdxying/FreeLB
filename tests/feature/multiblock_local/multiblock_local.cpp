@@ -18,25 +18,14 @@
  *
  */
 
-// multiblock_local.cpp
-//
-// Single-rank, multi-block, no MPI.  ApplyCellDynamicsWithHiddenComm has to
-// refresh the neighbouring block's overlap every step, exactly like the plain
-// collide-then-NormalFullCommunicate sequence.
-//
+// multiblock_local.cpp -- single-rank, multi-block, no MPI.  Hidden comm must
+// refresh the neighbouring block's overlap every step like plain
+// collide-then-NormalFullCommunicate.
 // Checks per dimension:
-//   1. hidden and plain produce the same result on the same 2x2 block grid
-//      (bit-identical: both run the same code after the collision);
-//   2. the interior does not depend on the block decomposition: one block and
-//      the block grid agree to round-off.  The wall layer is excluded; see
-//      checksum() for why;
-//   3. the field-manager Normal and All same-rank copies (the path free surface
-//      and CA drive every step) make every receive cell equal its source cell.
-//
-// Check 1 is the regression.  Before the no-MPI branch gained the same-rank
-// copy, hidden skipped every exchange, so the two runs differed by O(lid
-// speed) after a few steps.  The lattice-only comparison would not have caught
-// a field-manager regression: that is a second copy path with its own guards.
+//   1. hidden and plain agree bit-for-bit on the same 2x2 block grid;
+//   2. interior is independent of block decomposition (wall layer excluded);
+//   3. field-manager Normal/All same-rank copies make recv cells equal sources.
+// Check 1 is the regression (hidden used to skip exchanges without MPI).
 
 #include <cmath>
 #include <cstdio>

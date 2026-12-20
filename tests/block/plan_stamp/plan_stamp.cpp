@@ -18,26 +18,11 @@
  *
  */
 
-// plan_stamp.cpp
-// Plan generation stamps: a communication plan must be judged against the
-// geometry generation it was built at, not against whatever the manager built
-// last.
-//
-// BlockLatticeManager used to keep one _planGeneration updated by every build,
-// so building the cross-level plan after the geometry changed also marked the
-// older full plan valid again.  Its cell indices then addressed the rebuilt
-// geometry.  This target reproduces that sequence on one process:
-//
-//   1. build the full plan and record its generation,
-//   2. bump the geometry generation,
-//   3. build the Aver cross plan,
-//   4. require the full plan to keep its old stamp, the cross plan to carry the
-//      current one, and the full plan to differ from the current generation.
-//
-// The stamps are compared directly: the consumer path would abort (MPI_Abort)
-// on a mismatch, and a test must not take the process down.
-//
-// One process is enough; the plan stamp does not depend on the rank count.
+// plan_stamp.cpp -- a plan must keep the geometry generation it was built at.
+// Build full plan, bump geometry generation, build Aver cross plan; require the
+// full plan to keep its old stamp, the cross plan to carry current, and the
+// full plan to differ from current.  Stamps are compared directly because the
+// consumer path MPI_Abort()s on mismatch.  One process is enough.
 
 #include <cstdio>
 

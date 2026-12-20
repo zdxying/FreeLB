@@ -242,8 +242,7 @@ class ZhuStefanescu3D {
     return static_cast<bool>(Flag.get(id) & flag);
   }
   // CAType/CAFlag are unscoped enums with fixed underlying type: std::uint8_t
-  // does NOT implicitly convert to them, so the cast is mandatory here (this
-  // used to be a latent compile error -- any TU including this header failed).
+  // does not implicitly convert to them, so the cast is mandatory.
   void setType(int id, std::uint8_t type) { State.SetField(id, static_cast<CAType>(type)); }
   void setFlag(int id, std::uint8_t flag) { Flag.SetField(id, static_cast<CAFlag>(flag)); }
   bool hasNeighborType(int id, std::uint8_t type) {
@@ -259,14 +258,5 @@ class ZhuStefanescu3D {
     return false;
   }
 };
-
-//   inline bool has_SolidNbr_simd(int id) {
-//     bool inactive = false;
-// #pragma omp simd reduction(|| : inactive)
-//     for (int i = 1; i < LatSet::q; i++) {
-//       if (CA.State[Id + LatSet::Nbr[i]] == -1) inactive = true;
-//     }
-//     return inactive;
-//   }
 
 }  // namespace CA

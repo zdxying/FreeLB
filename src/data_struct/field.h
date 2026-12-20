@@ -687,12 +687,9 @@ class CyclicArray {
 #endif
   }
 
-  // Reset the rotation state to the unrotated view (shift = 0), keeping the
-  // data and Offset.  Used by the checkpoint loader (io/checkpoint.hh) so that
-  // a restored logical view maps 1:1 onto physical indices: the container's
-  // future evolution depends only on the logical view and Offset (rotate()
-  // applies Offset to shift, getPrevious() indexes by Offset), never on the
-  // absolute shift, so this normalization is behaviour preserving.
+  // Reset the rotation state to the unrotated logical view (shift = 0) for
+  // checkpoint restore; evolution depends only on the logical view and Offset,
+  // never on the absolute shift, so this is behaviour preserving.
   void normalize() {
     shift = 0;
     refresh();

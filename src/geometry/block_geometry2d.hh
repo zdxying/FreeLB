@@ -196,10 +196,8 @@ void BlockGeometry2D<T>::Init(BlockGeometryHelper2D<T> &GeoHelper) {
   }
   ;
   _Blocks.clear();
-  // create blocks from GeoHelper.  Overlap comes from the helper, not from the
-  // refinement level: the two used to disagree (level != 0 -> 2 here, helper
-  // overlap in the constructor), which shifted every ghost-cell index after a
-  // rebuild.
+  // Create blocks from GeoHelper; overlap comes from the helper, not the
+  // refinement level, so ghost-cell indices stay consistent after a rebuild.
   for (BasicBlock<T, 2> *baseblock : GeoHelper.getBasicBlocks()) {
     int overlap = _overlap;
     _Blocks.emplace_back(*baseblock, overlap);
@@ -1046,11 +1044,6 @@ void BlockGeometryHelper2D<T>::CreateBlocks() {
   // now old blocks become new blocks
   _Exchanged = !_Exchanged;
   InvalidateBlockIndexPtrs();
-  // get max refine level
-  // int maxlevel = 0;
-  // for (const BasicBlock<T, 2>& block : _BlockCells) {
-  //   maxlevel = std::max(maxlevel, static_cast<int>(block.getLevel()));
-  // }
   // buffer array visited
   bool *visited = new bool[CellsN];
   std::fill(visited, visited + CellsN, false);

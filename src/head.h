@@ -23,18 +23,9 @@
 #include <omp.h>
 #include <stdlib.h>
 
-// #include <stdexcept>
-// #define Thread_Num 16
-// // if define Thread_Nums in makefile
-// // e.g., CXXFLAGS = -DThread_Nums=4 -fopenmp
-
-// you can define Thread_Num in makefile:
-// FLAGS += -DThread_Num=16 -fopenmp
+// Define Thread_Num in make.mk (FLAGS += -DThread_Num=16 -fopenmp) or in one
+// .cpp; otherwise it is defined here and set by the caller from the .ini.
 #ifndef Thread_Num
-// tells the compiler Thread_Num variable is defined somewhere else
-// if used in code, need to define it
-// you can define Thread_Num in .cpp file
-// then use .ini file to store Thread_Num
 extern int Thread_Num;
 #endif
 

@@ -18,16 +18,10 @@
  *
  */
 
-// patch_bc.cpp
-// Boundary patches now drive the task/BC flags: the recipe carries two Wall
-// patches (a static obstacle and a moving plate) and geometry_build writes them
-// into the .flbgeo.  The test covers:
-//   - the file round-trip keeps both patches (entity, kind, cells)
-//   - the kind mapping paints both, the per-entity override splits them
-//   - task dispatch sees each flag (static and moving bounce-back)
-//   - an unmapped kind is counted, not silently ignored and not painted
-//   - BoundaryDescriptor adapters expose phase/locality/capabilities
-//   - PatchBinding rules bind by kind/entity and report duplicate/conflict cells
+// patch_bc.cpp -- boundary patches drive task/BC flags: two Wall patches
+// (static obstacle, moving plate) written to .flbgeo.  Checks file round-trip,
+// kind/entity mapping to bounce-back flags, unmapped-kind accounting,
+// BoundaryDescriptor adapters and PatchBinding duplicate/conflict stats.
 
 #include <cstddef>
 #include <cstdint>

@@ -28,16 +28,11 @@
 
 #include "config/detail.h"
 
-// The block every case shares, independent of the physics: grid, thread
-// count, run length, checkpointing and the work directory.  It does not know
-// about velocity, density, temperature or a relaxation time.  A physics block
-// (config/flow.h, or a user-defined struct) is composed beside it; `tol` is
-// deliberately not here, because each population field may need its own
-// convergence criterion.
-//
-// `Source` is any key/value reader with the methods used below --
-// hasAny, getValue<T>, getValueAny<T>, getValueOr<T>, getValueOrAny<T>.
-// io/ini_reader.h is one such source; this header does not include it.
+// Configuration block shared by every case: grid, thread count, run length,
+// checkpointing and work directory.  Physics blocks (config/flow.h or a
+// user-defined struct) compose beside it; `tol` stays per-field.  `Source` is
+// any key/value reader with hasAny, getValue<T>, getValueAny<T>, getValueOr<T>
+// and getValueOrAny<T> (io/ini_reader.h is one such source).
 
 namespace flbcfg {
 

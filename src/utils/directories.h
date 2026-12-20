@@ -61,19 +61,7 @@ struct DirCreator {
       }
     }
   }
-  // variadic template is used to create multiple directories
-  // use: DirCreator::Create_Dir("./dir", "./dir/subdir1", "./dir/subdir2"...);
-  // this will create DirName in the same directory as the executable file
-  // DO NOT forget the "." at the beginning of the path if relative path is used
-  // this function is called recursively:
-  // e.g., DirCreator::Create_Dir("./dir", "./dir1", "./dir2");
-  // 1. DirName = "./dir", args = {"./dir1", "./dir2"}
-  //    Create_Dir("./dir"); -> Create_Dir(std::string DirName)
-  //    Create_Dir("./dir1", "./dir2"); -> Create_Dir(std::string DirName,
-  //    Args... args)
-  // 2. DirName = "./dir1", args = {"./dir2"}
-  //    Create_Dir("./dir1"); -> Create_Dir(std::string DirName)
-  //    Create_Dir("./dir2"); -> Create_Dir(std::string DirName)
+  // Create one or more directories; relative paths need a leading ".".
   template <typename... Args>
   static void Create_Dir(const std::string& DirName, const Args&... args) {
     Create_Dir(DirName);
@@ -90,14 +78,6 @@ struct DirCreator_ {
       std::cerr << "Error: Directory name cannot be empty." << std::endl;
       return;
     }
-    // if (DirName.find("..") != std::string::npos) {
-    //   std::cerr << "Error: Directory name cannot contain '..'." << std::endl;
-    //   return;
-    // }
-    // if (DirName.find_first_of("/\\:*?\"<>|") != std::string::npos) {
-    //   std::cerr << "Error: Directory name contains invalid characters." <<
-    //   std::endl; return;
-    // }
 
     // Create directory
     try {

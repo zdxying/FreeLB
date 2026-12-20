@@ -18,18 +18,13 @@
  *
  */
 
-// link_bc_curved.cpp
-// B4 curved-wall accuracy: Taylor-Couette flow between two concentric
-// cylinders, periodic along z so the analytic profile has no end effects.  The
-// inner cylinder rotates as a rigid body (entity 2), the outer shell is at rest
-// (entity 3).  For a Stokes flow the azimuthal velocity is
-//   v_theta(r) = A r + B / r,
-//   A = -Omega ri^2 / (ro^2 - ri^2),  B = Omega ri^2 ro^2 / (ro^2 - ri^2),
-// which is zero at ro and Omega * ri at ri.  The numerical profile at the
-// mid-plane is compared with it cell by cell.
-//
-// Both meshes are written as ASCII STL next to the binary and removed after the
-// geometry record is built; the test needs no committed fixture.
+// link_bc_curved.cpp -- curved-wall accuracy (B4): Stokes Taylor-Couette flow
+// between concentric cylinders, periodic in z; inner cylinder rotates at Omega
+// (entity 2), outer shell at rest (entity 3).
+//   v_theta(r) = A r + B/r,  A = -Omega ri^2/(ro^2 - ri^2),
+//   B = Omega ri^2 ro^2/(ro^2 - ri^2).
+// Mid-plane numerical profile is compared cell by cell.  ASCII STL meshes are
+// written next to the binary and removed after geometry construction.
 
 #include <algorithm>
 #include <array>

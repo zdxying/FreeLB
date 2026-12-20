@@ -8,24 +8,11 @@
  * version 3 of the License, or (at your option) any later version.
  */
 
-// instantiation_smoke.cpp
-//
-// Compile-time smoke test for header self-containedness.
-//
-// Rationale: several lbm schemes are covered by NO example target.  If a header
-// relies on transitive includes that later get cleaned up, every build stays
-// green until someone actually uses the scheme.  This TU explicitly
-// instantiates the uncovered schemes so include regressions become build
-// errors here, instead of latent template-instantiation errors downstream.
-//
-// Covered here:
-//   * collision::MRT_Feq_RhoU (MRT path -- zero coverage in examples/)
-//   * equilibrium::SecondOrder, moment::rhoU, force::ForcePop (via MRT)
-//   * CA::BlockZhuStefanescu2D full member instantiation (active Block path)
-//   * bounce-back / periodic boundary UpdateRho (moment::Rho)
-// Covered by examples/ (dambreak2d/dambreak3d): free-surface schemes.
-// The MPI dynamic-refinement path in data_struct/block_lattice.hh is forced by
-// the `mpi` Makefile target (-DMPI_ENABLED); the default target is CPU-only.
+// instantiation_smoke.cpp -- compile-time smoke test: explicitly instantiate
+// schemes with no example coverage so include regressions fail the build.
+// Covered: collision::MRT_Feq_RhoU (with SecondOrder/rhoU/ForcePop),
+// CA::BlockZhuStefanescu2D, bounce-back/periodic UpdateRho.  Free-surface is
+// covered by the dambreak examples, MPI refinement by the `mpi` target.
 
 #include "freelb.h"
 #include "freelb.hh"

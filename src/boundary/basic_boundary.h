@@ -31,9 +31,8 @@
 #include <utility>  // std::pair
 #include <vector>
 
-// Geometry / GenericArray aliases (fwd-declared there); no field machinery is
-// needed here -- data_struct/block_lattice.h used to be pulled in as a relay
-// for PopLattice and was never used directly.
+// Geometry / GenericArray aliases (forward-declared there); no field machinery
+// is needed here.
 #include "utils/alias.h"
 // util::isFlag
 #include "utils/util.h"
@@ -249,14 +248,6 @@ class BlockFixedBoundary {
   }
   // setup boundary cells
   void Setup() {
-    // std::size_t reserveSize{};
-    // if constexpr (LatSet::d == 2) {
-    //   reserveSize = (Lat.getNx() + Lat.getNy()) * 2;
-    // } else if constexpr (LatSet::d == 3) {
-    //   reserveSize = (Lat.getNx() * Lat.getNy() + Lat.getNx() * Lat.getNz() +
-    //                  Lat.getNy() * Lat.getNz()) * 2;
-    // }
-    // Cells.reserve(reserveSize);
     // add inner cells
     if constexpr (LatSet::d == 2) {
       for (int iy = Lat.getOverlap(); iy < Lat.getNy() - Lat.getOverlap(); ++iy) {

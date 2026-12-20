@@ -312,16 +312,9 @@ __global__ void CuDevStreamKernel(cudev::BlockLattice<T, LatSet, TypePack>* bloc
   blocklat->Stream(id);
 }
 
-// (the old bounds-checked kernel variants were removed: the active kernels
-// above now take the cell count and early-return themselves)
-//
-// One kernel serves every POP storage strategy: CELLTYPE is the cell the task
-// selector was built around, and its trailing POPPOLICY parameter decides
-// whether the populations stream from global memory (DirectPop), stay in
-// registers for the whole dynamics (RegPop), or load only after the selector
-// matches a task (LazyRegPop).  The selector activates a LazyRegPop cell on a
-// match; Cell::flush() is a no-op under DirectPop and stores only activated
-// cells under LazyRegPop, which is what allows the unconditional call below.
+// One kernel serves every POP strategy: CELLTYPE carries POPPOLICY; the
+// selector activates LazyRegPop cells on a match, and Cell::flush() stores only
+// activated cells under LazyRegPop (no-op under DirectPop).
 template <typename T, typename LatSet, typename TypePack, typename CELLTYPE,
           typename CELLDYNAMICS, typename ArrayType>
 __global__ void CuDevApplyCellDynamicsKernel(
@@ -453,10 +446,9 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   // offset-based pack/unpack and the AverTag/IntpTag slots.
   std::vector<flbcomm::CommPlan<buffer_type>> _averPlans;
   std::vector<flbcomm::CommPlan<buffer_type>> _intpPlans;
-  // Geometry generation a plan was built against lives on the plan itself
-  // (flbcomm::CommPlan::Generation).  A manager-wide value would be shared by
-  // every depth and exchange, so building one plan would vouch for the older
-  // ones -- exactly the stale plan that InitVoxelMap() used to let through.
+  // A plan's geometry generation lives on the plan itself
+  // (flbcomm::CommPlan::Generation); a manager-wide value would let a later build
+  // revalidate older plans.
   void checkPlanGeneration(const flbcomm::CommPlan<buffer_type>& plan) const {
     flbcomm::checkPlanStamp(plan.Generation,
                             this->BlockGeo.getGeometryGeneration(),

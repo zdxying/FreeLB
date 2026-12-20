@@ -23,9 +23,7 @@
 
 #include "geometry/geometry3d.h"
 
-//////////////////////////////////////////////////////////////
-/////// Implementation of Geometry3D
-//////////////////////////////////////////////////////////////
+// Implementation of Geometry3D
 
 template <typename T>
 Geometry3D<T>::Geometry3D(const StlReader<T>& reader, std::uint8_t stlflag)

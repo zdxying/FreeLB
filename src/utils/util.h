@@ -66,21 +66,6 @@ __any__ void make_PlainArray(F &&f) {
   make_PlainArray_impl<T, D>(std::forward<F>(f), std::make_index_sequence<D>{});
 }
 
-// /// construct a std::array<T,D> where T is an object of class
-// template <typename T, unsigned D, typename F, std::size_t... INDICES>
-// std::array<T,D> make_array(F&& f, std::index_sequence<INDICES...>)
-// {
-//   return std::array<T,D> {(static_cast<void>(INDICES), f())...};
-// }
-
-// /// construct a std::array<T,D> where T is an object of class
-// template <typename T, unsigned D, typename F>
-// std::array<T,D> make_array(F&& f)
-// {
-//   return make_array<T,D,F>(std::forward<F&&>(f), std::make_index_sequence<D> {});
-// }
-
-
 template <typename T = int>
 struct Fraction {
   T numerator;
@@ -386,11 +371,6 @@ constexpr const auto& underlyingRef(const T& e) noexcept {
 __any__ inline bool isFlag(std::uint8_t flag1, std::uint8_t flag2) {
   return static_cast<bool>(flag1 & flag2);
 }
-// compare 2 uint8_t flags by bitwise AND operation
-// return static_cast<bool>(uint16_t flag1 & uint16_t flag2);
-// __any__ inline bool isFlag(std::uint16_t flag1, std::uint16_t flag2) {
-//   return static_cast<bool>(flag1 & flag2);
-// }
 // add flagx to existing flag
 inline void addFlag(std::uint8_t src, std::uint8_t &dst) { dst |= src; }
 // remove flagx from existing flag

@@ -152,8 +152,6 @@ void ZhuStefanescu3D<T, LatSet, RhoLatSet>::UpdateDeltaFs() {
     // deltaf = (C_eq - Cl)/(C_eq*(1-k))
     T C_eq = getC_eq(id);
     T deltaf = (C_eq - lbmSO.getRho(id)) / (C_eq * _Part_Coef);
-    // getAveNbrPopRho(id)
-    //  T deltaf = (C_eq - getAveNbrPopRho(id)) / (C_eq * _Part_Coef);
     if (deltaf > 1) {
       const Vector<T, 3>& vox = Geo.getVoxel(id);
       std::cout << "error: at (" << vox[0] << "," << vox[1] << "," << vox[2]
@@ -297,33 +295,7 @@ void ZhuStefanescu3D<T, LatSet, RhoLatSet>::UpdateNGradFs() {
 
 template <typename T, typename LatSet, typename RhoLatSet>
 void ZhuStefanescu3D<T, LatSet, RhoLatSet>::UpdateWMC() {
-  // (if not specified, column vector is used)
-  // nabla = (partial_x, partial_y, partial_z)
-  // Inabla = (partial_x, 0, 0; 0, partial_y, 0; 0, 0, partial_z)
-  // gradf = nablaf = (partial_x f, partial_y f, partial_z f)
-  // gradfnorm = |gradf| = sqrt(gradf * gradf)
-  // Inablagradf = Inabla * gradf
-  //             = (partial_xx f, partial_yy f, partial_zz f)
-  // divgradf = partial_xx f + partial_yy f + partial_zz f
-  // n = gradf / |gradf| = (nx, ny, nz)
-  //   = (partial_x f, partial_y f, partial_z f)/ gradfnorm
-  // Inablan = Inabla * n = (partial_x nx, partial_y ny, partial_z nz)
-  //         = (partial_xx f, partial_yy f, partial_zz f)/ gradfnorm
-  // grad' = S(transpose) * grad
-  // H' = S(transpose) * H * S
-  // where H is Hessian matrix:
-  // H(f) = [partial_xx f, partial_xy f, partial_xz f]
-  //        [partial_yx f, partial_yy f, partial_yz f]
-  //        [partial_zx f, partial_zy f, partial_zz f]
-  // wmc is weighted mean curvature, given by:
-  // (use eps = \epsilon, Vec_n = grad(f)/|grad(f)| = (nx, ny, nz))
-  // wmc = (3 eps - 1) (partial_x nx + partial_y ny + partial_z nz)
-  //      - 48 eps (nx^2 partial_x nx + ny^2 partial_y ny + nz^2 partial_z nz)
-  //      + 12 eps Q (partial_x nx + partial_y ny + partial_z nz)
-  //      + 12 eps (nx partial_x Q + ny partial_y Q + nz partial_z Q)
-  // where Q = nx^4 + ny^4 + nz^4
-
-  // get field of normalized gradient f
+  // Curvature in the crystal frame: H' = S^T H S; see header for the formula.
   UpdateNGradFs();
 
   FDM3D<T> FDM3D_nx(Geo, NGradFs.getField(0));
@@ -375,21 +347,6 @@ void ZhuStefanescu3D<T, LatSet, RhoLatSet>::UpdateWMC() {
     T ny3 = 4 * std::pow(ntrans[1], 3);
     T nz3 = 4 * std::pow(ntrans[2], 3);
 
-    // T wmc_ =
-    //     (3 * Epsilon - 1) * (nx_xtrans + ny_ytrans + nz_ztrans) -
-    //     48 * Epsilon *
-    //         (pow(ntrans[0], 2) * nx_xtrans + pow(ntrans[1], 2) * ny_ytrans +
-    //          pow(ntrans[2], 2) * nz_ztrans) +
-    //     12 * Epsilon *
-    //         (pow(ntrans[0], 4) + pow(ntrans[1], 4) + pow(ntrans[2], 4)) *
-    //         (nx_xtrans + ny_ytrans + nz_ztrans) +
-    //     12 * Epsilon *
-    //         (ntrans[0] * (nx3 * nx_xtrans + ny3 * nx_ytrans + nz3 *
-    //         nx_ztrans) +
-    //          ntrans[1] * (nx3 * nx_ytrans + ny3 * ny_ytrans + nz3 *
-    //          ny_ztrans) + ntrans[2] * (nx3 * nx_ztrans + ny3 * ny_ztrans +
-    //          nz3 * nz_ztrans));
-
     T wmc_ =
         (3 * Epsilon - 1) * (nx_xtrans + ny_ytrans + nz_ztrans) -
         48 * Epsilon *
@@ -411,7 +368,6 @@ void ZhuStefanescu3D<T, LatSet, RhoLatSet>::UpdateWMC_() {
   FDM3D<T> FDM3D_ny(Geo, NGradFs.getField(1));
   FDM3D<T> FDM3D_nz(Geo, NGradFs.getField(2));
   FDM3D<T> FDM3D_Q(Geo, Q.getField());
-  // T lim = T(3);
   // ny_x = nx_y, nz_x = nx_z, nz_y = ny_z;
 #pragma omp parallel for num_threads(Thread_Num) schedule(static)
   for (int id : Interface) {
@@ -429,144 +385,8 @@ void ZhuStefanescu3D<T, LatSet, RhoLatSet>::UpdateWMC_() {
              12 * Epsilon *
                  (nx * FDM3D_Q.p_x(id) + ny * FDM3D_Q.p_y(id) +
                   nz * FDM3D_Q.p_z(id));
-    // wmc_ = wmc_ > lim ? lim : wmc_;
-    // wmc_ = wmc_ < -lim ? -lim : wmc_;
     WMC.SetField(id, wmc_);
   }
 }
-
-// get wmc based on neighbor solid fraction gradient
-// template <typename T, typename LatSet>
-// void ZhuStefanescu3D<T, LatSet>::Calc_wmc_() {
-//   // WMC = -div(grad Anisotropy)
-//   CA.UpdatenGradFs(Epsilon);
-//   FDM3D<T> FDM3D_anisotropy(Geo.getVoxels(), CA.getAnisotropy());
-//   int id = 0;
-//   // ny_x = nx_y, nz_x = nx_z, nz_y = ny_z;
-// #pragma omp parallel for private(id) num_threads(Thread_Num)
-//   for (GrowingZScell3D<T> &cell : Cells) {
-//     id = cell.Id;
-//     T wmc_ = -FDM3D_anisotropy.divgrad(id);
-//     cell.wmc = wmc_;
-//   }
-// }
-// template <typename T, typename LatSet>
-// inline T ZhuStefanescu3D<T, LatSet>::getAveNbrPopRho(int id) {
-//   // get average poprho of neighbors with State != -1
-//   T sum = lbmSO.getPoprho(id);
-//   int count = 1;
-//   for (int i = 0; i < LatSet::q; i++) {
-//     int idn = id + LatSet::Nbr[i];
-//     if (CA.getState(idn) != -1) {
-//       sum += lbmSO.getPoprho(idn);
-//       count++;
-//     }
-//   }
-//   return sum / count;
-// }
-// template <typename T, typename LatSet>
-// inline T ZhuStefanescu3D<T, LatSet>::getStatisticalPopRho() {
-//   // get average poprho of all cells
-//   // for cells with State = 1 (interface cells)
-//   // Rho = C_Solid * fs + C_Liquid * (1 - fs)
-//   // for cells with State = 0 (liquid cells) or State = -1 (solid cells)
-//   // Rho = PopRho
-//   T sum = T(0);
-//   int count = 0;
-//   for (const Voxel<T, 3> &vox : Geo.getVoxels()) {
-//     int id = vox.getId();
-//     if (isState(id, CAState::Active)) {
-//       if (Fs.getField()[id] > 0) {
-//         sum += C_Solid.getField()[id] * Fs.getField()[id] +
-//                lbmSO.getPoprho(id) * (1 - Fs.getField()[id]);
-//         count++;
-//       } else {
-//         sum += lbmSO.getPoprho(id);
-//       }
-//     } else {
-//       sum += lbmSO.getPoprho(id);
-//     }
-//   }
-//   return sum / Geo.getVoxels().size();
-// }
-// // get wmc based on neighbor solid fraction gradient
-// template <typename T, typename LatSet>
-// void ZhuStefanescu3D<T, LatSet>::Calc_wmc_() {
-//   // wmc is weighted mean curvature, given by:
-//   // (use eps = \epsilon, Vec_n = grad(f)/|grad(f)| = (nx, ny, nz))
-//   // wmc = (3 eps - 1) (partial_x nx + partial_y ny + partial_z nz)
-//   //      - 48 eps (nx^2 partial_x nx + ny^2 partial_y ny + nz^2 partial_z
-//   nz)
-//   //      + 12 eps Q (partial_x nx + partial_y ny + partial_z nz)
-//   //      + 12 eps (nx partial_x Q + ny partial_y Q + nz partial_z Q)
-//   // where Q = nx^4 + ny^4 + nz^4
-//   // (if not specified, column vector is used)
-//   // nabla = (partial_x, partial_y, partial_z)
-//   // Inabla = (partial_x, 0, 0; 0, partial_y, 0; 0, 0, partial_z)
-//   // gradf = nablaf = (partial_x f, partial_y f, partial_z f)
-//   // gradfnorm = |gradf| = sqrt(gradf * gradf)
-//   // Inablagradf = Inabla * gradf
-//   //             = (partial_xx f, partial_yy f, partial_zz f)
-//   // divgradf = partial_xx f + partial_yy f + partial_zz f
-//   // n = gradf / |gradf| = (nx, ny, nz)
-//   //   = (partial_x f, partial_y f, partial_z f)/ gradfnorm
-//   // Inablan = Inabla * n = (partial_x nx, partial_y ny, partial_z nz)
-//   //         = (partial_xx f, partial_yy f, partial_zz f)/ gradfnorm
-//   // grad' = S(transpose) * grad
-//   // H' = S(transpose) * H * S
-//   // where H is Hessian matrix:
-//   // H(f) = [partial_xx f, partial_xy f, partial_xz f]
-//   //        [partial_yx f, partial_yy f, partial_yz f]
-//   //        [partial_zx f, partial_zy f, partial_zz f]
-//   using FDM = FDM3D<T>;
-//   int id = 0;
-//   Vector<T, 3> gradf;
-//   Vector<T, 3> Inablagradf;
-//   Vector<T, 3> n;
-//   Vector<T, 3> Inablan;
-//   T gradfnorm;
-//   T nx3, ny3, nz3;
-//   T np_xy, np_xz, np_yz;
-// #pragma omp parallel for private(id, wmc_, gradf, Inablagradf, n, Inablan,
-//
-//                                      gradfnorm, nx3, ny3, nz3, np_xy,
-//                                      np_xz, \ np_yz)
-//                                      num_threads(Thread_Num)
-//   for (int i = 0; i < Cells.size(); i++) {
-//     id = Cells[i].Id;
-//     gradf = FDM::grad(id);
-//     // Vector<T, 3> gradf_ = (S_transpose[0]*gradf, S_transpose[1]*gradf,
-//     // S_transpose[2]*gradf);
-//     Inablagradf = FDM::Inablagrad(id);
-//     // Vector<T, 3> Inablagradf_ =
-//     gradfnorm = gradf.getnorm();
-//     n = gradf.getnormalize();
-//     Inablan = Inablagradf / gradfnorm;
-//     np_xy = FDM::p_xy(id) / gradfnorm;
-//     np_xz = FDM::p_xz(id) / gradfnorm;
-//     np_yz = FDM::p_yz(id) / gradfnorm;
-//     nx3 = 4 * std::pow(n[0], 3);
-//     ny3 = 4 * std::pow(n[1], 3);
-//     nz3 = 4 * std::pow(n[2], 3);
-//     Cells[i].wmc = (3 * Epsilon - 1) * (Inablan[0] + Inablan[1] +
-//     Inablan[2])
-//     -
-//                    48 * Epsilon *
-//                        (n[0] * n[0] * Inablan[0] + n[1] * n[1] * Inablan[1]
-//                        +
-//                         n[2] * n[2] * Inablan[2]) +
-//                    12 * Epsilon * (std::pow(n[0], 4) + std::pow(n[1], 4) + std::pow(n[2],
-//                    4)) *
-//                        (Inablan[0] + Inablan[1] + Inablan[2]) +
-//                    12 * Epsilon *
-//                        (n[0] * (nx3 * Inablan[0] + ny3 * np_xy + nz3 *
-//                        np_xz)
-//                        +
-//                         n[1] * (nx3 * np_xy + ny3 * Inablan[1] + nz3 *
-//                         np_yz)
-//                         + n[2] * (nx3 * np_xz + ny3 * np_yz + nz3 *
-//                         Inablan[2]));
-//   }
-// }
 
 }  // namespace CA

@@ -343,29 +343,22 @@ class BasicBlock : public AABB<T, D> {
   template <typename ArrayType, typename Func>
   void forEach(const ArrayType& flag, std::uint8_t fromflag, const Func& func);
 
-  // get certain cells' indices(usually in an overlapped AABB) in the block.
-  // similar to void getOverlappedCellIdx(const AABB<int, D>& aabb, std::vector<int>&
-  // cellIdx) const; but this function is designed to recieve an AABB<T, D>.
-  // always call on extended BasicBlock
-  // intersection of 2 input AABBs will be used to get cell indices
-  // cellIdx will be cleared before adding new indices
-  // may be deleted in the future, use getCellIdx(getIntersection(a,b), cellIdx) instead?
+  // Cell indices of the intersection of two AABBs, counted in this block;
+  // cellIdx is cleared first (call on an extended BasicBlock).
   void getCellIdx(const AABB<T, D>& base, const AABB<T, D>& AABBs,
                   std::vector<std::size_t>& cellIdx) const;
 
-  // more general version of getCellIdx(), cells inside both AABBs will be added to cellIdx
+  // Cells inside both AABBs are added to cellIdx.
   void getCellIdx(const AABB<T, D>& AABBs, std::vector<std::size_t>& cellIdx) const;
-  
-  // use the result of getCellIdx(), but will exclude corner(2d or 3d) cells
+
+  // Remove corner cells from the getCellIdx() result and collect them in ExIdx.
   bool ExcludeCornerIdx(std::vector<std::size_t>& Idx,
-                       std::vector<std::size_t>& ExIdx) const; 
-  // use the result of getCellIdx(), but will exclude corner(2d or 3d) cells
-  // an extension of ExcludeCornerIdx(std::vector<std::size_t>& Idx, std::vector<std::size_t>& ExIdx)
-  // if corner cells are found at ith position, it will be removed from both Idxbase and Idxnbr
+                       std::vector<std::size_t>& ExIdx) const;
+  // Same, removing corner cells from both Idxbase and Idxnbr.
   bool ExcludeCornerIdx(std::vector<std::size_t>& Idxbase,
-                       std::vector<std::size_t>& Idxnbr, 
+                       std::vector<std::size_t>& Idxnbr,
                        std::vector<std::size_t>& ExIdxbase,
-                       std::vector<std::size_t>& ExIdxnbr) const; 
+                       std::vector<std::size_t>& ExIdxnbr) const;
 
   // use the result of getCellIdx(), but will exclude edge(3d) cells
   bool ExcludeEdgeIdx(std::vector<std::size_t>& Idxbase,
@@ -545,9 +538,7 @@ static void DivideBlock2D(int NX, int NY, int blocknum, const AABB<int, 2>& idxA
     Vector<int, 2> max0 = Vector<int, 2>{idxAABBs.getMax()[0], min0[1] + seg_Y - 1};
     Vector<int, 2> min1 = Vector<int, 2>{min0[0], min0[1] + seg_Y};
     Vector<int, 2> max1 = idxAABBs.getMax();
-    // 2025/01/15: Yblocks - rest may be 0, seg_Y - 1 may be -1, causing incorrect AABB
-    // FreeLB always checks the correctness of the AABB in construction
-    // so here we must prevent creating incorrect AABB
+    // Yblocks - rest may be 0 and seg_Y - 1 may be -1; skip the empty child AABB.
     if (seg_Y - 1 >= 0) {
       AABB<int, 2> Child_0(min0, max0);
       Child_0.divide(Xblocks, Yblocks - rest, blocksvec);
@@ -565,7 +556,7 @@ static void DivideBlock2D(int NX, int NY, int blocknum, const AABB<int, 2>& idxA
     Vector<int, 2> max0 = Vector<int, 2>{min0[0] + seg_X - 1, idxAABBs.getMax()[1]};
     Vector<int, 2> min1 = Vector<int, 2>{min0[0] + seg_X, min0[1]};
     Vector<int, 2> max1 = idxAABBs.getMax();
-    // 2025/01/15: prevent creating incorrect AABB
+    // Skip the empty child AABB when seg_X - 1 < 0.
     if (seg_X - 1 >= 0) {
       AABB<int, 2> Child_0(min0, max0);
       Child_0.divide(Xblocks - rest, Yblocks, blocksvec);

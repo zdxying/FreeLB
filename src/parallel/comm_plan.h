@@ -385,12 +385,11 @@ inline std::uint64_t linkDigest(int sender, int receiver, int tag,
   return h;
 }
 
-// Do both ends describe the same links?  Each rank derives its plan from its own
-// geometry, so a disagreement used to hang or to land in the wrong buffer.
-// XOR-reducing every link over the world turns it into a startup answer: identical
-// descriptions cancel, so the total is zero exactly when every send has its match.
-// That is order-insensitive, so it proves the link set; the order follows from
-// buildGroups() sorting by a key that has to be unique per peer.
+// Do both ends describe the same links?  Each rank derives its plan from its
+// own geometry, so a mismatch would hang or land in the wrong buffer.  XOR-
+// reducing every link over the world makes this a startup check: identical
+// descriptions cancel, total zero iff every send has its match.  Order is not
+// covered by XOR; buildGroups() sorts by a unique per-peer key.
 template <typename Plan>
 bool planLayoutMatches(const Plan& plan, std::uint64_t* worldHashOut = nullptr) {
   int self = 0;
@@ -481,11 +480,9 @@ void buildPlan(std::size_t blockCount, std::size_t maxLevel, std::size_t depth,
     linksForBlock, plan, owner);
 }
 
-// A plan indexes cell lists built by the geometry, so a rebuild of that
-// geometry leaves it pointing at cells that no longer hold what it was built
-// against.  Every consumer compares the plan's own stamp with the current
-// generation before using it; the manager-wide "last built" value this
-// replaces let any later build revalidate the older plans.
+// A plan indexes cell lists built by the geometry, so rebuilding the geometry
+// invalidates it.  Every consumer compares the plan's own stamp with the current
+// generation before using it.
 inline void checkPlanStamp(std::uint64_t planGeneration,
                            std::uint64_t currentGeneration, const char* owner) {
   if (planGeneration == currentGeneration) return;
@@ -499,9 +496,9 @@ inline void checkPlanStamp(std::uint64_t planGeneration,
   std::exit(1);
 }
 
-// Guard for the tag namespace.  Every exchange uses a fixed slot or a
-// per-manager range now, so only the reserved ranges have to fit under
-// MPI_TAG_UB; block ids do not take part.
+// Guard for the tag namespace.  Every exchange uses a fixed slot or per-manager
+// range, so only the reserved ranges must fit under MPI_TAG_UB; block ids do
+// not take part.
 inline void checkTagBudget(int tagUpperBound) {
   const int highestReserved = FieldTagBase + FieldTagSpace - 1;
   if (tagUpperBound < highestReserved) {
@@ -513,11 +510,9 @@ inline void checkTagBudget(int tagUpperBound) {
 }
 
 // Guard for a cell index that a communication list claims to address.  The
-// Aver/Intp lists are built by the geometry (`AddtoSharedAverComm` /
-// `AddtoSharedIntpComm`) and the consumer writes through them unconditionally,
-// so a list that reaches past the end of its block used to corrupt the heap of
-// whatever allocation happened to follow.  Report it instead: the index is
-// wrong, not the data, and silently skipping it would hide a real geometry bug.
+// Aver/Intp lists (AddtoSharedAverComm / AddtoSharedIntpComm) are written through
+// unconditionally, so an out-of-block index would corrupt the heap.  Report it
+// instead: the index is wrong, not the data, and skipping would hide a geometry bug.
 inline void checkCellIndex(std::size_t id, std::size_t n, int blockId, int peerBlockId,
                            const char* what) {
   if (id < n) return;

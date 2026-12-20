@@ -18,16 +18,10 @@
  *
  */
 
-// checkpoint_geometry_mpi.cpp
-// Two-rank geometry identity: every rank writes the same VoxelGeometry record
-// into its own checkpoint file, and a restart reads all rank files and checks
-// that they agree before validating the caller's record.  The two-rank layout
-// also keeps the block table rank-independent, so the restarted run can be
-// compared bit-for-bit on each rank.
-//
-// The rank-count change itself is covered by block/checkpoint_decomp; this test
-// covers the part that needs more than one rank: the per-rank identity blocks
-// and their cross-file agreement.
+// checkpoint_geometry_mpi.cpp -- two-rank geometry identity: each rank writes
+// the same VoxelGeometry record into its checkpoint; restart reads all rank
+// files, requires agreement, then validates the caller's record.  Rank-count
+// changes are covered by block/checkpoint_decomp.
 
 #include <array>
 #include <cstddef>

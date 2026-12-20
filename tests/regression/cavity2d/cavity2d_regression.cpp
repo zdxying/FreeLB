@@ -12,18 +12,12 @@
  * PURPOSE. See the GNU General Public License for more details.
  */
 
-// Numerical regression: a small, serial lid-driven cavity (D2Q9, BGK).
-//
-// The point is to pin the *solver* itself, not a container: the whole CPU LBM
-// pipeline (BlockGeometry2D -> BlockLatticeManager -> Stream + ApplyCellDynamics
-// with BGK / bounce-back / bounce-back-moving-wall tasks) runs for a fixed
-// number of steps on a fixed grid and its distribution-function checksum is
-// compared against a pinned baseline.  A change in the scheme, the equilibrium,
-// the boundary treatment or the streaming order moves the checksum and fails
-// here instead of silently changing every simulation.
-//
-// The grid is tiny and single-block so the test runs in well under a second and
-// is independent of MPI / OpenMP scheduling.
+// Numerical regression: small serial lid-driven cavity (D2Q9, BGK).
+// Pins the whole CPU pipeline (BlockGeometry2D -> BlockLatticeManager ->
+// Stream + ApplyCellDynamics with BGK / bounce-back / moving wall) via a fixed
+// grid and pinned distribution-function checksum; scheme, equilibrium, boundary
+// or streaming-order changes fail here.  Tiny single block, independent of
+// MPI/OpenMP scheduling.
 
 #include "freelb.h"
 #include "freelb.hh"

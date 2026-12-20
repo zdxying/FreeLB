@@ -18,17 +18,10 @@
  *
  */
 
-// patch_binding.h
-// Binds the geometry record's boundary patches to the application's task flags:
-// each PatchKind maps to one flag bit and the patch cells are OR-ed into the
-// flag field.  Task dispatch and the flag-driven boundary managers then select
-// those cells without an AABB painted per case.
-//
-// A kind without a mapping is counted (unmappedPatches/unmappedCells), never
-// silently skipped: the caller decides whether that is an error for its setup.
-// Overlapping patches are still combined as before, but the stats now report
-// them (duplicateCells) and report distinct flags combined on one cell
-// (flagConflicts).
+// patch_binding.h -- bind geometry boundary patches to task flags: each
+// PatchKind maps to one flag bit and patch cells are OR-ed into the flag field.
+// Unmapped kinds are counted (unmappedPatches/unmappedCells), never silently
+// skipped; overlapping patches are reported as duplicateCells/flagConflicts.
 
 #pragma once
 

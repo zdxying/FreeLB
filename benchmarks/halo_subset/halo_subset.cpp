@@ -18,75 +18,22 @@
  *
  */
 
-// halo_subset.cpp
-// Decision-evidence measurement for the same-rank halo tax.  It used to be a
-// test target; the decision is closed, so it now lives under benchmarks/ and
-// is not part of the test gate.
-//
-// Is the outward population subset closed?  This is the go/no-go for copying
-// only the populations that flow outward through a face instead of all q.
-//
-// Five variants, advanced in lockstep over the same steps on the same manual
-// decomposition:
-//
-//   (1) collide every allocated cell, then NormalFullCommunicate()
-//   (2) collide the S1 set only,         then NormalFullCommunicate()
-//   (3) collide the S1 set only,         then NormalCommunicate()
-//   (4) collide every allocated cell,    then NormalCommunicate()   (control)
-//   (5) collide every cell through the explicit cell-list loop, then
-//       NormalFullCommunicate()                                     (self-check)
-//
-// S1 = the owned box [overlap, N-2*overlap] of every block plus every outer
-// shell cell that no neighbour supplies (the union of Comm.Comms[].Recv is
-// subtracted).  This is the set S1 would collide, and it rests on the premise
-// the test measures: that a receive cell's collision result is never read
-// because the copy overwrites the cell.
-//
-// (2) vs (1) asks whether skipping the receive cells' collision is observable
-// at all.  (3) vs (2) asks the S0.5 question: with the halo no longer collided,
-// is the outward direction subset (CommDirection, the per-link
-// flbexperimental::getCommPopDir()) enough to reproduce the full copy?  If it is not, S2 is dead.
-// (4) is the control that separates the two: the same-level partial copy
-// already has a recorded defect (same-level partial copy), so
-// without it a (3) vs (2) difference could not be attributed.  (3) vs (4)
-// is the remaining pair: it holds the subset copy fixed and changes only the
-// collision set, so it answers whether the S1 change is observable when the
-// copy is CommMode::Partial (a (3) vs (2) difference mixes both changes).
-// (5) is the harness self-check: the explicit cell-list loop must reproduce
-// ApplyCellDynamics exactly, otherwise (2) vs (1) would measure the loop
-// instead of the skipped cells.
-//
-// The step order is the full loop's order, not the unit tests':
-//   collide -> Stream() -> same-rank copy
-// (benchmarks/scaling/3d, "full : ApplyCellDynamics -> Stream ->
-// NormalFullCommunicate"), which is also the order under which the partial
-// copy is recorded as consistent in 2D.  A second, diagnostic group repeats
-// (1), (2), (3), (4) with Stream() before the collision: the two orders differ in
-// whether the collision result of a receive cell is streamed into the adjacent
-// owned cell before the copy overwrites it, so the pair answers why the
-// collision-set change is or is not observable.
-//
-// The measured quantity is exact: every population of every owned cell is
-// compared, so "equal" means bit-identical, and the checksum (sum, sum of
-// squares, max abs over all blocks) is reported per variant and per step.
-// Differences are also split by the cell's distance from the owned box
-// boundary (0 = adjacent to the halo) and by whether the cell is bulk fluid.
-//
-// PASS is the S0.5 answer: the outward subset is closed, i.e. (2) equals (1)
-// and (3) equals (2) bit for bit.  The measured answer is NO: under the plain
-// loop order the receive cell's collision result is streamed into the adjacent
-// owned cell before the copy overwrites the cell, so (2) already differs from
-// (1); and with the halo no longer collided, the outward subset alone does not
-// reproduce the full copy.  Skipping the collision and the subset copy are
-// therefore both numerical changes, and S1/S2 as specified cannot land
-// bit-identically.
-//
-// The default run reports those two comparisons as known issues so the suite
-// stays green while the measurement is recorded; `--strict` turns them into
-// failures, which is the mode a future fix has to pass.
-//
-// One process owns all blocks (2x2 or 2x2x2), so only the same-rank copy is
-// exercised; no mpirun is needed.
+// halo_subset.cpp -- closed decision measurement (benchmark, not a gate):
+// can a same-rank copy send only the populations flowing outward through a
+// face instead of all q?
+// Five lockstep variants on one process (2x2 or 2x2x2 blocks, no mpirun):
+//   (1) collide all allocated cells, NormalFullCommunicate()
+//   (2) collide S1 only,             NormalFullCommunicate()
+//   (3) collide S1 only,             NormalCommunicate()
+//   (4) collide all allocated cells, NormalCommunicate()            (control)
+//   (5) explicit cell-list loop,     NormalFullCommunicate()        (self-check)
+// S1 = owned box + outer shell cells no neighbour supplies.  Every population
+// of every owned cell is compared bit-for-bit, with sums per variant/step.
+// Result: NO.  Under collide -> Stream -> copy, a receive cell's collision is
+// streamed into the owned cell before the copy overwrites it, so (2) != (1);
+// the outward subset alone reproduces neither.  Skipping the collision or
+// subsetting the copy are numerical changes.  The default run reports these as
+// known issues; --strict fails them for a future fix.
 
 #include <array>
 #include <cmath>

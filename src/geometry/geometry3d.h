@@ -30,12 +30,8 @@
 #include "io/stlreader.h"
 
 
-////////////////////////
-/// Geometry3D ////
-////////////////////////
-
-// in Geometry3D, voxel is initialized in each cell in a cubic array defined by
-// the AABB regardless of whether the cell is inside the geometry or not
+// Geometry3D: voxels are initialized in a cubic array defined by the AABB
+// whether or not the cell lies inside the geometry.
 
 template <typename T>
 class Geometry3D : public AABB<T, 3> {
@@ -55,32 +51,9 @@ class Geometry3D : public AABB<T, 3> {
   FlagField GeometryFlag;
 
   // facilitate getting index in a cubic array
-  // _idx (1, Nx, Nx * Ny)
-  //      (i, j, k)
-  // id = i + j * Nx + k * Nx * Ny
+  // _idx (1, Nx+2, (Nx+2)*(Ny+2)); id = i + j * _idx[1] + k * _idx[2]
   Vector<int, 3> Projection{1, _Nx + 2, (_Nx + 2) * (_Ny + 2)};
-  // neighbor cell direction
-  /*
-  neighbor rules
-  1: self
-  6: nearest neighbor <100>
-  12: second nearest neighbor <110>
-  8: third nearest neighbor <111>
-  */
-  // const std::vector<Vector<int, 3>> _NeighborDir = {
-  //     {0, 0, 0},  {1, 0, 0},   {0, 1, 0},    {-1, 0, 0},
-  //     {0, -1, 0}, {0, 0, 1},   {0, 0, -1},  // 0-6
-  //     {1, 1, 0},  {-1, 1, 0},  {-1, -1, 0},  {1, -1, 0},
-  //     {1, 0, 1},  {-1, 0, 1},  {-1, 0, -1},  {1, 0, -1},
-  //     {0, 1, 1},  {0, -1, 1},  {0, -1, -1},  {0, 1, -1},  // 7-18
-  //     {1, 1, 1},  {-1, 1, 1},  {-1, -1, 1},  {1, -1, 1},
-  //     {1, 1, -1}, {-1, 1, -1}, {-1, -1, -1}, {1, -1, -1}};  // 19-26
-  // facilitate getting index in a cubic array
-  // {0, 1, -1, Nx, -Nx, Nx * Ny, -Nx * Ny, 
-  //  1 + Nx, -1 - Nx, 1 + Nx*Ny, -1 - Nx*Ny, Nx + Nx*Ny, -Nx - Nx*Ny,
-  // 1 - Nx, -1 + Nx, 1 - Nx*Ny, -1 + Nx*Ny, Nx - Nx*Ny, -Nx + Nx*Ny,
-  // 1 + Nx + Nx*Ny, -1 - Nx - Nx*Ny, 1 + Nx - Nx*Ny, -1 - Nx + Nx*Ny,
-  // 1 - Nx + Nx*Ny, -1 + Nx - Nx*Ny, -1 + Nx + Nx*Ny, 1 - Nx - Nx*Ny}
+  // D3Q27 neighbour order: 1 self, 6 <100>, 12 <110>, 8 <111>
   std::array<int, 27> Delta_Index{
       0,  1,  -1, _Nx, -_Nx, _Nx*_Ny, -_Nx*_Ny, 
       1+_Nx, -1-_Nx, 1+_Nx*_Ny, -1-_Nx*_Ny, _Nx+_Nx*_Ny, -_Nx-_Nx*_Ny, 

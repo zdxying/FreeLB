@@ -502,13 +502,6 @@ struct GandinConverter final : public PhaseDiagramConverter<T> {
     Lattice_GrowthPara = GrowthPara / BaseConv.Conv_L * BaseConv.Conv_Time *
                          TempConv.Conv_dT * TempConv.Conv_dT;
   }
-  // phase diagram, use normalized concentration
-  // T get_LatTliq(T conc) {
-  //   return this->Lattice_T_Melt - conc * this->Lattice_m_Liq;
-  // }
-  // T get_LatTsol(T conc) {
-  //   return this->Lattice_T_Melt - conc * this->Lattice_m_Sol;
-  // }
   T EuteCorrection(T temp) {
     if (temp < this->Lattice_T_Eute)
       return this->Lattice_T_Eute;

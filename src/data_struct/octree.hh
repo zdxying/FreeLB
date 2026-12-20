@@ -316,20 +316,8 @@ Octree<T>* Octree<T>::find(const Vector<T, 3>& pt, const int& maxDepth) {
     if (std::abs(_center[0] - pt[0]) <= _radius + std::numeric_limits<T>::epsilon() &&
         std::abs(_center[1] - pt[1]) <= _radius + std::numeric_limits<T>::epsilon() &&
         std::abs(_center[2] - pt[2]) <= _radius + std::numeric_limits<T>::epsilon()) {
-      //       clout << pt[0] << " " << pt[1] << " " << pt[2] << std::endl;
       return this;
     } else {
-      // OstreamManager clout(std::cout, "Octree");
-
-      // std::cout << "Point: " << std::setprecision(10) << pt[0] << " " <<
-      // pt[1]
-      //           << " " << pt[2] << " " << std::endl;
-      // std::cout << "Center: " << std::setprecision(10) << _center[0] << " "
-      //           << _center[1] << " " << _center[2] << " " << std::endl;
-      // std::cout << "Radius: " << std::setprecision(10) << _radius <<
-      // std::endl;
-
-      // throw std::runtime_error("[Octree->find] Point outside of geometry.");
       return nullptr;
     }
   } else {
@@ -564,6 +552,7 @@ void Octree<T>::write(const int depth, const std::string no) {
   }
 }
 //
+//
 // vtk file format:
 // # vtk DataFile Version 2.0
 // Octree
@@ -628,10 +617,6 @@ void Octree<T>::write(const std::string fName) {
 
   T rad;
   int i = 0;
-  // /// Gets centerpoint
-  // inline const Vector<T, 3>& getCenter() const { return _center; };
-  // /// Gets radius
-  // inline const T getRadius() const { return _radius; };
   for (; it != leafs.end(); ++it) {
     center = (*it)->getCenter();
     rad = (*it)->getRadius();

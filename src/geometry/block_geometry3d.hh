@@ -1360,11 +1360,6 @@ void BlockGeometryHelper3D<T>::CreateBlocks(bool CreateFromInsideTag, bool outpu
   // now old blocks become new blocks
   _Exchanged = !_Exchanged;
   InvalidateBlockIndexPtrs();
-  // get max refine level
-  // int maxlevel = 0;
-  // for (const BasicBlock<T, 3>& block : _BlockCells) {
-  //   maxlevel = std::max(maxlevel, static_cast<int>(block.getLevel()));
-  // }
   // buffer array visited
   bool *visited = new bool[CellsN];
   std::fill(visited, visited + CellsN, false);
@@ -1682,15 +1677,6 @@ void buildFaceNbrInfosImpl(const std::vector<BasicBlock<T, 3>> &Blocks,
         }
       }
     }
-    // check NbrInfo
-    // 2025/1/16: in some cases, NbrInfo of one block may be empty
-    // we do not know how to handle this
-    // for now each time we use NbrInfo, we check if it is empty
-    // if (NbrInfo.empty()) {
-    //   IF_MPI_RANK(0){
-    //     std::cerr << "[buildFaceNbrInfos<T>]: NbrInfo is empty" << std::endl;
-    //   }
-    // }
   }
 }
 template <typename T>
@@ -1699,10 +1685,8 @@ void buildFaceNbrInfos(std::vector<BasicBlock<T, 3>> &Blocks,
   if (Blocks.size() == 1) return;
   // build NbrInfos
   buildFaceNbrInfosImpl(Blocks, NbrInfos);
-  // 2025/1/17: empty NbrInfo may be caused by RemoveUnusedCells()
-  // block without face neighbor is bad block
-  // we could remove the block if NbrInfo is empty
-  // check NbrInfos of each block and remove the block if NbrInfo is empty
+  // Drop blocks with no face neighbour (possible after RemoveUnusedCells()),
+  // then rebuild the block ids and neighbour infos.
   bool removed = true;
   while (removed) {
     removed = false;
@@ -1908,12 +1892,6 @@ void MergeSmallBlocks(std::vector<BasicBlock<T, 3>> &Blocks,
     if (it->getN() <= thN) {
       // find the neighbor block with the least cells
       std::size_t id = it->getBlockId();
-      // check empty
-      // if (NbrInfos[id].empty()) {
-      //   // we can't perform merge operation
-      //   ++it;
-      //   continue;
-      // }
       std::size_t NbrId = NbrInfos[id][0].NbrBlockId;
       std::size_t minN = Blocks[NbrId].getN();
       for (const FaceNbrInfo &info : NbrInfos[id]) {
@@ -1962,12 +1940,6 @@ void ForcedMergeSmallBlocks(std::vector<BasicBlock<T, 3>> &Blocks,
   typename std::vector<BasicBlock<T, 3>>::iterator it = Blocks.begin();
   while (Blocks.size() > static_cast<std::size_t>(TargetBlockNum) && it != Blocks.end()) {
     std::size_t id = it->getBlockId();
-    // check empty
-    // if (NbrInfos[id].empty()) {
-    //   // we can't perform merge operation
-    //   ++it;
-    //   continue;
-    // }
     std::size_t NbrId = NbrInfos[id][0].NbrBlockId;
     std::size_t minN = Blocks[NbrId].getN();
     for (const FaceNbrInfo &info : NbrInfos[id]) {

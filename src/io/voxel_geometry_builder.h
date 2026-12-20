@@ -41,17 +41,11 @@ class VoxelGeometryBuilder {
   VoxelGeometryBuilder(int nx, int ny, int nz, const AABB<T, 3>& domain, T voxelSize,
                        T bandWidth = T(1.5));
 
-  // Rasterises reader into the grid at once, so the builder never keeps a
-  // pointer to a reader that may be destroyed before build().  Cells outside
-  // this geometry's domain are clipped.
-  // requireClosed rejects an open or non-manifold mesh before any cell changes.
-  // The reader's own voxel size controls the inside/outside classification;
-  // construct it no coarser than this grid.  Band distances and normals are
-  // computed from the triangles, independent of that sampling.
-  // The reader is non-const because StlReader exposes getTree()/getMesh()
-  // through non-const accessors.  Its signedDistance()/evalSurfaceNormal() do
-  // not instantiate against the current Vector API, so the equivalent distance
-  // and normal are computed from the mesh here.
+  // Rasterise reader into the grid (cells outside the domain are clipped);
+  // requireClosed rejects open/non-manifold meshes before changing cells.
+  // The reader's voxel size controls inside/outside classification; band
+  // distances and normals are computed from the triangles.  Reader is non-const
+  // because StlReader::getTree()/getMesh() are non-const.
   void addStl(StlReader<T>& reader, std::uint16_t entity, std::uint16_t material,
               VoxelRole insideRole, bool requireClosed = true);
 
@@ -63,10 +57,8 @@ class VoxelGeometryBuilder {
   void addSphere(const Vector<T, 3>& center, T radius, std::uint16_t entity,
                  std::uint16_t material, VoxelRole role);
 
-  // Records a patch request; cells are selected from the built band when build()
-  // runs, so this may be called before or after addStl().  The selector is an
-  // AABB in physical coordinates.  A request that selects no cell aborts: a
-  // silently empty inlet/outlet is worse than a failed build.
+  // Queue a patch request; cells are selected from the band in build().
+  // A selector matching no cell aborts (silent empty BC is worse).
   void addPatch(std::uint16_t entity, PatchKind kind, const AABB<T, 3>& selector);
 
   // Sorts the band ids, applies all pending patches, and returns the geometry.

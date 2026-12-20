@@ -82,15 +82,6 @@ static bool hasNeighborFlag(CELL& cell, FSFlag fsflag) {
 template <typename LatSet>
 constexpr std::array<int, LatSet::q> Parker_YoungsWeights() {
   return make_Array<int, LatSet::q>([&](unsigned int i) {
-    // int weight = LatSet::d == 2 ? 4 : 8;
-    // int weight = 8;
-    // if (latset::c<LatSet>(i)[0] != 0) weight /= 2;
-    // if (latset::c<LatSet>(i)[1] != 0) weight /= 2;
-    // if constexpr (LatSet::d == 3) {
-    //   if (latset::c<LatSet>(i)[2] != 0) weight /= 2;
-    // }
-    // return weight;
-    
     int weight = 1;
     if (latset::c<LatSet>(i)[0] != 0) weight *= 2;
     if (latset::c<LatSet>(i)[1] != 0) weight *= 2;

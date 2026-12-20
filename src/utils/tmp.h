@@ -359,26 +359,11 @@ struct TaskSelector {
   }
 };
 
-// ---------------------------------------------------------------------------
-// Rebuild a task list so its tasks operate on a different cell type.
-//
-// Every task bakes its cell type into itself, e.g.
-// collision::BGK<moment::rhoU<CELL>, equilibrium::SecondOrder<CELL>>, so a
-// different cell cannot simply be handed to the same collection: a task's
-// apply() takes its own CELL& and a derived cell passed in gets sliced down to
-// the base, silently falling back to the base cell's element accessor.
-//
-// That failure mode is nasty because it is invisible at runtime -- results stay
-// correct -- and shows up only as a much higher global-load count in the SASS.
-// It is exactly what happens if a cudev::Cell with a different POPPOLICY (say
-// cudev::RegPop) is used without rebuilding the task list for it.
-//
-// ReplaceCell substitutes the cell type throughout the tree, which lets
-// CuDevApplyCellDynamics accept the caller's existing task list instead of
-// every benchmark hand-writing a second one.  Both TaskSelector overloads expose
-// the cell they were built around as CellType, so the kernel can static_assert
-// that the two agree.
-// ---------------------------------------------------------------------------
+// Rebuild a task list for a different cell type.  Tasks bake their cell type
+// into apply(CELL&), so passing a derived cell would slice it down and silently
+// fall back to the base accessor (correct results, far more SASS global loads).
+// ReplaceCell substitutes the type throughout the tree; both TaskSelector
+// overloads expose their cell as CellType so kernels can static_assert they agree.
 
 namespace collision {
 template <typename MomentaScheme, typename EquilibriumScheme>
@@ -476,20 +461,11 @@ struct ReplaceCell<TupleWrapper<Ts...>, OLD, NEW> {
   using type = TupleWrapper<typename ReplaceCell<Ts, OLD, NEW>::type...>;
 };
 
-// ---------------------------------------------------------------------------
-// Public entry points.  One line at the call site:
-//
-//   using RegCELL = cudev::RegCell<T, LatSet, cudevFIELDS>;
-//   using RegTask = tmp::RebindSelector<RegCELL, TaskCollection, CELL,
-//                                       std::uint8_t>;
-//   lattice.CuDevApplyCellDynamics<RegTask, RegCELL>(flag);
-//
-// RebindSelector is built on the task list rather than on the selector itself
-// because TaskSelector has two coexisting definitions (fixed arity and
-// variadic) and pattern matching either of them is fragile.  That fragility is
-// also why the cell type is passed to CuDevApplyCellDynamics explicitly instead
-// of being deduced from CELLDYNAMICS.
-// ---------------------------------------------------------------------------
+// Public entry point:
+//   using RegTask = tmp::RebindSelector<RegCELL, TaskCollection, CELL, std::uint8_t>;
+// RebindSelector is built on the task list (TaskSelector has two coexisting
+// definitions); the cell type is passed explicitly to CuDevApplyCellDynamics
+// for the same reason.
 template <typename TUPLE, typename OLDCELL, typename NEWCELL>
 using RebindTaskList = typename ReplaceCell<TUPLE, OLDCELL, NEWCELL>::type;
 

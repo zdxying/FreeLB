@@ -80,32 +80,6 @@ struct MRT_Feq_RhoU<CELL<T, D2Q9<T> ,TypePack>, WriteToField> {
         momenta[i] += mrt::M<LatSet>(i, j) * cell[j];
       }
     }
-    // compute Equilibrium
-    // std::array<T, LatSet::q> feq{};
-    // equilibrium::SecondOrder<CELL<T, D2Q9<T> ,TypePack>>::apply(feq, rho, u);
-    // T momentaEq[LatSet::q] {};
-    // for(unsigned int i = 0; i < LatSet::q; ++i) {
-    //   momentaEq[i] = T{};
-    //   for (unsigned int j = 0; j < LatSet::q; ++j) {
-    //     momentaEq[i] += mrt::M<LatSet>(i, j) * feq[j];
-    //   }
-    // }
-    // T momentaEq[LatSet::q] {};
-    // const T ux2 = u[0] * u[0];
-    // const T uy2 = u[1] * u[1];
-    // const T rhoux = rho * u[0];
-    // const T rhouy = rho * u[1];
-    // const T cse0 = 3 * rho * (ux2 + uy2);
-    // momentaEq[0] = rho;
-    // momentaEq[1] = -2 * rho + cse0;
-    // momentaEq[2] = 9 * rho * ux2 * uy2 - cse0 + rho;
-    // momentaEq[3] = rhoux;
-    // momentaEq[4] = rhoux * (3 * uy2 - 1);
-    // momentaEq[5] = rhouy;
-    // momentaEq[6] = rhouy * (3 * ux2 - 1);
-    // momentaEq[7] = rho * (ux2 - uy2);
-    // momentaEq[8] = rho * u[0] * u[1];
-
     // compute off-Equilibrium part: momenta - momentaEq
     T delmomenta[LatSet::q] {};
     const T ux2 = u[0] * u[0];

@@ -257,11 +257,7 @@ void AABB<T, D>::check() {
       MPI_RANK(0)
       std::cerr << "[ERROR] AABB<T, D>: min > max " << std::endl;
       exit(1);
-    } 
-    // else if (std::abs(_max[i] - _min[i]) <= std::numeric_limits<T>::epsilon()) {
-    //   MPI_RANK(0)
-    //   std::cout << "[WARNING] AABB<T, D>: min == max " << std::endl;
-    // }
+    }
   }
 }
 // ---------------------basicblock----------------------
@@ -718,14 +714,7 @@ bool BasicBlock<T, D>::ExcludeInnerIdx(
         ++it;
         ++it_nbr;
         continue;
-      } 
-      // else if (whichCorner(*it) != -1) {
-      //   // if is corner cell, continue
-      //   ++it;
-      //   ++it_nbr;
-      //   continue;
-      // } 
-      else {
+      } else {
         // if is inner cell
         // add to excluded cell list
         ExIdxbase.push_back(*it);
@@ -743,19 +732,7 @@ bool BasicBlock<T, D>::ExcludeInnerIdx(
         ++it;
         ++it_nbr;
         continue;
-      } 
-      // else if (whichEdge(*it) != -1) {
-      //   // if is edge cell, continue
-      //   ++it;
-      //   ++it_nbr;
-      //   continue;
-      // } else if (whichCorner(*it) != -1) {
-      //   // if is corner cell, continue
-      //   ++it;
-      //   ++it_nbr;
-      //   continue;
-      // }
-       else {
+      } else {
         // if is inner cell
         // add to excluded cell list
         ExIdxbase.push_back(*it);

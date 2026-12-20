@@ -18,17 +18,11 @@
  *
  */
 
-// generic_rho.h
-//
-// GenericRho selection: find the RHO/TEMP/CONC field alias inside a field
-// TypePack.  Lives in its own header because two independent lattice headers
-// need it and neither should have to be included before the other:
-//   * data_struct/block_lattice_base.h  (host BlockLatticeBase, global set)
-//   * data_struct/cuda_block_lattice.h  (cudev::BlockLatticeBase, cudev set)
-//
-// Kept out of utils/tmp.h: these need the field aliases from utils/alias.h,
-// which the generic TMP header should not depend on.  Both sets are needed --
-// the CUDA cell lives in namespace cudev and names the cudev version.
+// generic_rho.h -- select the RHO/TEMP/CONC alias inside a field TypePack.
+// Shared by host BlockLatticeBase (data_struct/block_lattice_base.h) and
+// cudev::BlockLatticeBase (data_struct/cuda_block_lattice.h), which need both
+// the host and cudev field-alias sets; kept separate from utils/tmp.h because
+// it depends on utils/alias.h.
 
 #pragma once
 

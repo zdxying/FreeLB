@@ -18,16 +18,10 @@
  *
  */
 
-// checkpoint_geometry.cpp
-// A snapshot now carries the geometry identity: grid, origin/extent, per-cell
-// entity, boundary patches and a record digest.  The test writes such a
-// snapshot from a 3D record, checks the header round-trip, then checks that the
-// digest rejects a different record and that a matching restart continues
-// bit-identically.
-//
-// The legacy path is covered too: a snapshot written without a record cannot be
-// validated, so checkCompatible() (which has no record) must refuse it instead
-// of resuming into a silently different geometry.
+// checkpoint_geometry.cpp -- snapshot geometry identity (grid, origin/extent,
+// per-cell entity, patches, digest): header round-trip, digest rejects a
+// different record, matching restart continues bit-identically.  A snapshot
+// without a record must be refused by checkCompatible().
 
 #include <array>
 #include <cstddef>

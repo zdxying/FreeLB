@@ -20,16 +20,10 @@
 
 #pragma once
 
-//freelb.h
-//include haeder files for LBM
-//
-// NOTE: the legacy PopLattice path is not usable through this umbrella --
-// data_struct/lattice.h(hh) (PopLattice/RhoLattice, method definitions),
-// lbm/buoyancy.h, lbm/legacy_collision.h (legacy::BGK) and the 3D PopLattice
-// path CA::ZhuStefanescu3D in ca/zhu_stefanescu3d_legacy.h(hh) are NOT wrapped;
-// include them directly if you need them (examples/legacy/cazs3d).
-// The active BlockLattice-path CA declarations (ca/zhu_stefanescu2d.h,
-// wrapped by freelb.hh) no longer pull in data_struct/lattice.h.
+// freelb.h -- umbrella headers for LBM.
+// NOTE: the legacy PopLattice path is not wrapped here: data_struct/lattice.h(hh),
+// lbm/buoyancy.h, lbm/legacy_collision.h and CA::ZhuStefanescu3D in
+// ca/zhu_stefanescu3d_legacy.h(hh) must be included directly (examples/legacy/cazs3d).
 
 // timer
 #include "utils/timer.h"

@@ -18,16 +18,10 @@
  *
  */
 
-// mpi_macros.h
-//
-// Leaf header with the rank-guard logging macros.  The macros expand to calls
-// of the flb:: helper functions declared here (defined inline in
-// parallel/mpi_manager.h), so a translation unit that only *logs* on rank 0
-// (utils/timer.h, utils/directories.h, lbm/unit_converter.h) can *compile*
-// without pulling in the full MpiManager definition.  Code that calls mpi()
-// methods directly still needs parallel/mpi_manager.h, and every TU that
-// expands these macros must link one TU that includes parallel/mpi_manager.hh
-// (which defines mpi() and therefore the flb:: helpers).
+// mpi_macros.h -- rank-guard logging macros.  They call flb:: helpers declared
+// here and defined inline in parallel/mpi_manager.h, so logging-only headers
+// compile without the full MpiManager definition.  TUs using these macros must
+// link one TU that includes parallel/mpi_manager.hh.
 
 #pragma once
 

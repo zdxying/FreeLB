@@ -55,14 +55,6 @@ struct Equilibrium {
             LatSet::InvCs2 * u2 * T(0.5));
   }
 
-  // __any__ static inline T Order2_Incompresible(int k, const Vector<T, LatSet::d> &u, T rho, T
-  // u2) {
-  //   T uc = u * latset::c<LatSet>(k);
-  //   return latset::w<LatSet>(k) * (rho + LatSet::InvCs2 * uc + uc * uc * T(0.5) *
-  //   LatSet::InvCs4 -
-  //                          LatSet::InvCs2 * u2 * T(0.5));
-  // }
-
   __any__ static void FirstOrder_Incompresible(std::array<T, LatSet::q> &feq, const Vector<T, LatSet::d> &u, T rho) {
     for (unsigned int k = 0; k < LatSet::q; ++k) {
       feq[k] = Order1_Incompresible(k, u, rho);

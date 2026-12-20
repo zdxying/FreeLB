@@ -19,41 +19,19 @@
  */
 
 // aver_stencil.h
-// One definition of "which fine cells feed a fine->coarse averaging", shared
-// by the local (SharedComm / AddtoSharedAverComm) and the MPI
-// (InitMPIAverComm) paths, in 2D and 3D.  Before this header the two paths --
-// and the two MPI sides -- enumerated the averaging support independently, in
-// two different coordinate frames, and for block pairs whose intersection is
-// not a whole multiple of the level ratio the lengths did not agree at all.
+// Shared definition of the fine->coarse averaging support for the local
+// (SharedComm / AddtoSharedAverComm) and MPI (InitMPIAverComm) paths.
 //
-// The rule:
-//   the support is intersection(coarse FULL block, fine base block), counted
-//   in COARSE cells.  The exchange writes the coarse block's overlap ring
-//   facing the fine block, so the coarse side of the support includes that
-//   ring; the fine side stops at the fine base (the cells that actually
-//   carry data, not its halo).  For every coarse cell of the support the
-//   stencil averages the 4 (2D) / 8 (3D) fine cells of its 2x2 (2x2x2) fine
-//   neighbourhood; a fine coordinate that leaves the fine full block is
-//   clamped into it ("the neighbourhood touches the boundary", the same
-//   treatment the Intp exchange gets, see geometry/intp_stencil.h).
+// Support = intersection(coarse FULL block, fine base block), counted in
+// coarse cells.  Each coarse cell averages its 2x2 (2D) / 2x2x2 (3D) fine
+// neighbourhood; out-of-block coordinates clamp to the fine full block.
+// Both MPI sides enumerate the same set, so send == recv * SrcNum.
 //
-// Frames (chosen to reproduce the historical enumeration bit for bit on
-// well-conditioned pairs):
-//   coarse targets: the coarse block's FULL frame
-//   fine sources:  the old path produced them from
-//        coarsenedBlock().getRefinedCellIdx(), i.e. loc*2 inside a frame
-//        anchored at FBase.min - 0.5*Fvox with mesh (base ext / (2*Fvox) + 1);
-//        BuildAverStencil reproduces that frame directly (nC* below) without
-//        materialising the coarsened block.
+// Fine sources use the coarsened-fine frame (origin FBase.min - 0.5*Fvox,
+// cell 2*Fvox).
 //
-// Layouts written here (appended; caller reserves only):
-//   local (SendRecvCells): per coarse cell [SrcNum fine ids..., 1 coarse id]
-//        -- consumed by averCommunicate / BlockFieldManager::AverCommunicate
-//        (stride AverSrcNum + 1, sources = neighbour/fine side).
-//   mpi send (Sends): per coarse cell SrcNum fine ids, fine ids only
-//        -- consumed by packAverSend (buffer = Cells.size() / SrcNum * q).
-//   mpi recv (Recvs): per coarse cell 1 coarse id, coarse ids only
-//        -- consumed by unpackCrossRecv (buffer = Cells.size() * q).
+// Layouts: local [SrcNum fine ids..., 1 coarse id] per coarse cell;
+// MPI send = SrcNum fine ids; MPI recv = 1 coarse id.
 
 #pragma once
 
@@ -72,9 +50,7 @@ constexpr std::size_t SrcNum() {
   return D == 2 ? 4 : 8;
 }
 
-// emit the SrcN fine source ids of ONE coarse cell (c: coarsened-fine frame
-// loc, refined to loc*2 + per-dimension offset; cc: the same cell in the
-// coarse FULL frame), plus the coarse target for the layouts that want it
+// Emit one coarse cell's fine sources and coarse target into the requested layouts.
 template <unsigned int D, typename CoarseIdx, typename RefinedStencil>
 inline void EmitNeighbourhood(const Vector<int, D>& c, const Vector<int, D>& cc,
                               CoarseIdx coarseIdx, RefinedStencil refinedStencil,
@@ -92,14 +68,8 @@ inline void EmitNeighbourhood(const Vector<int, D>& c, const Vector<int, D>& cc,
   if (SendRecvCells) SendRecvCells->push_back(cid);
 }
 
-// CBase / FBase: the two base blocks of the coarse and the fine block of the
-// pair (as stored in the geometry helper and in Block2D::getBaseBlock()).
-// coarseOverlap / fineOverlap: the two blocks' overlaps; the full blocks are
-// reconstructed the way Block2D does it.
-// Exactly one of the output vectors may be null; the contents of the
-// non-null ones are consistent across paths by construction:
-//   Sends.size() == Recvs.size() * SrcNum
-// and the local layout interleaves exactly these ids.
+// Build layouts for a coarse/fine base-block pair; output vectors may be null.
+// Non-null outputs are consistent: Sends.size() == Recvs.size() * SrcNum.
 template <unsigned int D, typename T>
 void BuildAverStencil(const BasicBlock<T, D>& CBase, const BasicBlock<T, D>& FBase,
                       int coarseOverlap, int fineOverlap,
@@ -112,14 +82,10 @@ void BuildAverStencil(const BasicBlock<T, D>& CBase, const BasicBlock<T, D>& FBa
   const T Fvox = FBase.getVoxelSize();
   const T Cvox = Fvox * T(2);
 
-  // the support, counted in coarse cells over intersection(coarse FULL
-  // block, fine base)
+  // support = intersection(coarse FULL, fine base), in coarse cells
   const AABB<T, D> intsec = getIntersection(CFull, FBase);
 
-  // coarsened-fine source frame: origin half a fine cell below the fine base
-  // min, cell size 2*Fvox, mesh covering the base plus the anchor cell
-  // (matches what getCoasenedBlock() produced: mesh = ext/Cvox + 1 with min
-  // shifted by -0.5*Fvox)
+  // coarsened-fine frame: origin half a fine cell below FBase.min, cell 2*Fvox
   Vector<int, D> nCmesh{}, nCstart{}, nCnum{};
   for (unsigned int i = 0; i < D; ++i) {
     nCmesh[i] = static_cast<int>(std::round(FBase.getExtension()[i] / Cvox)) + 1;
@@ -134,8 +100,7 @@ void BuildAverStencil(const BasicBlock<T, D>& CBase, const BasicBlock<T, D>& FBa
     startC[i] = static_cast<int>(std::round((intsec.getMin()[i] - CFull.getMin()[i]) / Cvox));
 
   auto coarseIdx = [&](const Vector<int, D>& loc) { return CFull.getIndex(loc); };
-  // refined index in the coarsened-fine frame: loc*2 (matches
-  // BasicBlock::getRefinedCellIdx on the coarsened block)
+  // refined index in the coarsened-fine frame (loc*2)
   auto refinedIdx = [&](const Vector<int, D>& loc) {
     if constexpr (D == 2) {
       const std::size_t m2 = static_cast<std::size_t>(nCmesh[0] * 2);
@@ -149,11 +114,7 @@ void BuildAverStencil(const BasicBlock<T, D>& CBase, const BasicBlock<T, D>& FBa
              static_cast<std::size_t>(loc[2]) * XY;
     }
   };
-  // the neighbourhood offsets act on the REFINED mesh (loc*2 + off), matching
-  // getRefinedCellIdx's {id0, id0+1, id0+row, id0+row+1} layout; coordinates
-  // are clamped into the refined mesh (nCmesh*2) -- the neighbourhood touches
-  // the boundary of the fine block's frame, the same treatment the Intp
-  // stencil sources get
+  // neighbourhood offsets on the refined mesh, clamped to nCmesh*2
   auto refinedStencil = [&](const Vector<int, D>& c) {
     std::array<std::size_t, SrcNum<3>()> ids{};
     constexpr std::size_t SrcN = SrcNum<D>();

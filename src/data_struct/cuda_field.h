@@ -210,25 +210,13 @@ class GenericArray {
 
 
 
-// ---------------------------------------------------------------------------
-// Device mirror of the host CyclicArray (data_struct/field.h).  The host class
-// is untouched; this is the separate device-side class its cudev_array_type
-// alias always pointed at but which was never defined, so POP could not be
-// built on CyclicArray for the GPU.
-//
-// Same two-pointer layout and the same refresh()/rotate() arithmetic as the
-// host, so it is interchangeable with it.  Note that after refresh()
-// start[1] == start[0] - count always holds: the second start pointer is
-// redundant by that identity and is kept only so the hot path stays a simple
-// two-way select over static struct offsets.
-//
-// shift, remainder and Offset are shared through the device buffers the host
-// pushes with copyToDevice() -- the same pattern cudev::CyclicArray uses --
-// so rotate() mutates the very state the host reads back with copyToHost(), in
-// either direction.  count is fixed at construction and start[] is derived:
-// they live in the object, start[] initialized to the unrotated view and
-// re-derived by refresh() on whichever side rotates last.
-// ---------------------------------------------------------------------------
+// Device mirror of host CyclicArray (data_struct/field.h) with the same
+// two-pointer layout and refresh()/rotate() arithmetic.  start[1] == start[0] -
+// count always holds; it is kept so the hot path stays a two-way select.
+// shift/remainder/Offset live in buffers pushed by copyToDevice() and read back
+// by copyToHost(), so rotate() mutates state in either direction.  count is
+// fixed at construction; start[] is derived and re-derived by refresh() on
+// whichever side rotates last.
 template <typename T>
 class CyclicArray {
  private:

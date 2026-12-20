@@ -66,9 +66,8 @@ class FDM2D {
     return (f[id + Nbr[1]] - 2 * f[id] + f[id + Nbr[3]]);
   }
   // partial xy
-  // corrected at 2023-11-16, it should be f[id + Nbr[7]] - f[id + Nbr[6]]
-  // instead of f[id + Nbr[6]] - f[id + Nbr[7]]
-  // (∂^2f)/∂x∂y=(((f(x+1,y+1)−f(x−1,y+1))−(f(x+1,y−1)−f(x−1,y−1))))/4
+  // (d^2f)/(dx dy) = ((f(x+1,y+1) - f(x-1,y+1)) -
+  //                  (f(x+1,y-1) - f(x-1,y-1))) / 4
   inline T p_xy(std::size_t id) const {
     return (f[id + Nbr[7]] - f[id + Nbr[6]] - f[id + Nbr[5]] + f[id + Nbr[4]]) * T(0.25);
   }
@@ -112,13 +111,8 @@ class FDM3D {
   int Nk;
   Geometry3D<T> &Geo;
 
-  //   {0, 0, 0},  {1, 0, 0},    {-1, 0, 0}, {0, 1, 0},
-  // {0, -1, 0}, {0, 0, 1},    {0, 0, -1},  // 0-6
-  // {1, 1, 0},  {-1, -1, 0},  {1, 0, 1},  {-1, 0, -1},
-  // {0, 1, 1},  {0, -1, -1},  {1, -1, 0}, {-1, 1, 0},
-  // {1, 0, -1}, {-1, 0, 1},   {0, 1, -1}, {0, -1, 1},  // 7-18
-  // {1, 1, 1},  {-1, -1, -1}, {1, 1, -1}, {-1, -1, 1},
-  // {1, -1, 1}, {-1, 1, -1},  {-1, 1, 1}, {1, -1, -1}  // 19-26
+  // DIdx follows the D3Q27 neighbour order from Geometry3D
+  // (self, six <100>, twelve <110>, eight <111>).
   std::array<int, 27> DIdx;
   // cell length is assumed to be 1
   GenericArray<T> &f;
@@ -171,44 +165,3 @@ class FDM3D {
     return Vector<T, 3>(p_xx(id), p_yy(id), p_zz(id));
   }
 };
-
-
-// // 2D finite difference parser
-// // nbr[8] = {1, Ni, -1, -Ni, Ni + 1, Ni - 1, -Ni - 1, -Ni + 1}
-// template <typename T>
-// struct FDMhelper_2D {
-//   static inline void partial_x(T *temp, T *f, T dx, int *nbr, int id) {
-//     temp[id] = (f[id + nbr[0]] - f[id + nbr[2]]) / (2 * dx);
-//   }
-//   static inline T partial_x(T *f, T dx, int *nbr, int id) {
-//     return (f[id + nbr[0]] - f[id + nbr[2]]) / (2 * dx);
-//   }
-//   static inline void partial_y(T *temp, T *f, T dy, int *nbr, int id) {
-//     temp[id] = (f[id + nbr[1]] - f[id + nbr[3]]) / (2 * dy);
-//   }
-//   static inline T partial_y(T *f, T dy, int *nbr, int id) {
-//     return (f[id + nbr[1]] - f[id + nbr[3]]) / (2 * dy);
-//   }
-//   static inline void partial_xx(T *temp, T *f, T dx, int *nbr, int id) {
-//     temp[id] = (f[id + nbr[0]] - 2 * f[id] + f[id + nbr[2]]) / (dx * dx);
-//   }
-//   static inline T partial_xx(T *f, T dx, int *nbr, int id) {
-//     return (f[id + nbr[0]] - 2 * f[id] + f[id + nbr[2]]) / (dx * dx);
-//   }
-//   static inline void partial_yy(T *temp, T *f, T dy, int *nbr, int id) {
-//     temp[id] = (f[id + nbr[1]] - 2 * f[id] + f[id + nbr[3]]) / (dy * dy);
-//   }
-//   static inline T partial_yy(T *f, T dy, int *nbr, int id) {
-//     return (f[id + nbr[1]] - 2 * f[id] + f[id + nbr[3]]) / (dy * dy);
-//   }
-//   static inline void partial_xy(T *temp, T *f, T dx, T dy, int *nbr, int id) {
-//     temp[id] = ((f[id + nbr[4]] - f[id + nbr[5]]) -
-//                 (f[id + nbr[6]] - f[id + nbr[7]])) /
-//                (4 * dx * dy);
-//   }
-//   static inline T partial_xy(T *f, T dx, T dy, int *nbr, int id) {
-//     return ((f[id + nbr[4]] - f[id + nbr[5]]) -
-//             (f[id + nbr[6]] - f[id + nbr[7]])) /
-//            (4 * dx * dy);
-//   }
-// };

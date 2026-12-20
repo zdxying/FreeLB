@@ -18,20 +18,11 @@
  * FreeLB. If not, see <https://www.gnu.org/licenses/>.
  */
 
-// field_storage.cpp
-//
-// Storage-level regressions for data_struct/field.h and
-// BlockFieldManager's rebuild paths:
-//   - BlockFieldManager::Init(): reuses the existing arrays when the block set
-//     did not change
-//   - BlockFieldManagerCollection: each ValuePack member lands in the field
-//     kind it belongs to
-//   - CyclicArray::getPrevious() const-correctness
-//
-// --bench  : GenericArray/CyclicArray construction cost (the start-up write
-//            sweep); run before/after a change to compare, not an assertion.
-// --peak   : VmHWM delta across Init(GeoHelper); the old and new field sets
-//            coexist during the transfer, so the delta is the field footprint.
+// field_storage.cpp -- storage regressions for data_struct/field.h and
+// BlockFieldManager rebuilds: Init() reuses arrays if the block set is
+// unchanged, value-pack fields land in the right field kind, and
+// CyclicArray::getPrevious() is const-correct.
+// --bench reports construction cost; --peak reports VmHWM delta across Init().
 
 #include <unistd.h>
 

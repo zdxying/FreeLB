@@ -27,21 +27,13 @@
 #include <cstdint>
 #include <type_traits>
 
-// NOTE: do NOT add any lbm/ header here.  This header used to include
-// "lbm/equilibrium.ur.h" only as a relay for other files; files that use
-// equilibrium:: must include it themselves.  data_struct must not depend on
-// lbm.
-//
-// This header needs only the field *aliases* (POP, ...), Vector and (for the
-// CUDA cell) GetCuDevFieldType: it used to pull them in through
-// data_struct/field_statistics.h -> field_struct.h (a 16-header relay with
-// zero symbol usage here).  Users that need the field machinery
-// (field.h / field_struct.h) must include it themselves.
+// Do not include any lbm/ header here: data_struct must not depend on lbm.
+// This header needs only field aliases (POP, ...), Vector and (for the CUDA
+// cell) GetCuDevFieldType; users that need field machinery (field.h /
+// field_struct.h) include it themselves.
 #include "data_struct/Vector.h"
 #include "utils/alias.h"
 // GetCuDevFieldType, used by cudev::Cell::get() below under __CUDACC__
-// (previously reached through the field_statistics.h relay that this header
-// no longer includes)
 #include "utils/tmp.h"
 #include "data_struct/pop_policy.h"
 
@@ -273,27 +265,12 @@ class GenericCell {
 };
 
 
-// ---------------------------------------------------------------------------
-// POP storage strategy.
-//
-// The strategy is a compile-time template parameter of Cell rather than a base
-// class, because the CSE-generated .ur.h specialisations are partial
-// specialisations on the exact cell type: `rhoUImpl<CELL<T, D3Q19<T>, TypePack,
-// POPPOLICY>, W>`.  A derived class such as a former `RegCell` would not match
-// that pattern (C++ partial-specialisation matching does not consider base
-// classes), silently falling back to the loop-based primary template.  With the
-// strategy as a parameter, one emitted specialisation covers every strategy and
-// csegen needs no change to accommodate a new one.
-//
-// The three strategies:
-//   DirectPop    direct global loads/stores through the POP container; the
-//                CSE-generated arithmetic still applies.
-//   RegPop       the q populations are pulled into registers for the whole
-//                duration of the cell dynamics, cutting POP traffic to exactly
-//                q reads + q writes per cell, at the cost of ~q registers.
-//   LazyRegPop   same register cache, but loaded only after the task selector
-//                matches a task; void/unmatched cells do no POP traffic.
-// ---------------------------------------------------------------------------
+// POP storage strategy is a compile-time Cell parameter, not a base class:
+// CSE specialises on the exact cell type (`rhoUImpl<CELL<T, D3Q19<T>, TypePack,
+// POPPOLICY>, W>`), and a derived class would silently miss the specialisation.
+//   DirectPop    global loads/stores through the POP container.
+//   RegPop       caches the q populations in registers for the cell dynamics.
+//   LazyRegPop   caches them only after the task selector matches a task.
 
 // gpu representation of cell interface
 namespace cudev {
@@ -500,21 +477,10 @@ class Cell : private PopCache<T, LatSet::q, POPPOLICY> {
   //   return BLOCKLATTICE::template hasField<FieldType>();
   // }
 
-  // A neighbour NEVER inherits the strategy: it is returned by value and the
-  // caller normally reads a single direction from it, so a register cache would
-  // cost q extra registers for no reuse.  Schemes that pull several neighbours
-  // inside one kernel (BounceBackMovingWall, the free-surface schemes) would
-  // multiply that.  Read-once neighbours therefore use DirectPop even when the
-  // cell itself is RegPop.
-  //
-  // The asymmetry is deliberate but invisible, so it is spelled out here rather
-  // than at getNeighbor(): this alias is what a reader meets in an error message
-  // or a decltype, and "NeighborCell is not the same kind of cell as `this`" is
-  // exactly the thing that would otherwise look like a bug.
-  //
-  // Note the host Cell::getNeighbor overloads in freeSurface.h and
-  // bounce_back_boundary.h (26 call sites) are the CPU counterparts of these; they
-  // return the host cell, which has no such distinction.
+  // Neighbours are returned by value and usually read once, so they always use
+  // DirectPop even when `this` is RegPop: inheriting the register cache would
+  // cost q extra registers without reuse.  Host counterparts are the
+  // Cell::getNeighbor overloads in freeSurface.h and bounce_back_boundary.h.
   using NeighborCell = Cell<T, LatSet, TypePack, DirectPop>;
 
   __device__ NeighborCell getNeighbor(int i) const {
@@ -538,33 +504,12 @@ class Cell : private PopCache<T, LatSet::q, POPPOLICY> {
   __device__ inline T getfOmega() const { return Lat->getfOmega(); }
 };
 
-// ---------------------------------------------------------------------------
-// Register-resident cell.
-//
-// collision::BGK reads every population twice: once for the moment pass
-// (MomentaScheme::apply) and again inside the collision loop
-// (cell[i] = omega * feq[i] + _omega * cell[i]).  Under DirectPop
-// Cell::operator[] only ever hands back a reference into global memory, so
-// nothing survives between the two passes.  On the 100^3 lid-driven cavity
-// (sm_86) the collision kernel therefore issued 438 LDG against only 55 STG for
-// a payload of 19 loads + 19 stores, which left it at ~70% of DRAM peak.
-//
-// RegPop pulls the q values into registers for the duration of the cell
-// dynamics, so the two passes share one set of loads: 78 LDG / 19 STG, ~91% of
-// DRAM peak, 1.33x faster end to end.  It also pins the q element addresses in
-// a q-sized pointer array, resolved once by the constructor; re-deriving them
-// per direction was measured slower (1.75x on FP16/D3Q19), because the halved
-// payload makes the extra 64-bit address loads dominate.
-//
-// RegCell is only a spelling of Cell<..., RegPop>; it is an alias, not a
-// derived class.  That distinction is load-bearing: CSE emits its
-// specialisations as partial specialisations on the exact cell type
-// (`rhoUImpl<CELL<T, D3Q19<T>, TypePack, POPPOLICY>, W>`), and a derived type
-// would not match -- it would silently fall back to the loop-based primary
-// template.
-//
-// The task collection must still be rebuilt for this cell type
-// (tmp::RebindSelector), because every task bakes its own cell type in.
+// Register-resident cell: collision::BGK reads each population twice (moments,
+// then collision), so RegPop caches the q values in registers across both passes
+// (100^3 cavity, sm_86: 438/55 LDG/STG -> 78/19, 1.33x end to end).
+// RegCell is an alias of Cell<..., RegPop>, not a derived class, so CSE's
+// specialisation on the exact cell type matches.  Changing the cell type still
+// requires rebuilding the task list with tmp::RebindSelector.
 // ---------------------------------------------------------------------------
 template <typename T, typename LatSet, typename TypePack>
 using RegCell = Cell<T, LatSet, TypePack, RegPop>;

@@ -19,30 +19,19 @@
  */
 
 // intp_stencil.h
-// One definition of "which coarse cells take part in a coarse->fine
-// interpolation", shared by the local (SharedComm / AddtoSharedIntpComm) and
-// the MPI (InitMPIIntpComm) paths, in 2D and 3D.  Before this header the two
-// paths enumerated the stencils independently and the two MPI sides disagreed
-// on the set -- send length != recv length, the exchange deadlocked.
+// Shared definition of the coarse->fine interpolation support for the local
+// (SharedComm / AddtoSharedIntpComm) and MPI (InitMPIIntpComm) paths.
 //
-// The rule, matching the rows of getIntpWeight<D>():
-//   the support is intersection(fine full block, coarse base block), counted
-//   in coarse cells; every coarse unit expands to 4 (2D) / 8 (3D) stencils,
-//   each reading a 2x2 (2x2x2) coarse neighbourhood and writing one fine
-//   cell.  A coordinate that leaves its block is clamped into the block's
-//   FULL extent (halo included) -- "the stencil touches the boundary", the
-//   same treatment the Aver exchange gets from the geometry.  There is
-//   deliberately no source outside a block: the MPI sides must enumerate the
-//   identical set, and they both run this function on the same two base
-//   blocks, so send == recv * SrcNum holds by construction.
+// Support = intersection(fine full block, coarse base block), counted in
+// coarse cells.  Each coarse unit expands to 4 (2D) / 8 (3D) stencils reading
+// a 2x2 (2x2x2) coarse neighbourhood and writing one fine cell; coordinates
+// clamp to the block's FULL extent.  No source lies outside a block, so both
+// MPI sides enumerate the same set (send == recv * SrcNum).
 //
-// Layouts written here (appended; caller reserves only):
-//   local (SendRecvCells): per stencil [SrcNum coarse ids..., 1 fine id],
-//        NumStencils per coarse unit  -- consumed by popIntpCommunicate.
-//   mpi send (Sends): per coarse unit NumStencils * SrcNum coarse ids,
-//        stencil-major  -- consumed by packIntpSend / popIntp.
-//   mpi recv (Recvs): per coarse unit NumStencils fine ids, one per stencil
-//        in the same shift order  -- consumed by unpackCrossRecv.
+// Layouts per coarse unit:
+//   local: [SrcNum coarse ids..., 1 fine id] per stencil
+//   send:  NumStencils * SrcNum coarse ids, stencil-major
+//   recv:  NumStencils fine ids, same shift order
 
 #pragma once
 
@@ -60,9 +49,7 @@ constexpr std::size_t SrcNum() {
   return D == 2 ? 4 : 8;
 }
 
-// emit the NumStencils stencils of ONE coarse unit: for shift s the source
-// neighbourhood sits at c0 + shift(s) .. + 1, the target fine cell at
-// f + shift(s); shift order matches the rows of getIntpWeight<D>()
+// Emit one coarse unit's NumStencils stencils (shift order matches getIntpWeight<D>()).
 template <unsigned int D, typename T, typename FineIdx, typename CoarseIdx>
 inline void EmitStencil(const Vector<int, D>& f, const Vector<int, D>& c0,
                         const BasicBlock<T, D>& FFull, const BasicBlock<T, D>& CFull,
@@ -93,26 +80,20 @@ inline void EmitStencil(const Vector<int, D>& f, const Vector<int, D>& c0,
   }
 }
 
-// FBase / CBase: the two base blocks of the fine and the coarse block of the
-// pair (as stored in the geometry helper and in Block2D::getBaseBlock()).
-// overlap: the block overlap; the full blocks are reconstructed from the
-// bases exactly the way Block2D does it.
-// Exactly one of the output vectors may be null; the contents of the
-// non-null ones are consistent across paths by construction.
+// Build layouts for a fine/coarse base-block pair; output vectors may be null.
 template <unsigned int D, typename T>
 void BuildStencil(const BasicBlock<T, D>& FBase, const BasicBlock<T, D>& CBase,
                   int fineOverlap, int coarseOverlap,
                   std::vector<std::size_t>* SendRecvCells,
                   std::vector<std::size_t>* Sends, std::vector<std::size_t>* Recvs) {
-  // the full (overlapped) blocks, same construction as Block2D(base, olap);
-  // the two blocks' overlaps can differ (the level rule gives 2 above level 0)
+  // full (overlapped) blocks; overlaps can differ (level rule: 2 above level 0)
   const BasicBlock<T, D> FFull(FBase.getExtBlock(fineOverlap));
   const BasicBlock<T, D> CFull(CBase.getExtBlock(coarseOverlap));
 
   const T Fvox = FFull.getVoxelSize();
   const T Cvox = CFull.getVoxelSize();
 
-  // the support, counted in coarse cells over intersection(fine full, coarse base)
+  // support = intersection(fine full, coarse base), in coarse cells
   const AABB<T, D> intsec = getIntersection(FFull, CBase);
   Vector<int, D> CN{}, startF{}, startC{};
   for (unsigned int i = 0; i < D; ++i) {
@@ -122,7 +103,7 @@ void BuildStencil(const BasicBlock<T, D>& FBase, const BasicBlock<T, D>& CBase,
     startC[i] = static_cast<int>(std::round((intsec.getMin()[i] - CFull.getMin()[i]) / Cvox)) - 1;
   }
 
-  // clamp-in-block index; the clamp bound is the FULL block (halo included)
+  // clamp into the FULL block (halo included)
   auto fineIdx = [&](const Vector<int, D>& loc) {
     Vector<int, D> l;
     for (unsigned int i = 0; i < D; ++i)

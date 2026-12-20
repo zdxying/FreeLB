@@ -35,7 +35,6 @@
 
 #include <fstream>
 #include <iostream>
-// #include <stdexcept>
 
 #include "data_struct/octree.hh"
 #include "io/stlreader.h"
@@ -48,21 +47,6 @@ void Triangle<T>::Init() {
   Vector<T, 3> C = vertex[2];
   Vector<T, 3> b, c;
   T bb = 0, cc = 0, bc = 0;
-
-  // for (int i = 0; i < 3; i++) {
-  //   b[i] = B[i] - A[i];
-  //   c[i] = C[i] - A[i];
-  //   bb += b[i] * b[i];
-  //   cc += c[i] * c[i];
-  //   bc += b[i] * c[i];
-  // }
-  // normal[0] = b[1] * c[2] - b[2] * c[1];
-  // normal[1] = b[2] * c[0] - b[0] * c[2];
-  // normal[2] = b[0] * c[1] - b[1] * c[0];
-  // T norm = std::sqrt(std::pow(normal[0], 2) + std::pow(normal[1], 2) + std::pow(normal[2], 2));
-  // normal[0] /= norm;
-  // normal[1] /= norm;
-  // normal[2] /= norm;
 
   b = B - A;
   c = C - A;

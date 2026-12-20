@@ -153,8 +153,6 @@ class Octree {
   /// Returns reference to _mesh
   inline StlMesh<T>* getMesh() { return _mesh; }
 
-  ////////////
   // get current depth
   int getDepth();
-  //
 };

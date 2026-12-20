@@ -697,17 +697,11 @@ void readHeaderFrom(std::istream& is, CheckpointHeader& h) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// cross-rank restore: find every rank file of this step and build a mapping by
-// blockid
-//
-// blockid is a global id assigned when the blocks are created; LoadBalancing
-// only changes ownership, not the id, so it can be used to match blocks
-// across different decompositions.
-// ---------------------------------------------------------------------------
+// Cross-rank restore: map every rank file of this step by blockid.  blockid is
+// global and LoadBalancing only changes ownership, so it matches blocks across
+// different decompositions.
 // NB: no user-declared destructor -- it would suppress the implicit move
-// constructor, and std::ifstream is not copyable, so returning this by value
-// would then try to copy.  The streams close themselves on destruction.
+// constructor, and std::ifstream is not copyable.
 struct RankFileSet {
   std::vector<std::string> paths;
   std::vector<std::ifstream> streams;
