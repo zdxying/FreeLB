@@ -34,6 +34,7 @@
 #include "geometry/aver_stencil.h"
 #include "geometry/voxel_geometry.h"
 #include "lbm/lattice_set.h"
+// FaceNbrInfo / buildFaceNbrInfos used by AddVoidCellLayer
 #include "geometry/block_geometry3d_decomp.hh"
 
 // --- helper functions ---

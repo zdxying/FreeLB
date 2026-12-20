@@ -30,6 +30,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+// POSIX directory listing (used to discover rank*.ck files)
 #include <dirent.h>
 #include <fstream>
 #include <map>
