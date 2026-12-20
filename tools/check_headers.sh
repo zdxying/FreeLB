@@ -20,9 +20,10 @@
 # Why the baseline entries fail (fix them when you touch the file):
 #   utils/cuda_device.h      includes cuda.h and CUDA builtins; nvcc only
 #
-# Not covered here (the compiler cannot see it): include guards.  Every
-# header in src/ now carries #pragma once, and .hh headers are outside this
-# sweep -- keep their guard when editing them.
+# Not covered here (the compiler cannot see it): include guards.  FreeLB-owned
+# src/ headers use #pragma once; the vendored src/xcore/ headers use #ifndef
+# guards.  .hh headers are outside this sweep -- keep their guard when editing
+# them.
 #
 set -u
 

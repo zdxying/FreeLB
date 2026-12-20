@@ -1,6 +1,6 @@
 # CSE code generator integration
 
-Status: current; the engine lives in the `third_party/cse` submodule | Updated: 2026-12-11 | Target: record how FreeLB consumes the generator
+Status: current; the engine lives in the `third_party/cse` submodule | Updated: 2026-12-20 | Target: record how FreeLB consumes the generator
 
 The old in-tree interpreter/optimiser has been replaced by the generic DAG-CSE engine in the
 `cse` submodule (`main` branch). This directory only connects the engine to the FreeLB build and
@@ -32,9 +32,9 @@ Six lattice sets are supported: D2Q5, D2Q9, D3Q7, D3Q15, D3Q19, D3Q27 (`cs2 = 1/
 | Target | Effect |
 |---|---|
 | `make` | build the engine and copy `csegen` |
-| `make gen` | generate `../../generated/lbm/*.ur.h` from `src/lbm/*.h` |
+| `make gen` | generate `../../generated/lbm/*.ur.h` from `../../src/lbm/*.h` |
 | `make verify` | compare generated output with `reference/*.ur.h` (three headers × six lattice sets) |
-| `make gen-refs` | refresh `reference/*.ur.h` from `src/ur_fallback/lbm/*.ur.h` |
+| `make gen-refs` | refresh `reference/*.ur.h` from `../../src/ur_fallback/lbm/*.ur.h` |
 
 `reference/` pins the hand-written snapshots independently of generated output;
 `src/ur_fallback/lbm/` is the frozen fallback source.

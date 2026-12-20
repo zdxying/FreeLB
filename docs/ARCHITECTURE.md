@@ -1,6 +1,6 @@
 # FreeLB architecture and module map
 
-Status: current (factual; no implementation phase) | Updated: 2026-12-19 | Target: let a change find its place before any code is written
+Status: current (factual; no implementation phase) | Updated: 2026-12-20 | Target: let a change find its place before any code is written
 
 > This file records the present: where things are, which way dependencies point, how data is
 > organised. It records no open work; a defect or todo belongs to the topic that owns it.
@@ -51,7 +51,8 @@ dependency.**
 
 The tooling guarantees one thing for `src/` `.h` headers: **each compiles on its own**.
 `tools/check_headers.sh` sweeps them with g++ and `mpic++ -DMPI_ENABLED`; `.hh` headers are not
-swept. Every tracked header in `src/` carries `#pragma once`. Its exit semantics are "do not add a
+swept. Every FreeLB-owned header in `src/` carries `#pragma once`; the vendored
+`src/xcore/` headers use `#ifndef` include guards. Its exit semantics are "do not add a
 failure". The single baseline header (`utils/cuda_device.h`) needs `nvcc`; fix it and delete its
 baseline line, never add a line to silence a failure.
 
