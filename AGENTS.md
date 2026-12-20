@@ -56,7 +56,7 @@ branch on `Thread_Num`). Comments explain *why*; new modules get their own names
 
 **CUDA**
 - `copyToDevice()` does not push container rotation state: after `normalize()`
-  (checkpoint load, swap, remap) call `refreshDeviceObject()` (`io/checkpoint.hh` `loadOneBlock()`).
+  (checkpoint load, swap, remap) call `refreshDeviceObject()` (`io/checkpoint_detail.hh` `loadOneBlock()`).
 
 **IO**
 - `;` and `#` start a comment anywhere; `//` only at line start or after whitespace

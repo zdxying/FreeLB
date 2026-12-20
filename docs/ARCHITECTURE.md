@@ -35,8 +35,9 @@ lbm.
 - `data_struct` -> `lbm`/`parallel`: `block_lattice.h` -> `lbm/unit_converter.h`,
   `parallel/comm_plan.h`; `block_lattice.hh` -> `lbm/equilibrium.h`,
   `parallel/comm_plan.h`, `parallel/plan_runner.h`;
-  `field_struct.h`/`field_struct.hh`/`cuda_field_struct.h` -> `parallel/communicator.h`,
-  `parallel/comm_plan.h`, `parallel/plan_runner.h`.
+  `field_struct.h`/`field_struct.hh`/`field_transfer.hh`/`cuda_field_struct.h` ->
+  `parallel/communicator.h`, `parallel/comm_plan.h`, `parallel/plan_runner.h`,
+  `parallel/mpi_manager.h`.
 - `geometry` -> `io`/`parallel`/`lbm`: `block_geometry2d/3d.h` -> `io/block_reader.h`,
   `io/stlreader.h`; `geometry2d/3d.h` -> `lbm/lattice_set.h`; `block_geometry*.hh` ->
   `parallel/comm_plan.h`; `basic_geometry.hh` -> `parallel/mpi_manager.h`; `geometry.hh` ->
@@ -209,11 +210,11 @@ Paths are relative to `src/`.
 | boundary conditions, contract/pipeline and derived tables | `boundary/*.h` |
 | free surface, non-Newtonian | `lbm/freeSurface.h`, `lbm/nonNewtonian.h` |
 | units <-> lattice | `lbm/unit_converter.h` |
-| Cell, fields, POP policy | `data_struct/cell.h`, `data_struct/field.h`, `data_struct/pop_policy.h` |
+| Cell, fields, POP policy | `data_struct/cell.h`, `data_struct/field.h`, `data_struct/interpolation.h`, `data_struct/pop_policy.h` |
 | 2D/3D finite difference helpers | `data_struct/fdm_solver.h` |
 | block manager, field manager, comm plan | `data_struct/block_lattice.h`, `data_struct/field_struct.h`, `parallel/comm_plan.h` |
 | field aliases (`RHO`/`VELOCITY`/`FLAG`/`POP`...) | `utils/alias.h` |
-| blocks, AABB, shapes, decomposition (`RCB`, `FillAwareDecomposition`), active mask (`InitVoxelMap`) | `geometry/block_geometry2d.h`, `geometry/block_geometry3d.h`, `geometry/basic_shape2d.h`, `geometry/basic_shape3d.h` |
+| blocks, AABB, shapes, decomposition (`RCB`, `FillAwareDecomposition`), active mask (`InitVoxelMap`) | `geometry/block_geometry2d.h`, `geometry/block_geometry3d.h` (impl fragments `block_geometry{2,3}d_{comm,decomp,helper}.hh`), `geometry/basic_shape2d.h`, `geometry/basic_shape3d.h` |
 | voxel geometry record (role/entity/material, patches, band) -> flag mask | `geometry/voxel_geometry.h`, `geometry/voxel_geometry.hh` |
 | STL/primitive -> `VoxelGeometry` | `io/voxel_geometry_builder.h`, `io/voxel_geometry_builder.hh` |
 | `.flbgeo` geometry file and its build recipe | `io/geometry_file.h`, `io/geometry_file.hh` |

@@ -274,7 +274,7 @@ CSV under `benchmarks/scaling/results/` whose header names its knobs (`DECOMP`, 
    remains.** §3.4 says float bought +57% by halving the demand-miss rate, and 2 B per population
    attacks the same quantity, but the CPU kernel is latency-bound, the MPI layer only specialises
    float/double sends (`parallel/mpi_manager.hh:99-109`), the checkpoint scalar tag rejects
-   unlisted element types (`io/checkpoint.hh:126-143`), and the 1e-6 regression tolerance is far
+   unlisted element types (`io/checkpoint_detail.hh` `tagOfScalar()`), and the 1e-6 regression tolerance is far
    below FP16's ~5e-4 rounding. The GPU storage-only FP16 path is separate and measured in
    `FP16_RECORD.md`. On CPU, splitting the 19-population array so a line is used completely before
    eviction is the remaining traffic experiment.
