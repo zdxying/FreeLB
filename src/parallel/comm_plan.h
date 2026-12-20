@@ -36,6 +36,7 @@
 
 #include "data_struct/Vector.h"
 #include "parallel/link_key.h"
+#include "utils/rank_log.h"
 
 namespace flbcomm {
 
@@ -439,6 +440,88 @@ void verifyPlanLayout(const Plan& plan, const char* owner) {
 
 #endif  // MPI_ENABLED
 
+// Plan debug output, selected by FLB_COMM_DEBUG:
+// 1 summary + one line per message, 2 adds one line per link, 3 adds an ASCII
+// diagram.
+inline int commDebugLevel() {
+  static const int level = []() {
+    const char* value = std::getenv("FLB_COMM_DEBUG");
+    if (value == nullptr) return 0;
+    const int parsed = std::atoi(value);
+    return parsed > 0 ? parsed : 0;
+  }();
+  return level;
+}
+
+template <typename Plan, typename Sink>
+void writePlanDebug(Sink& os, const Plan& plan, const char* owner, int level) {
+  if (level <= 0) return;
+  const std::size_t elementBytes = sizeof(typename Plan::element_type);
+  os << owner << " gen=" << plan.Generation << '\n';
+  struct Totals {
+    std::size_t groups{};
+    std::size_t refs{};
+    std::size_t elements{};
+  };
+  auto totals = [](const auto& groups) {
+    Totals t;
+    t.groups = groups.size();
+    for (const auto& group : groups) {
+      t.refs += group.Refs.size();
+      t.elements += group.Buffer.size();
+    }
+    return t;
+  };
+  const Totals send = totals(plan.Send);
+  const Totals recv = totals(plan.Recv);
+  os << "  send: groups=" << send.groups << " refs=" << send.refs
+     << " elements=" << send.elements << " bytes=" << send.elements * elementBytes
+     << " | recv: groups=" << recv.groups << " refs=" << recv.refs
+     << " elements=" << recv.elements << " bytes=" << recv.elements * elementBytes
+     << '\n';
+  for (int side = 0; side < 2; ++side) {
+    const auto& groups = side == 0 ? plan.Send : plan.Recv;
+    const char* sideName = side == 0 ? "send" : "recv";
+    for (std::size_t gi = 0; gi < groups.size(); ++gi) {
+      const auto& group = groups[gi];
+      os << "  " << sideName << " group " << gi << ": peer="
+         << group.TargetRank << " tag=" << group.Tag
+         << " refs=" << group.Refs.size()
+         << " elements=" << group.Buffer.size()
+         << " bytes=" << group.Buffer.size() * elementBytes << '\n';
+      if (level < 2) continue;
+      for (std::size_t ri = 0; ri < group.Refs.size(); ++ri) {
+        const CommRef& ref = group.Refs[ri];
+        os << "    " << sideName << " group " << gi << " ref " << ri
+           << ": recv_block=" << ref.Order.Receiver
+           << " send_block=" << ref.Order.Sender << " kind=" << ref.Order.Kind
+           << " index=" << ref.Order.Index << " elements=" << ref.Size
+           << " bytes=" << ref.Size * elementBytes << " offset=" << ref.Offset
+           << '\n';
+      }
+    }
+  }
+  if (level < 3) return;
+  os << "  diagram (block send --elements--> block recv):\n";
+  for (int side = 0; side < 2; ++side) {
+    const auto& groups = side == 0 ? plan.Send : plan.Recv;
+    const char* sideName = side == 0 ? "send" : "recv";
+    for (std::size_t gi = 0; gi < groups.size(); ++gi) {
+      const auto& group = groups[gi];
+      os << "    " << sideName << (side == 0 ? " -> rank " : " <- rank ")
+         << group.TargetRank << "  tag=" << group.Tag << "  msg=" << gi
+         << "  links=" << group.Refs.size()
+         << "  elements=" << group.Buffer.size()
+         << "  bytes=" << group.Buffer.size() * elementBytes << '\n';
+      for (std::size_t ri = 0; ri < group.Refs.size(); ++ri) {
+        const CommRef& ref = group.Refs[ri];
+        os << "      ref " << ri << ": block " << ref.Order.Sender << " --"
+           << ref.Size << " el--> block " << ref.Order.Receiver << '\n';
+      }
+    }
+  }
+}
+
 // Per-side variant for exchanges whose send and receive sets are filtered
 // differently (the cross-level Aver/Intp sub-cycling).  `active(block, send)`
 // decides whether that side of the block contributes refs.  `generation` is the
@@ -463,6 +546,7 @@ void buildPlan(std::size_t blockCount, std::uint64_t generation, ActiveFn&& acti
   verifyPlanLayout(plan, owner);
   preparePlan(plan, owner);
 #endif
+  writePlanDebug(flblog::log, plan, owner, commDebugLevel());
 }
 
 // Same-level variant: a block takes part on both sides when it is within

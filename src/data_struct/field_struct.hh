@@ -28,6 +28,7 @@
 // old-field exchange helper for geometry rebuild transfers
 #include "data_struct/field_transfer.hh"
 
+#include <string>
 
 // BlockField
 
@@ -690,6 +691,10 @@ void BlockFieldManager<FieldType, FloatType, Dim>::initFieldPlan(bool all,
   // tag) alone.  Each manager owns two slots; normal and all use +0/+1, so two
   // field managers can also be in flight at the same time.
   flbcomm::CommPlan<buffer_type>& plan = all ? _allPlans[depth] : _normalPlans[depth];
+  const std::string owner =
+    std::string(all ? "BlockFieldManager all plan depth="
+                    : "BlockFieldManager normal plan depth=") +
+    std::to_string(depth);
   flbcomm::buildPlan<buffer_type>(
     _Fields.size(), static_cast<std::size_t>(_BlockGeo.getMaxLevel()), depth,
     _BlockGeo.getGeometryGeneration(),
@@ -708,7 +713,7 @@ void BlockFieldManager<FieldType, FloatType, Dim>::initFieldPlan(bool all,
           comms[ci].Cells.size() * FieldType::array_dim});
       }
     },
-    plan, all ? "BlockFieldManager all plan" : "BlockFieldManager normal plan");
+    plan, owner.c_str());
 }
 
 // Same lazy per-depth lookup as the lattice: grow the vector up to `depth` on
@@ -835,6 +840,12 @@ void BlockFieldManager<FieldType, FloatType, Dim>::initCrossPlan(flbcomm::CrossM
   flbcomm::CommPlan<buffer_type>& plan = plans[depth];
   const std::size_t maxLevel = static_cast<std::size_t>(_BlockGeo.getMaxLevel());
   const int tag = _tagBase + flbcomm::fieldTagSlot(mode);
+  const std::string owner =
+    (aver ? (all ? "BlockFieldManager all-aver plan depth="
+                 : "BlockFieldManager aver plan depth=")
+          : (all ? "BlockFieldManager all-intp plan depth="
+                 : "BlockFieldManager intp plan depth=")) +
+    std::to_string(depth);
   flbcomm::buildPlan<buffer_type>(
     _Fields.size(), _BlockGeo.getGeometryGeneration(),
     [&](std::size_t bi, bool send) {
@@ -861,9 +872,7 @@ void BlockFieldManager<FieldType, FloatType, Dim>::initCrossPlan(flbcomm::CrossM
                : _Fields[bi].crossRecvSize(comms[ci])});
       }
     },
-    plan,
-    aver ? (all ? "BlockFieldManager all-aver plan" : "BlockFieldManager aver plan")
-         : (all ? "BlockFieldManager all-intp plan" : "BlockFieldManager intp plan"));
+    plan, owner.c_str());
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>

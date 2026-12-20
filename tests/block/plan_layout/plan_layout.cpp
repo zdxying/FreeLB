@@ -29,10 +29,13 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <sstream>
+#include <string>
 #include <vector>
 
 #include "freelb.h"
 #include "freelb.hh"
+#include "utils/rank_log.h"
 #include "../../test_util.h"
 
 using T = FLOAT;
@@ -86,26 +89,71 @@ int main(int argc, char* argv[]) {
   // 2. A real field exchange builds and verifies the manager's own plans.
   FlagFM.NormalCommunicate();
 
-  // 3. One end changes the tag: same links, different slot.
+  // 3. Debug dump: level 0 is silent; level 2 lists every link and level 3
+  //    draws one arrow per link; RankStream prefixes each line.
+  {
+    std::size_t links = 0;
+    for (const auto& group : full.Send) links += group.Refs.size();
+    for (const auto& group : full.Recv) links += group.Refs.size();
+    auto countOf = [](const std::string& text, const std::string& part) {
+      std::size_t n = 0;
+      for (std::size_t pos = 0;
+           (pos = text.find(part, pos)) != std::string::npos; ++pos) {
+        ++n;
+      }
+      return n;
+    };
+
+    std::ostringstream none;
+    flbcomm::writePlanDebug(none, full, "test plan", 0);
+    CHECK(none.str().empty());
+
+    std::ostringstream detailed;
+    flbcomm::writePlanDebug(detailed, full, "test plan", 2);
+    const std::string text = detailed.str();
+    CHECK_EQ(countOf(text, " ref "), links);
+    const flbcomm::CommRef& first = full.Send[0].Refs[0];
+    CHECK(text.find("recv_block=" + std::to_string(first.Order.Receiver)) !=
+          std::string::npos);
+    CHECK(text.find("elements=" + std::to_string(first.Size)) !=
+          std::string::npos);
+
+    std::ostringstream diagram;
+    flbcomm::writePlanDebug(diagram, full, "test plan", 3);
+    const std::string drawn = diagram.str();
+    CHECK(drawn.find("diagram (block send --elements--> block recv):") !=
+          std::string::npos);
+    CHECK_EQ(countOf(drawn, " el--> block "), links);
+
+    std::ostringstream sink;
+    {
+      flblog::RankStream log("[test][rank 0] ", "", sink);
+      log << "one\n" << "two";
+    }
+    CHECK_EQ(sink.str(),
+             std::string("[test][rank 0] one\n[test][rank 0] two\n"));
+  }
+
+  // 4. One end changes the tag: same links, different slot.
   const int tag = full.Send[0].Tag;
   if (mpi().getRank() == 0) full.Send[0].Tag = tag + 1;
   CHECK(!flbcomm::planLayoutMatches(full));
 
-  // 4. Restored, it verifies again: the check is about content, not a latch.
+  // 5. Restored, it verifies again: the check is about content, not a latch.
   if (mpi().getRank() == 0) full.Send[0].Tag = tag;
   CHECK(flbcomm::planLayoutMatches(full));
 
-  // 5. One end describes a longer link; left tampered, nothing runs after this.
+  // 6. One end describes a longer link; left tampered, nothing runs after this.
   if (mpi().getRank() == 0) full.Send[0].Refs[0].Size += 1;
   CHECK(!flbcomm::planLayoutMatches(full));
 
-  // 6. One end gives a link a different order key: the key sets differ.
+  // 7. One end gives a link a different order key: the key sets differ.
   const flbcomm::LinkKey key = full.Send[0].Refs[0].Order;
   if (mpi().getRank() == 0) full.Send[0].Refs[0].Order.Index =
     static_cast<std::uint16_t>(key.Index + 1);
   CHECK(!flbcomm::planLayoutMatches(full));
 
-  // 7. A crafted repeat is what the build-time guard rejects.
+  // 8. A crafted repeat is what the build-time guard rejects.
   std::vector<flbcomm::CommRef> repeated{
     {0, 0, 0, 1, 2, flbcomm::LinkKey{0, 0, 0, 0}, 8},
     {0, 1, 0, 1, 2, flbcomm::LinkKey{0, 0, 0, 0}, 8},

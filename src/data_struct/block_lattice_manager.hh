@@ -28,6 +28,7 @@
 #include "parallel/plan_runner.h"
 
 #include <algorithm>
+#include <string>
 #include <utility>
 
 // BlockLatticeManager
@@ -596,6 +597,8 @@ void BlockLatticeManager<T, LatSet, TypePack>::MPIInterpolateCommunicate(std::in
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::initDirPlan(std::size_t depth) {
   flbcomm::CommPlan<buffer_type>& plan = _dirPlans[depth];
+  const std::string owner =
+    "BlockLatticeManager dir plan depth=" + std::to_string(depth);
   flbcomm::buildPlan<buffer_type>(
     BlockLats.size(), static_cast<std::size_t>(getMaxLevel()), depth,
     this->BlockGeo.getGeometryGeneration(),
@@ -611,7 +614,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::initDirPlan(std::size_t depth) {
                : BlockLats[bi].normalRecvSize(ci)});
       }
     },
-    plan, "BlockLatticeManager dir plan");
+    plan, owner.c_str());
 }
 
 // Build the coalesced plan for NormalFullCommunicate() (all == false) or
@@ -622,6 +625,10 @@ void BlockLatticeManager<T, LatSet, TypePack>::initDirPlan(std::size_t depth) {
 template <typename T, typename LatSet, typename TypePack>
 void BlockLatticeManager<T, LatSet, TypePack>::initFullPlan(bool all, std::size_t depth) {
   flbcomm::CommPlan<buffer_type>& plan = all ? _allPlans[depth] : _fullPlans[depth];
+  const std::string owner =
+    std::string(all ? "BlockLatticeManager all plan depth="
+                    : "BlockLatticeManager full plan depth=") +
+    std::to_string(depth);
   flbcomm::buildPlan<buffer_type>(
     BlockLats.size(), static_cast<std::size_t>(getMaxLevel()), depth,
     this->BlockGeo.getGeometryGeneration(),
@@ -645,7 +652,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::initFullPlan(bool all, std::size_
                : BlockLats[bi].fullRecvSize(ci, all)});
       }
     },
-    plan, all ? "BlockLatticeManager all plan" : "BlockLatticeManager full plan");
+    plan, owner.c_str());
 }
 
 // Cross-level plans.  One message per peer; the refs are keyed by the
@@ -671,6 +678,10 @@ void BlockLatticeManager<T, LatSet, TypePack>::initCrossPlan(flbcomm::CrossMode 
   flbcomm::CommPlan<buffer_type>& plan = plans[depth];
   const std::size_t maxLevel = static_cast<std::size_t>(getMaxLevel());
   const int tag = flbcomm::crossTag(mode);
+  const std::string owner =
+    std::string(aver ? "BlockLatticeManager aver plan depth="
+                     : "BlockLatticeManager intp plan depth=") +
+    std::to_string(depth);
   flbcomm::buildPlan<buffer_type>(
     BlockLats.size(),
     this->BlockGeo.getGeometryGeneration(),
@@ -698,7 +709,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::initCrossPlan(flbcomm::CrossMode 
                : BlockLats[bi].crossRecvSize(comms[ci])});
       }
     },
-    plan, aver ? "BlockLatticeManager aver plan" : "BlockLatticeManager intp plan");
+    plan, owner.c_str());
 }
 
 template <typename T, typename LatSet, typename TypePack>
