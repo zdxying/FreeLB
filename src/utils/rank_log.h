@@ -28,7 +28,6 @@
 #include <ostream>
 #include <streambuf>
 #include <string>
-#include <utility>
 
 #ifdef MPI_ENABLED
 #include <mpi.h>
@@ -36,13 +35,11 @@
 
 namespace flblog {
 
-// Output stream that prefixes every line and writes it in one call.  Each line
-// is buffered until '\n', so lines cannot interleave inside one line.
+// Output stream that buffers each line and writes it in one call.
 class RankStream : public std::ostream {
   class LineBuf : public std::streambuf {
    public:
-    LineBuf(std::ostream& sink, std::string prefix)
-        : _sink(sink), _prefix(std::move(prefix)) {}
+    explicit LineBuf(std::ostream& sink) : _sink(sink) {}
     ~LineBuf() override { flushLine(); }
 
    protected:
@@ -68,14 +65,12 @@ class RankStream : public std::ostream {
    private:
     void flushLine() {
       if (_line.empty()) return;
-      _line.insert(0, _prefix);
       if (_line.back() != '\n') _line.push_back('\n');
       _sink.write(_line.data(), static_cast<std::streamsize>(_line.size()));
       _line.clear();
     }
 
     std::ostream& _sink;
-    std::string _prefix;
     std::string _line;
   };
 
@@ -92,11 +87,8 @@ class RankStream : public std::ostream {
 
  public:
   // An empty path sends the output to `fallback`.
-  RankStream(const std::string& prefix, const std::string& path,
-             std::ostream& fallback = std::cerr)
-      : std::ostream(nullptr),
-        _file(),
-        _buf(openSink(_file, path, fallback), prefix) {
+  RankStream(const std::string& path, std::ostream& fallback = std::cerr)
+      : std::ostream(nullptr), _file(), _buf(openSink(_file, path, fallback)) {
     rdbuf(&_buf);
   }
   RankStream(const RankStream&) = delete;
@@ -135,13 +127,11 @@ inline std::string logPath(int r) {
 // after MPI init (rank is cached) and on one thread.
 inline std::ostream& stream() {
   static const int r = rank();
-  static const std::string prefix =
-    "[flblog][rank " + std::to_string(r) + "] ";
 #ifdef MPI_ENABLED
-  static RankStream sink(prefix, logPath(r), std::cerr);
+  static RankStream sink(logPath(r), std::cerr);
 #else
-  static RankStream sink(
-    prefix, logEnv() != nullptr ? logPath(r) : std::string(), std::cerr);
+  static RankStream sink(logEnv() != nullptr ? logPath(r) : std::string(),
+                         std::cerr);
 #endif
   return sink;
 }

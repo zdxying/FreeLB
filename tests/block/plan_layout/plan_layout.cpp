@@ -90,7 +90,7 @@ int main(int argc, char* argv[]) {
   FlagFM.NormalCommunicate();
 
   // 3. Debug dump: level 0 is silent; level 2 lists every link and level 3
-  //    draws one arrow per link; RankStream prefixes each line.
+  //    draws one arrow per link; RankStream flushes an unterminated tail.
   {
     std::size_t links = 0;
     for (const auto& group : full.Send) links += group.Refs.size();
@@ -127,11 +127,10 @@ int main(int argc, char* argv[]) {
 
     std::ostringstream sink;
     {
-      flblog::RankStream log("[test][rank 0] ", "", sink);
+      flblog::RankStream log("", sink);
       log << "one\n" << "two";
     }
-    CHECK_EQ(sink.str(),
-             std::string("[test][rank 0] one\n[test][rank 0] two\n"));
+    CHECK_EQ(sink.str(), std::string("one\ntwo\n"));
   }
 
   // 4. One end changes the tag: same links, different slot.
