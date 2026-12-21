@@ -52,7 +52,7 @@ branch on `Thread_Num`). Comments explain *why*; new modules get their own names
   *every* depth; a missed reset trips the plan's generation stamp (`checkPlanStamp`) and aborts.
   Rebuild rule: `docs/ARCHITECTURE.md` §2.
 - Send buffers must outlive `MPI_Waitall`; the plan owns them for that reason.
-- `MPI_RANK(x)` expands to an early `return` (void only); use `IF_MPI_RANK` in `main` (`utils/mpi_macros.h:46`).
+- `MPI_RANK(x)` expands to an early `return` (void only); use `IF_MPI_RANK` in `main` (`utils/mpi_macros.h`).
 
 **CUDA**
 - `copyToDevice()` does not push container rotation state: after `normalize()`
@@ -76,7 +76,7 @@ is the verdict. Categories: `block`, `cuda`, `feature`, `io`, `regression`.
 | `src/` (not CUDA/MPI/IO) | `make test-cpu`, or `make test` with a GPU; quote the summary line in the reply, never a fixed count |
 | `src/parallel`, MPI paths | above + `block/plain_comm_mpi`, `block/refblock`, `block/amr_comm`, `block/comm_index`, `block/checkpoint_decomp`, `feature/hidden_comm`, `block/normal_comm_correctness` |
 | numerics, boundaries, equilibrium | above + `regression/cavity2d`, checksum change explained |
-| `InitComm()` / `SharedComm` cell lists | above + `block/normal_comm_correctness --strict`; red by construction — record the count; defect: `docs/COMM_DEFECTS.md` |
+| `InitComm()` / `SharedComm` cell lists | above + `block/normal_comm_correctness --strict`; red by construction — record the count; known partial-exchange defect, see the test header and `README.md` |
 | CUDA, FP16, containers | `make test` all green (`--no-cuda` without a GPU) + the manual FP16 run |
 | checkpoint / restart | `feature/checkpoint`, `block/checkpoint_decomp`, `cuda/checkpoint` |
 | headers, includes | `tools/check_headers.sh` |

@@ -1,6 +1,6 @@
 # Performance measurements: one node and the cancon cluster
 
-Status: current | Updated: 2026-12-19 | Target: measured answers to "how does this solver scale, and where does the time go"
+Status: current | Updated: 2026-12-21 | Target: measured answers to "how does this solver scale, and where does the time go"
 
 Exit condition: a change to the block-to-rank assignment, to the hidden-communication step, or to
 the full loop makes one of the tables below wrong.
@@ -236,6 +236,28 @@ One rank, threads over blocks: 9.03 / 15.75 / 21.63 / 27.23 MLUPS at T=1/2/4/8. 
 threads inside MPI ranks buys nothing on this host**: MPI at 8 ranks and OpenMP at 8 threads reach
 the same ceiling, trading ranks for threads is worse, and the send wait is a blocking MPI call under
 `MPI_THREAD_FUNNELED`, so no `#pragma` can recover it. More blocks per rank is the lever.
+
+### 4.1 Pure builds, 100^3, 8 blocks, 2026-12-21
+
+100^3, 2x2x2 blocks of 50^3, owned cells 1,000,000, double, pure builds, 3 runs 15 s apart.
+
+| schedule | build | ranks x threads | steps | MLUPS (3 runs) | median |
+| --- | --- | --- | ---: | --- | ---: |
+| full | MPI | 8 x 1 | 275 | 43.99, 42.72, 43.04 | 43.04 |
+| full | OpenMP | 1 x 8 | 307 | 49.53, 49.60, 48.10 | 49.53 |
+| hidden | MPI | 8 x 1 | 227 | 36.35, 36.67, 35.87 | 36.35 |
+| hidden | OpenMP | 1 x 8 | 316 | 50.52, 50.54, 49.70 | 50.52 |
+
+### 4.2 Float vs double, pure builds, 100^3, 8 blocks, 2026-12-21
+
+Second session, same setup as §4.1; double re-measured alongside float; 3 runs 15 s apart.
+
+| schedule | build | MLUPS double | MLUPS float | float/double |
+| --- | --- | ---: | ---: | ---: |
+| full | MPI | 41.35 | 67.83 | 164% |
+| full | OpenMP | 46.40 | 76.72 | 165% |
+| hidden | MPI | 35.03 | 52.41 | 150% |
+| hidden | OpenMP | 47.70 | 78.27 | 164% |
 
 ## 5. A measurement trap
 

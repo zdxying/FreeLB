@@ -14,8 +14,10 @@ A cluster CSV header names its own build: `scalar=` (sizeof FLOAT), `cc=`
 (compiler) and `ucx_dev=` (fabric device). The one-node CSVs predate those
 fields and are identified by file name.
 
-Do not plot points from two sets together. The two cancon directories differ by
-compiler alone, and that alone is worth 9-11% in double.
+Do not plot points from two sets together. The two cancon directories differ in both compiler
+(GCC 9.3.0 vs 13.3.0) and hidden-engine optimisation flags (`-O3` in the GCC 13.3.0 campaign);
+the compiler-alone delta is +8.9–11.1% in double from the precision/compiler matrix in the GCC
+13.3.0 `README.md`.
 
 A cluster run defaults its output to this directory as `cancon_3d_*.csv`; set
 `OUT` to the campaign directory it belongs to, or the sets mix here.

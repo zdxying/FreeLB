@@ -22,7 +22,8 @@ compiled to `.flbgeo`, which supplies the grid.
 BlockLattice CA, checkpoint, writers, checksum); a simulation normally needs only these two
 includes. The legacy PopLattice path is frozen and not wrapped. OpenMP and MPI are enabled
 through the code. The CUDA path supports one block per process through the legacy entry points;
-`BlockLatticeManager::CuDevMultiBlockStep` adds same-rank multi-block (2/4 blocks) with a fused
+`BlockLatticeManager::CuDevMultiBlockStep` adds same-rank multi-block (tested at 2/4 blocks;
+3-D block-count curve up to 8 blocks) with a fused
 halo. Multi-rank and multi-GPU block exchange are not supported.
 
 If you have any suggestions, please contact the author by email: ymmanyuan@outlook.com

@@ -1,6 +1,6 @@
 # FreeLB architecture and module map
 
-Status: current (factual; no implementation phase) | Updated: 2026-12-20 | Target: let a change find its place before any code is written
+Status: current (factual; no implementation phase) | Updated: 2026-12-21 | Target: let a change find its place before any code is written
 
 > This file records the present: where things are, which way dependencies point, how data is
 > organised. It records no open work; a defect or todo belongs to the topic that owns it.
@@ -326,10 +326,9 @@ host-only. They have no `cudev::` twin and no device copy, so a CUDA case builds
 the host and must not assume the record reaches a kernel. Boundary descriptors/pipeline are host
 setup metadata; only local collision tasks have a device path.
 
-FP16 changes only the POP element type. `RegPop` is required for the useful gain; under
-`DirectPop` FP16 needs the CSE path. `tests/run_tests.sh` builds `tests/feature/casegen_cu_fp16`
-and `tests/cuda/lazy_pop` when CUDA is available; the FP16 variants of `tests/cuda/checkpoint`,
-`tests/cuda/checkpoint_multi`, and `tests/cuda/lazy_pop` still need a manual `make FP16=1` run.
+FP16 changes only the POP element type; `RegPop` is required for the useful gain, while
+`DirectPop` FP16 needs the CSE path. Verification and manual FP16 test runs are recorded in
+`FP16_RECORD.md`.
 
 ## 7. Defects and todos
 

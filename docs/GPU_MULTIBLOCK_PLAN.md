@@ -1,6 +1,6 @@
 # GPU multi-block support: current plan
 
-Status: same-rank API landed 2026-12-08 (`CuDevMultiBlockStep`); legacy entry points still single-block; the switch and full rebuild gate are pending | Updated: 2026-12-15 | Target: block ownership and the per-GPU unit for AMR/multi-GPU
+Status: same-rank API landed 2026-12-08 (`CuDevMultiBlockStep`); legacy entry points still single-block; the switch and full rebuild gate are pending | Updated: 2026-12-21 | Target: block ownership and the per-GPU unit for AMR/multi-GPU
 
 Exit condition: the legacy switch lands, the rebuild gate passes, and `GPU_PERF.md` is the
 performance record.
@@ -10,7 +10,8 @@ performance record.
 - **Go** for same-rank, same-resolution, static block set, one process. `CuDevMultiBlockStep`
   advances every local block and runs one fused halo launch.
 - **No-Go** for "multi-block beats one large block on a uniform dense grid". The measured order
-  is one block > 2 blocks > 4 blocks; use multi-block for capability and block ownership.
+  is one block > 2 blocks > 4 blocks > 8 blocks (`GPU_PERF.md` §1.1); use multi-block for
+  capability and block ownership.
 - **Deferred**: cross-rank device transport, multi-GPU, AMR-on-GPU, field-manager halos.
   Active-index compaction is a separate lever and not a gate.
 
@@ -34,8 +35,6 @@ performance record.
 2. **Full rebuild gate**: rebuild every block and field manager, then rebuild the halo table. The
    current test covers manager/table lifetime, not a full `Lattice::Init()` with an external
    `FlagFM`; that sequence must be defined and tested before the legacy switch.
-3. **Optional**: run the GPU benchmark with `block_num > 1`; it already drives
-   `CuDevMultiBlockStep`, and `GPU_PERF.md` §1.1 is its block-count curve.
 
 ## 3. Risks
 
