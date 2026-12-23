@@ -39,6 +39,9 @@ class VoxelGeometry;
 
 template <typename T>
 class Block3D : public BasicBlock<T, 3> {
+ public:
+  static constexpr unsigned int dim = 3;
+
  private:
   // base block
   BasicBlock<T, 3> _BaseBlock;
@@ -109,6 +112,13 @@ class Block3D : public BasicBlock<T, 3> {
     return _VoxMap.isInitialized() ? _VoxMap.getVoxNum() : this->getN();
     #else
     return this->getN();
+    #endif
+  }
+  std::size_t getOwnedNum() const {
+    #ifdef _VOX_ENABLED
+    return _VoxMap.isInitialized() ? _VoxMap.getOwnedNum() : this->getBaseBlock().getN();
+    #else
+    return this->getBaseBlock().getN();
     #endif
   }
 };

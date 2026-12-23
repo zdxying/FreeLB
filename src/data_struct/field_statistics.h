@@ -29,14 +29,14 @@
 #include <vector>
 
 #include "data_struct/field_struct.h"
+#include "data_struct/owned_cells.h"
 
 template <typename BLOCKFIELDMANAGER>
 class FieldStatistics {
 private:
 	const BLOCKFIELDMANAGER& BFM;
 
-	// Visit the cells selected by useolap, in the same order as the per-block
-	// loops this header used to repeat, and return how many cells were visited.
+	// useolap=true: owned cells only; false: all cells.
 	template <typename BlockFieldT, typename Func>
 	static std::size_t forEachCell(const BlockFieldT& blockfield, std::size_t fieldSize,
 	                               bool useolap, Func&& func) {
@@ -47,33 +47,12 @@ private:
 			return fieldSize;
 		}
 
-		const auto& block = blockfield.getBlock();
-		const int overlap = block.getOverlap();
-		const int Nx = block.getNx();
-		const int Ny = block.getNy();
-		const int Nz = block.getNz();
 		std::size_t size{};
-		if constexpr (BLOCKFIELDMANAGER::dim == 2) {
-			for (int j = overlap; j < Ny - overlap; ++j) {
-				std::size_t id = static_cast<std::size_t>(j) * Nx + overlap;
-				for (int i = overlap; i < Nx - overlap; ++i) {
-					func(id++);
-					++size;
-				}
-			}
-		} else if constexpr (BLOCKFIELDMANAGER::dim == 3) {
-			const std::size_t NxNy = static_cast<std::size_t>(Nx) * Ny;
-			for (int k = overlap; k < Nz - overlap; ++k) {
-				for (int j = overlap; j < Ny - overlap; ++j) {
-					std::size_t id = static_cast<std::size_t>(k) * NxNy +
-					                 static_cast<std::size_t>(j) * Nx + overlap;
-					for (int i = overlap; i < Nx - overlap; ++i) {
-						func(id++);
-						++size;
-					}
-				}
-			}
-		}
+		flbgeo::forEachOwnedCell<flbgeo::CellPhase::Owned>(
+			blockfield.getBlock(), [&](std::size_t id) {
+				func(id);
+				++size;
+			});
 		return size;
 	}
 
@@ -204,7 +183,7 @@ public:
 			const std::size_t size = forEachCell(blockfield, field.size(), useolap, [&](std::size_t id) {
 				sum += field[id];
 			});
-			TotalSum += sum / size;
+			if (size > 0) TotalSum += sum / size;
 		}
 
 		TotalSum /= BFM.size();

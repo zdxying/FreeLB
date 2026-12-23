@@ -86,14 +86,12 @@ void BlockZhuStefanescu2D<T, LatSet>::Setup(std::size_t id, int num) {
 template <typename T, typename LatSet>
 void BlockZhuStefanescu2D<T, LatSet>::UpdateInterface() {
   Interface.clear();
-  // only update inner cells
-  for (int j = this->getOverlap(); j < this->getNy() - this->getOverlap(); ++j) {
-    for (int i = this->getOverlap(); i < this->getNx() - this->getOverlap(); ++i) {
-      std::size_t id = i + j * this->getNx();
+  // owned cells only
+  flbgeo::forEachOwnedCell<flbgeo::CellPhase::Owned>(
+    this->BlockGeo, [&](std::size_t id) {
       if (util::isFlag(this->template getField<STATE>().get(id), CAType::Interface))
         Interface.push_back(id);
-    }
-  }
+    });
   // clear excessC
   this->template getField<EXCESSC<T>>().Init(T(0));
 }
@@ -214,10 +212,9 @@ void BlockZhuStefanescu2D<T, LatSet>::Grow() {
 
 template <typename T, typename LatSet>
 void BlockZhuStefanescu2D<T, LatSet>::DistributeExcessC() {
-  // only collect inner cells
-  for (int j = this->getOverlap(); j < this->getNy() - this->getOverlap(); ++j) {
-    for (int i = this->getOverlap(); i < this->getNx() - this->getOverlap(); ++i) {
-      std::size_t id = i + j * this->getNx();
+  // owned cells only
+  flbgeo::forEachOwnedCell<flbgeo::CellPhase::Owned>(
+    this->BlockGeo, [&](std::size_t id) {
       if (this->template getField<PREEXCESSC<T>>().get(id) > T(0)) {
         // stream excess solute to neighbors
         std::vector<int> dirs;
@@ -232,7 +229,7 @@ void BlockZhuStefanescu2D<T, LatSet>::DistributeExcessC() {
         }
         if (dirs.size() == 0) {
           this->template getField<PREEXCESSC<T>>().SetField(id, T{});
-          continue;
+          return;
         }
         T inv_sum = T(1) / sum;
         // distribute
@@ -244,24 +241,21 @@ void BlockZhuStefanescu2D<T, LatSet>::DistributeExcessC() {
       }
       // reset preExcessC
       this->template getField<PREEXCESSC<T>>().SetField(id, T{});
-    }
-  }
+    });
 }
 
 template <typename T, typename LatSet>
 void BlockZhuStefanescu2D<T, LatSet>::SimpleCapture() {
-  // only capture inner cells
-  for (int j = this->getOverlap(); j < this->getNy() - this->getOverlap(); ++j) {
-    for (int i = this->getOverlap(); i < this->getNx() - this->getOverlap(); ++i) {
-      std::size_t id = i + j * this->getNx();
+  // owned cells only
+  flbgeo::forEachOwnedCell<flbgeo::CellPhase::Owned>(
+    this->BlockGeo, [&](std::size_t id) {
       if (util::isFlag(this->template getField<STATE>().get(id), CAType::Fluid)) {
         if (hasNeighborType(id, CAType::Solid)) {
           this->template getField<STATE>().SetField(id, CAType::Interface);
           this->template getField<VELOCITY<T, 2>>().SetField(id, Vector<T, 2>{});
         }
       }
-    }
-  }
+    });
 }
 
 template <typename T, typename LatSet>

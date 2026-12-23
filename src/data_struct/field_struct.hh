@@ -23,6 +23,7 @@
 #pragma once
 
 #include "data_struct/field_struct.h"
+#include "data_struct/owned_cells.h"
 // shared plan post/wait/unpack runner
 #include "parallel/plan_runner.h"
 // old-field exchange helper for geometry rebuild transfers
@@ -562,33 +563,11 @@ void BlockFieldManager<FieldType, FloatType, Dim>::forEach(const Func& func) {
 
 template <typename FieldType, typename FloatType, unsigned int Dim>
 template <typename Func>
-void BlockFieldManager<FieldType, FloatType, Dim>::forEachInner(const Func& func) {
+void BlockFieldManager<FieldType, FloatType, Dim>::forEachOwned(const Func& func) {
   for (const auto& blockfield : this->getBlockFields()) {
     const auto& field = blockfield.getFieldType().getField(0);
-    const auto& blockxd = blockfield.getBlock();
-    const int overlap = blockxd.getOverlap();
-    const int Nx = blockxd.getNx();
-    const int Ny = blockxd.getNy();
-    const int Nz = blockxd.getNz();
-
-    if constexpr (Dim == 2) {
-      for (int j = overlap; j < Ny - overlap; ++j) {
-        for (int i = overlap; i < Nx - overlap; ++i) {
-          std::size_t id = j * Nx + i;
-          func(field[id]);
-        }
-      }
-    } else if constexpr (Dim == 3) {
-      std::size_t NxNy = Nx * Ny;
-      for (int k = overlap; k < Nz - overlap; ++k) {
-        for (int j = overlap; j < Ny - overlap; ++j) {
-          for (int i = overlap; i < Nx - overlap; ++i) {
-            std::size_t id = k * NxNy + j * Nx + i;
-            func(field[id]);
-          }
-        }
-      }
-    }
+    flbgeo::forEachOwnedCell<flbgeo::CellPhase::Owned>(
+      blockfield.getBlock(), [field, &func](std::size_t id) { func(field[id]); });
   }
 }
 

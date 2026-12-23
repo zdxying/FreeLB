@@ -243,21 +243,16 @@ void BlockGeometry2D<T>::InitVoxelMap(FieldType& FieldM, std::uint8_t voidflag) 
         .getField(0);
     };
     std::size_t N = block.getN();
-    std::size_t voxNum{};
-    std::vector<std::size_t> vox_to_aabb;
-    vox_to_aabb.reserve(N);
-
-    for (std::size_t id = 0; id < N; ++id) {
-      if (field[id] != voidflag) {
-        vox_to_aabb.emplace_back(id);
-        ++voxNum;
-      }
-    }
-    TotalvoxNum += voxNum;
-
     const BasicBlock<T, 2>& base = block.getBaseBlock();
     const Vector<int, 2> baseMesh = base.getMesh();
     const int overlap = block.getOverlap();
+    std::vector<std::size_t> vox_to_aabb;
+    vox_to_aabb.reserve(N);
+    for (std::size_t id = 0; id < N; ++id) {
+      if (field[id] != voidflag) vox_to_aabb.emplace_back(id);
+    }
+    const std::size_t voxNum = vox_to_aabb.size();
+    TotalvoxNum += voxNum;
     block.getVoxelMap().Init(N, voxNum);
     for (std::size_t idx = 0; idx < voxNum; ++idx) {
       const std::size_t id = vox_to_aabb[idx];
@@ -265,7 +260,12 @@ void BlockGeometry2D<T>::InitVoxelMap(FieldType& FieldM, std::uint8_t voidflag) 
       const bool owned =
         loc[0] >= overlap && loc[0] < overlap + baseMesh[0] &&
         loc[1] >= overlap && loc[1] < overlap + baseMesh[1];
-      block.getVoxelMap().setSlot(idx, id, owned);
+      const bool edge =
+        owned && (loc[0] - overlap < overlap ||
+                  loc[0] >= overlap + baseMesh[0] - overlap ||
+                  loc[1] - overlap < overlap ||
+                  loc[1] >= overlap + baseMesh[1] - overlap);
+      block.getVoxelMap().setSlot(idx, id, owned, edge);
     }
     TotalOwnedNum += block.getVoxelMap().getOwnedNum();
 

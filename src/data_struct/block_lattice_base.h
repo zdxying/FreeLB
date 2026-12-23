@@ -30,6 +30,7 @@
 // (cell.h no longer relays field_struct.h)
 #include "data_struct/field_struct.h"
 
+#include "data_struct/owned_cells.h"
 #include "utils/tmp.h"  // TypePack, isOneOf, isTypeInTuple
 
 // GetGenericRhoType / FindGenericRhoType (host + cudev); also needed by
@@ -201,6 +202,7 @@ class BlockLatticeBase {
   int getNz() const { return BlockGeo.getNz(); }
   std::size_t getN() const { return BlockGeo.getN(); }
   std::size_t getVoxNum() const { return BlockGeo.getVoxNum(); }
+  std::size_t getOwnedNum() const { return BlockGeo.getOwnedNum(); }
   int getOverlap() const { return BlockGeo.getOverlap(); }
   std::uint8_t getLevel() const { return BlockGeo.getLevel(); }
   const Vector<int, LatSet::d>& getProjection() const { return BlockGeo.getProjection(); }

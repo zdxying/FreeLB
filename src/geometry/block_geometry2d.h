@@ -34,6 +34,9 @@
 
 template <typename T>
 class Block2D : public BasicBlock<T, 2> {
+ public:
+  static constexpr unsigned int dim = 2;
+
  private:
   // base block
   BasicBlock<T, 2> _BaseBlock;
@@ -96,6 +99,13 @@ class Block2D : public BasicBlock<T, 2> {
     return _VoxMap.isInitialized() ? _VoxMap.getVoxNum() : this->getN();
     #else
     return this->getN();
+    #endif
+  }
+  std::size_t getOwnedNum() const {
+    #ifdef _VOX_ENABLED
+    return _VoxMap.isInitialized() ? _VoxMap.getOwnedNum() : this->getBaseBlock().getN();
+    #else
+    return this->getBaseBlock().getN();
     #endif
   }
 };

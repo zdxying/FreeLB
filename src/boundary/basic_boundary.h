@@ -33,6 +33,7 @@
 
 // Geometry / GenericArray aliases (forward-declared there); no field machinery
 // is needed here.
+#include "data_struct/owned_cells.h"
 #include "utils/alias.h"
 // util::isFlag
 #include "utils/util.h"
@@ -248,24 +249,11 @@ class BlockFixedBoundary {
   }
   // setup boundary cells
   void Setup() {
-    // add inner cells
-    if constexpr (LatSet::d == 2) {
-      for (int iy = Lat.getOverlap(); iy < Lat.getNy() - Lat.getOverlap(); ++iy) {
-        for (int ix = Lat.getOverlap(); ix < Lat.getNx() - Lat.getOverlap(); ++ix) {
-          std::size_t id = ix + iy * Lat.getNx();
-          if (util::isFlag(Field[id], BdCellFlag)) addtoBd(id);
-        }
-      }
-    } else if constexpr (LatSet::d == 3) {
-      for (int iz = Lat.getOverlap(); iz < Lat.getNz() - Lat.getOverlap(); ++iz) {
-        for (int iy = Lat.getOverlap(); iy < Lat.getNy() - Lat.getOverlap(); ++iy) {
-          for (int ix = Lat.getOverlap(); ix < Lat.getNx() - Lat.getOverlap(); ++ix) {
-            std::size_t id = ix + iy * Lat.getProjection()[1] + iz * Lat.getProjection()[2];
-            if (util::isFlag(Field[id], BdCellFlag)) addtoBd(id);
-          }
-        }
-      }
-    }
+    // add owned cells
+    flbgeo::forEachOwnedCell<flbgeo::CellPhase::Owned>(
+      Lat.getBlock(), [&](std::size_t id) {
+        if (util::isFlag(Field[id], BdCellFlag)) addtoBd(id);
+      });
     // shrink capacity to actual size
     // Cells.shrink_to_fit();
   }

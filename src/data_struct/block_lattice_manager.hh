@@ -288,8 +288,8 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyDynamics(
 }
 
 template <typename T, typename LatSet, typename TypePack>
-template <typename CELLDYNAMICS, typename FieldType>
-void BlockLatticeManager<T, LatSet, TypePack>::ApplyInnerCellDynamics(
+template <typename CELLDYNAMICS, flbgeo::CellPhase Phase, typename FieldType>
+void BlockLatticeManager<T, LatSet, TypePack>::ApplyOwnedCellDynamics(
   std::int64_t count, const BlockFieldManager<FieldType, T, LatSet::d>& BFM) {
 #ifndef SingleBlock_OMP
 #pragma omp parallel for num_threads(Thread_Num)
@@ -297,47 +297,47 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyInnerCellDynamics(
   for (std::size_t i = 0; i < BlockLats.size(); ++i) {
     if (flbcomm::isActive(count, BlockLats[i].getLevel(), getMaxLevel())) {
       BlockLats[i]
-        .template ApplyInnerCellDynamics<CELLDYNAMICS, typename FieldType::array_type>(
+        .template ApplyOwnedCellDynamics<CELLDYNAMICS, typename FieldType::array_type, Phase>(
           BFM.getBlockField(i).getField(0));
     }
   }
 }
 
 template <typename T, typename LatSet, typename TypePack>
-template <typename CELLDYNAMICS, typename FieldType>
-void BlockLatticeManager<T, LatSet, TypePack>::ApplyInnerCellDynamics(
+template <typename CELLDYNAMICS, flbgeo::CellPhase Phase, typename FieldType>
+void BlockLatticeManager<T, LatSet, TypePack>::ApplyOwnedCellDynamics(
 const BlockFieldManager<FieldType, T, LatSet::d>& BFM) {
 #ifndef SingleBlock_OMP
 #pragma omp parallel for num_threads(Thread_Num)
 #endif
   for (std::size_t i = 0; i < BlockLats.size(); ++i) {
-      BlockLats[i].template ApplyInnerCellDynamics<CELLDYNAMICS, typename FieldType::array_type>(
+      BlockLats[i].template ApplyOwnedCellDynamics<CELLDYNAMICS, typename FieldType::array_type, Phase>(
           BFM.getBlockField(i).getField(0));
   }
 }
 
 template <typename T, typename LatSet, typename TypePack>
-template <typename CELLDYNAMICS>
-void BlockLatticeManager<T, LatSet, TypePack>::ApplyInnerCellDynamics(
+template <typename CELLDYNAMICS, flbgeo::CellPhase Phase>
+void BlockLatticeManager<T, LatSet, TypePack>::ApplyOwnedCellDynamics(
   std::int64_t count) {
 #ifndef SingleBlock_OMP
 #pragma omp parallel for num_threads(Thread_Num)
 #endif
   for (std::size_t i = 0; i < BlockLats.size(); ++i) {
     if (flbcomm::isActive(count, BlockLats[i].getLevel(), getMaxLevel())) {
-      BlockLats[i].template ApplyInnerCellDynamics<CELLDYNAMICS>();
+      BlockLats[i].template ApplyOwnedCellDynamics<CELLDYNAMICS, Phase>();
     }
   }
 }
 
 template <typename T, typename LatSet, typename TypePack>
-template <typename CELLDYNAMICS>
-void BlockLatticeManager<T, LatSet, TypePack>::ApplyInnerCellDynamics() {
+template <typename CELLDYNAMICS, flbgeo::CellPhase Phase>
+void BlockLatticeManager<T, LatSet, TypePack>::ApplyOwnedCellDynamics() {
 #ifndef SingleBlock_OMP
 #pragma omp parallel for num_threads(Thread_Num)
 #endif
   for (std::size_t i = 0; i < BlockLats.size(); ++i) {
-      BlockLats[i].template ApplyInnerCellDynamics<CELLDYNAMICS>();
+      BlockLats[i].template ApplyOwnedCellDynamics<CELLDYNAMICS, Phase>();
   }
 }
 

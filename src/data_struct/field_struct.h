@@ -340,7 +340,8 @@ class BlockFieldManager {
   void forEach(const Func& func);
 
   template <typename Func>
-  void forEachInner(const Func& func);
+  void forEachOwned(const Func& func);
+
 
   template <typename Func, typename Func1>
   void forEach_TransFlag(const Func& func, const Func1& func1);

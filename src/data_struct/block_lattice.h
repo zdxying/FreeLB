@@ -241,11 +241,13 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
   template <typename DYNAMICS, typename elementType>
   void ApplyDynamics(const Genericvector<elementType>& Idx);
 
-  template <typename CELLDYNAMICS, typename ArrayType>
-  void ApplyInnerCellDynamics(const ArrayType& flagarr);
+  template <typename CELLDYNAMICS, typename ArrayType,
+            flbgeo::CellPhase Phase = flbgeo::CellPhase::Owned>
+  void ApplyOwnedCellDynamics(const ArrayType& flagarr);
 
-  template <typename CELLDYNAMICS>
-  void ApplyInnerCellDynamics();
+  template <typename CELLDYNAMICS,
+            flbgeo::CellPhase Phase = flbgeo::CellPhase::Owned>
+  void ApplyOwnedCellDynamics();
 
 #ifdef __CUDACC__
 
@@ -571,16 +573,20 @@ class BlockLatticeManager : public BlockLatticeManagerBase<T, LatSet, TypePack> 
   void ApplyDynamics(const GenericvectorManager<elementType>& blockids);
 
 
-  template <typename CELLDYNAMICS, typename FieldType>
-  void ApplyInnerCellDynamics(std::int64_t count,
+  template <typename CELLDYNAMICS,
+            flbgeo::CellPhase Phase = flbgeo::CellPhase::Owned, typename FieldType>
+  void ApplyOwnedCellDynamics(std::int64_t count,
                               const BlockFieldManager<FieldType, T, LatSet::d>& BFM);
-  template <typename CELLDYNAMICS, typename FieldType>
-  void ApplyInnerCellDynamics(const BlockFieldManager<FieldType, T, LatSet::d>& BFM);
+  template <typename CELLDYNAMICS,
+            flbgeo::CellPhase Phase = flbgeo::CellPhase::Owned, typename FieldType>
+  void ApplyOwnedCellDynamics(const BlockFieldManager<FieldType, T, LatSet::d>& BFM);
 
-  template <typename CELLDYNAMICS>
-  void ApplyInnerCellDynamics(std::int64_t count);
-  template <typename CELLDYNAMICS>
-  void ApplyInnerCellDynamics();
+  template <typename CELLDYNAMICS,
+            flbgeo::CellPhase Phase = flbgeo::CellPhase::Owned>
+  void ApplyOwnedCellDynamics(std::int64_t count);
+  template <typename CELLDYNAMICS,
+            flbgeo::CellPhase Phase = flbgeo::CellPhase::Owned>
+  void ApplyOwnedCellDynamics();
 
 #ifdef __CUDACC__
 
@@ -820,7 +826,7 @@ class BlockLatManagerCoupling {
   }
 
   template <typename CELLDYNAMICS, typename BLOCKFIELDMANAGER>
-  void ApplyInnerCellDynamics(std::int64_t count, const BLOCKFIELDMANAGER& BFM) {
+  void ApplyOwnedCellDynamics(std::int64_t count, const BLOCKFIELDMANAGER& BFM) {
     int size = static_cast<int>(BlockLatMan0.getBlockLats().size());
 #pragma omp parallel for num_threads(Thread_Num)
     for (int iblock = 0; iblock < size; ++iblock) {
@@ -830,35 +836,19 @@ class BlockLatManagerCoupling {
         const auto& flagArray = BFM.getBlockField(iblock).getField(0);
         CELL0 cell0(0, blocklat0);
         CELL1 cell1(0, blocklat1);
-        if constexpr (LatSet0::d == 2) {
-          for (int j = blocklat0.getOverlap(); j < blocklat0.getNy() - blocklat0.getOverlap(); ++j) {
-            std::size_t id = j * blocklat0.getNx() + blocklat0.getOverlap();
-            for (int i = blocklat0.getOverlap(); i < blocklat0.getNx() - blocklat0.getOverlap(); ++i) {
-              cell0.setId(id);
-              cell1.setId(id);
-              CELLDYNAMICS::Execute(flagArray[id], cell0, cell1);
-              ++id;
-            }
-          }
-        } else if constexpr (LatSet0::d == 3) {
-          for (int k = blocklat0.getOverlap(); k < blocklat0.getNz() - blocklat0.getOverlap(); ++k) {
-            for (int j = blocklat0.getOverlap(); j < blocklat0.getNy() - blocklat0.getOverlap(); ++j) {
-              std::size_t id = k * blocklat0.getProjection()[2] + j * blocklat0.getProjection()[1] + blocklat0.getOverlap();
-              for (int i = blocklat0.getOverlap(); i < blocklat0.getNx() - blocklat0.getOverlap(); ++i) {
-                cell0.setId(id);
-                cell1.setId(id);
-                CELLDYNAMICS::Execute(flagArray[id], cell0, cell1);
-                ++id;
-              }
-            }
-          }
-        }
+        flbgeo::forEachOwnedCell<flbgeo::CellPhase::Owned>(
+          blocklat0.getBlock(),
+          [cell0, cell1, flagArray](std::size_t id) mutable {
+            cell0.setId(id);
+            cell1.setId(id);
+            CELLDYNAMICS::Execute(flagArray[id], cell0, cell1);
+          });
       }
     }
   }
 
   template <typename CELLDYNAMICS, typename BLOCKFIELDMANAGER>
-  void ApplyInnerCellDynamics(const BLOCKFIELDMANAGER& BFM) {
+  void ApplyOwnedCellDynamics(const BLOCKFIELDMANAGER& BFM) {
     int size = static_cast<int>(BlockLatMan0.getBlockLats().size());
 #pragma omp parallel for num_threads(Thread_Num)
     for (int iblock = 0; iblock < size; ++iblock) {
@@ -867,34 +857,18 @@ class BlockLatManagerCoupling {
       const auto& flagArray = BFM.getBlockField(iblock).getField(0);
       CELL0 cell0(0, blocklat0);
       CELL1 cell1(0, blocklat1);
-      if constexpr (LatSet0::d == 2) {
-        for (int j = blocklat0.getOverlap(); j < blocklat0.getNy() - blocklat0.getOverlap(); ++j) {
-          std::size_t id = j * blocklat0.getNx() + blocklat0.getOverlap();
-          for (int i = blocklat0.getOverlap(); i < blocklat0.getNx() - blocklat0.getOverlap(); ++i) {
-            cell0.setId(id);
-            cell1.setId(id);
-            CELLDYNAMICS::Execute(flagArray[id], cell0, cell1);
-            ++id;
-          }
-        }
-      } else if constexpr (LatSet0::d == 3) {
-        for (int k = blocklat0.getOverlap(); k < blocklat0.getNz() - blocklat0.getOverlap(); ++k) {
-          for (int j = blocklat0.getOverlap(); j < blocklat0.getNy() - blocklat0.getOverlap(); ++j) {
-            std::size_t id = k * blocklat0.getProjection()[2] + j * blocklat0.getProjection()[1] + blocklat0.getOverlap();
-            for (int i = blocklat0.getOverlap(); i < blocklat0.getNx() - blocklat0.getOverlap(); ++i) {
-              cell0.setId(id);
-              cell1.setId(id);
-              CELLDYNAMICS::Execute(flagArray[id], cell0, cell1);
-              ++id;
-            }
-          }
-        }
-      }
+      flbgeo::forEachOwnedCell<flbgeo::CellPhase::Owned>(
+        blocklat0.getBlock(),
+        [cell0, cell1, flagArray](std::size_t id) mutable {
+          cell0.setId(id);
+          cell1.setId(id);
+          CELLDYNAMICS::Execute(flagArray[id], cell0, cell1);
+        });
     }
   }
 
   template <typename DYNAMICS>
-  void ApplyInnerCellDynamics() {
+  void ApplyOwnedCellDynamics() {
     int size = static_cast<int>(BlockLatMan0.getBlockLats().size());
 #pragma omp parallel for num_threads(Thread_Num)
     for (int iblock = 0; iblock < size; ++iblock) {
@@ -902,29 +876,12 @@ class BlockLatManagerCoupling {
       auto& blocklat1 = BlockLatMan1.getBlockLat(iblock);
       CELL0 cell0(0, blocklat0);
       CELL1 cell1(0, blocklat1);
-      if constexpr (LatSet0::d == 2) {
-        for (int j = blocklat0.getOverlap(); j < blocklat0.getNy() - blocklat0.getOverlap(); ++j) {
-          std::size_t id = j * blocklat0.getNx() + blocklat0.getOverlap();
-          for (int i = blocklat0.getOverlap(); i < blocklat0.getNx() - blocklat0.getOverlap(); ++i) {
-            cell0.setId(id);
-            cell1.setId(id);
-            DYNAMICS::apply(cell0, cell1);
-            ++id;
-          }
-        }
-      } else if constexpr (LatSet0::d == 3) {
-        for (int k = blocklat0.getOverlap(); k < blocklat0.getNz() - blocklat0.getOverlap(); ++k) {
-          for (int j = blocklat0.getOverlap(); j < blocklat0.getNy() - blocklat0.getOverlap(); ++j) {
-            std::size_t id = k * blocklat0.getProjection()[2] + j * blocklat0.getProjection()[1] + blocklat0.getOverlap();
-            for (int i = blocklat0.getOverlap(); i < blocklat0.getNx() - blocklat0.getOverlap(); ++i) {
-              cell0.setId(id);
-              cell1.setId(id);
-              DYNAMICS::apply(cell0, cell1);
-              ++id;
-            }
-          }
-        }
-      }
+      flbgeo::forEachOwnedCell<flbgeo::CellPhase::Owned>(
+        blocklat0.getBlock(), [cell0, cell1](std::size_t id) mutable {
+          cell0.setId(id);
+          cell1.setId(id);
+          DYNAMICS::apply(cell0, cell1);
+        });
     }
   }
 

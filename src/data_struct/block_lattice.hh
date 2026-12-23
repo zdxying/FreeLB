@@ -26,6 +26,7 @@
 #include <utility>
 
 #include "data_struct/block_lattice.h"
+#include "data_struct/owned_cells.h"
 // Equilibrium / equilibrium::SecondOrder used below (MPI refinement path)
 #include "lbm/equilibrium.h"
 // shared plan post/wait/unpack runner (lattice, field and hidden steps)
@@ -409,73 +410,29 @@ void BlockLattice<T, LatSet, TypePack>::ApplyDynamics(const Genericvector<elemen
 }
 
 template <typename T, typename LatSet, typename TypePack>
-template <typename CELLDYNAMICS, typename ArrayType>
-void BlockLattice<T, LatSet, TypePack>::ApplyInnerCellDynamics(const ArrayType& flagarr) {
+template <typename CELLDYNAMICS, typename ArrayType, flbgeo::CellPhase Phase>
+void BlockLattice<T, LatSet, TypePack>::ApplyOwnedCellDynamics(const ArrayType& flagarr) {
   Cell<T, LatSet, TypePack> cell(0, *this);
-  if constexpr (LatSet::d == 2) {
-#ifdef SingleBlock_OMP
-#pragma omp parallel for num_threads(Thread_Num) schedule(static) firstprivate(cell)
-#endif
-    for (int j = this->getOverlap(); j < this->getNy() - this->getOverlap(); ++j) {
-      std::size_t id = j * this->getNx() + this->getOverlap();
-      for (int i = this->getOverlap(); i < this->getNx() - this->getOverlap(); ++i) {
-        cell.setId(id);
-        CELLDYNAMICS::Execute(flagarr[id], cell);
-        ++id;
-      }
-    }
-  } else if constexpr (LatSet::d == 3) {
-#ifdef SingleBlock_OMP
-#pragma omp parallel for num_threads(Thread_Num) schedule(static) firstprivate(cell)
-#endif
-    for (int k = this->getOverlap(); k < this->getNz() - this->getOverlap(); ++k) {
-      for (int j = this->getOverlap(); j < this->getNy() - this->getOverlap(); ++j) {
-        std::size_t id = k * this->getProjection()[2] + j * this->getProjection()[1] +
-                         this->getOverlap();
-        for (int i = this->getOverlap(); i < this->getNx() - this->getOverlap(); ++i) {
-          cell.setId(id);
-          CELLDYNAMICS::Execute(flagarr[id], cell);
-          ++id;
-        }
-      }
-    }
-  }
+  // Capture the flag array by value: its data pointer then cannot alias the
+  // cell fields, so the optimizer hoists it out of the cell loop.  Capturing
+  // the reference made each cell reload that pointer (~20% in voxel blocks).
+  flbgeo::forEachOwnedCell<Phase, true>(
+    this->getBlock(), [cell, flagarr](std::size_t id) mutable {
+      cell.setId(id);
+      CELLDYNAMICS::Execute(flagarr[id], cell);
+    });
 }
 
 template <typename T, typename LatSet, typename TypePack>
-template <typename CELLDYNAMICS>
-void BlockLattice<T, LatSet, TypePack>::ApplyInnerCellDynamics() {
+template <typename CELLDYNAMICS, flbgeo::CellPhase Phase>
+void BlockLattice<T, LatSet, TypePack>::ApplyOwnedCellDynamics() {
   Cell<T, LatSet, TypePack> cell(0, *this);
-  if constexpr (LatSet::d == 2) {
-#ifdef SingleBlock_OMP
-#pragma omp parallel for num_threads(Thread_Num) schedule(static) firstprivate(cell)
-#endif
-    for (int j = this->getOverlap(); j < this->getNy() - this->getOverlap(); ++j) {
-      std::size_t id = j * this->getNx() + this->getOverlap();
-      for (int i = this->getOverlap(); i < this->getNx() - this->getOverlap(); ++i) {
-        cell.setId(id);
-        CELLDYNAMICS::apply(cell);
-        ++id;
-      }
-    }
-  } else if constexpr (LatSet::d == 3) {
-#ifdef SingleBlock_OMP
-#pragma omp parallel for num_threads(Thread_Num) schedule(static) firstprivate(cell)
-#endif
-    for (int k = this->getOverlap(); k < this->getNz() - this->getOverlap(); ++k) {
-      for (int j = this->getOverlap(); j < this->getNy() - this->getOverlap(); ++j) {
-        std::size_t id = k * this->getProjection()[2] + j * this->getProjection()[1] +
-                         this->getOverlap();
-        for (int i = this->getOverlap(); i < this->getNx() - this->getOverlap(); ++i) {
-          cell.setId(id);
-          CELLDYNAMICS::apply(cell);
-          ++id;
-        }
-      }
-    }
-  }
+  flbgeo::forEachOwnedCell<Phase, true>(
+    this->getBlock(), [cell](std::size_t id) mutable {
+      cell.setId(id);
+      CELLDYNAMICS::apply(cell);
+    });
 }
-
 
 #ifdef __CUDACC__
 

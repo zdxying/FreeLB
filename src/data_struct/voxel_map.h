@@ -40,6 +40,8 @@ class VoxelMap {
   std::size_t AabbNum;
   std::size_t VoxNum;
   std::size_t OwnedNum;
+  // Number of owned edge slots.
+  std::size_t OwnedEdgeNum;
 
   // AABB cell -> active slot (Invalid for void)
   std::int32_t* Aabb_to_Vox;
@@ -47,6 +49,8 @@ class VoxelMap {
   std::size_t* Vox_to_AABB;
   // active slot -> owned (1) or halo (0)
   std::uint8_t* Vox_Owned;
+  // active slot -> owned edge (1) or not (0)
+  std::uint8_t* Vox_Edge;
 
   bool _initialized;
 
@@ -54,12 +58,15 @@ class VoxelMap {
     delete[] Aabb_to_Vox;
     delete[] Vox_to_AABB;
     delete[] Vox_Owned;
+    delete[] Vox_Edge;
     Aabb_to_Vox = nullptr;
     Vox_to_AABB = nullptr;
     Vox_Owned = nullptr;
+    Vox_Edge = nullptr;
     AabbNum = 0;
     VoxNum = 0;
     OwnedNum = 0;
+    OwnedEdgeNum = 0;
     _initialized = false;
   }
 
@@ -67,10 +74,12 @@ class VoxelMap {
     AabbNum = other.AabbNum;
     VoxNum = other.VoxNum;
     OwnedNum = other.OwnedNum;
+    OwnedEdgeNum = other.OwnedEdgeNum;
     _initialized = other._initialized;
     Aabb_to_Vox = nullptr;
     Vox_to_AABB = nullptr;
     Vox_Owned = nullptr;
+    Vox_Edge = nullptr;
     if (AabbNum > 0) {
       Aabb_to_Vox = new std::int32_t[AabbNum];
       std::copy(other.Aabb_to_Vox, other.Aabb_to_Vox + AabbNum, Aabb_to_Vox);
@@ -78,24 +87,29 @@ class VoxelMap {
     if (VoxNum > 0) {
       Vox_to_AABB = new std::size_t[VoxNum];
       Vox_Owned = new std::uint8_t[VoxNum];
+      Vox_Edge = new std::uint8_t[VoxNum];
       std::copy(other.Vox_to_AABB, other.Vox_to_AABB + VoxNum, Vox_to_AABB);
       std::copy(other.Vox_Owned, other.Vox_Owned + VoxNum, Vox_Owned);
+      std::copy(other.Vox_Edge, other.Vox_Edge + VoxNum, Vox_Edge);
     }
   }
 
  public:
   VoxelMap()
-      : AabbNum(0), VoxNum(0), OwnedNum(0), Aabb_to_Vox(nullptr),
-        Vox_to_AABB(nullptr), Vox_Owned(nullptr), _initialized(false) {}
+      : AabbNum(0), VoxNum(0), OwnedNum(0), OwnedEdgeNum(0), Aabb_to_Vox(nullptr),
+        Vox_to_AABB(nullptr), Vox_Owned(nullptr), Vox_Edge(nullptr),
+        _initialized(false) {}
   explicit VoxelMap(std::size_t voxnum)
-      : AabbNum(0), VoxNum(0), OwnedNum(0), Aabb_to_Vox(nullptr),
-        Vox_to_AABB(nullptr), Vox_Owned(nullptr), _initialized(false) {
+      : AabbNum(0), VoxNum(0), OwnedNum(0), OwnedEdgeNum(0), Aabb_to_Vox(nullptr),
+        Vox_to_AABB(nullptr), Vox_Owned(nullptr), Vox_Edge(nullptr),
+        _initialized(false) {
     Init(voxnum);
   }
 
   VoxelMap(const VoxelMap& other)
-      : AabbNum(0), VoxNum(0), OwnedNum(0), Aabb_to_Vox(nullptr),
-        Vox_to_AABB(nullptr), Vox_Owned(nullptr), _initialized(false) {
+      : AabbNum(0), VoxNum(0), OwnedNum(0), OwnedEdgeNum(0), Aabb_to_Vox(nullptr),
+        Vox_to_AABB(nullptr), Vox_Owned(nullptr), Vox_Edge(nullptr),
+        _initialized(false) {
     copyFrom(other);
   }
 
@@ -108,14 +122,17 @@ class VoxelMap {
 
   VoxelMap(VoxelMap&& other) noexcept
       : AabbNum(other.AabbNum), VoxNum(other.VoxNum), OwnedNum(other.OwnedNum),
-        Aabb_to_Vox(other.Aabb_to_Vox), Vox_to_AABB(other.Vox_to_AABB),
-        Vox_Owned(other.Vox_Owned), _initialized(other._initialized) {
+        OwnedEdgeNum(other.OwnedEdgeNum), Aabb_to_Vox(other.Aabb_to_Vox),
+        Vox_to_AABB(other.Vox_to_AABB), Vox_Owned(other.Vox_Owned),
+        Vox_Edge(other.Vox_Edge), _initialized(other._initialized) {
     other.AabbNum = 0;
     other.VoxNum = 0;
     other.OwnedNum = 0;
+    other.OwnedEdgeNum = 0;
     other.Aabb_to_Vox = nullptr;
     other.Vox_to_AABB = nullptr;
     other.Vox_Owned = nullptr;
+    other.Vox_Edge = nullptr;
     other._initialized = false;
   }
 
@@ -125,16 +142,20 @@ class VoxelMap {
     AabbNum = other.AabbNum;
     VoxNum = other.VoxNum;
     OwnedNum = other.OwnedNum;
+    OwnedEdgeNum = other.OwnedEdgeNum;
     Aabb_to_Vox = other.Aabb_to_Vox;
     Vox_to_AABB = other.Vox_to_AABB;
     Vox_Owned = other.Vox_Owned;
+    Vox_Edge = other.Vox_Edge;
     _initialized = other._initialized;
     other.AabbNum = 0;
     other.VoxNum = 0;
     other.OwnedNum = 0;
+    other.OwnedEdgeNum = 0;
     other.Aabb_to_Vox = nullptr;
     other.Vox_to_AABB = nullptr;
     other.Vox_Owned = nullptr;
+    other.Vox_Edge = nullptr;
     other._initialized = false;
     return *this;
   }
@@ -146,6 +167,8 @@ class VoxelMap {
     release();
     AabbNum = aabbnum;
     VoxNum = voxnum;
+    OwnedNum = 0;
+    OwnedEdgeNum = 0;
     if (AabbNum > 0) {
       Aabb_to_Vox = new std::int32_t[AabbNum];
       std::fill(Aabb_to_Vox, Aabb_to_Vox + AabbNum, Invalid);
@@ -153,6 +176,7 @@ class VoxelMap {
     if (VoxNum > 0) {
       Vox_to_AABB = new std::size_t[VoxNum]{};
       Vox_Owned = new std::uint8_t[VoxNum]{};
+      Vox_Edge = new std::uint8_t[VoxNum]{};
     }
     _initialized = true;
   }
@@ -165,15 +189,20 @@ class VoxelMap {
   bool isInitialized() const { return _initialized; }
   bool empty() const { return VoxNum == 0; }
 
-  void setSlot(std::size_t slot, std::size_t aabbId, bool owned) {
+  // Slots keep the AABB scan order for full and owned traversals (cache
+  // locality); ownership is a per-slot mask, not a reordering.
+  void setSlot(std::size_t slot, std::size_t aabbId, bool owned, bool edge = false) {
     assert(slot < VoxNum);
+    assert(!edge || owned);
     assert(AabbNum == 0 || aabbId < AabbNum);
     assert(aabbId <= static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()));
     assert(AabbNum == 0 || Aabb_to_Vox[aabbId] == Invalid);
     Vox_to_AABB[slot] = aabbId;
     Vox_Owned[slot] = owned ? std::uint8_t{1} : std::uint8_t{0};
+    Vox_Edge[slot] = (owned && edge) ? std::uint8_t{1} : std::uint8_t{0};
     if (AabbNum > 0) Aabb_to_Vox[aabbId] = static_cast<std::int32_t>(slot);
     if (owned) ++OwnedNum;
+    if (owned && edge) ++OwnedEdgeNum;
   }
 
   // get idx with a bounds check in debug builds
@@ -185,6 +214,11 @@ class VoxelMap {
   bool isOwned(std::size_t slot) const {
     assert(slot < VoxNum);
     return Vox_Owned[slot] != 0;
+  }
+
+  bool isOwnedEdge(std::size_t slot) const {
+    assert(slot < VoxNum);
+    return Vox_Edge[slot] != 0;
   }
 
   bool isActive(std::size_t aabbId) const {
@@ -205,6 +239,7 @@ class VoxelMap {
   std::size_t getAabbNum() const { return AabbNum; }
   std::size_t getVoxNum() const { return VoxNum; }
   std::size_t getOwnedNum() const { return OwnedNum; }
+  std::size_t getOwnedEdgeNum() const { return OwnedEdgeNum; }
 };
 
 #endif

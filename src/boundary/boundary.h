@@ -23,6 +23,7 @@
 #pragma once
 
 // GenericvectorManager used by FixedBoundaryHelper::Setup
+#include "data_struct/owned_cells.h"
 #include "data_struct/field_struct.h"
 #include "boundary/bounce_back_boundary.h"
 #include "boundary/periodic_boundary.h"
@@ -228,52 +229,20 @@ struct FixedBoundaryHelper {
                       2;
       }
       BdCells.reserve(reserveSize);
-      // add inner cells
-      if constexpr (LatSet::d == 2) {
-        for (int iy = Lat.getOverlap(); iy < Lat.getNy() - Lat.getOverlap(); ++iy) {
-          for (int ix = Lat.getOverlap(); ix < Lat.getNx() - Lat.getOverlap(); ++ix) {
-            std::size_t id = ix + iy * Lat.getNx();
-            if (util::isFlag(Field[id], BdCellFlag)) {
-              BdCells.emplace_back(id, LatSet::q);
-              FixedBdCell &fixedbdcell = BdCells.back();
-              // get neighbor
-              // Attention: if voidFlag is 0, DO NOT use util::isFlag
-              for (int k = 1; k < LatSet::q; ++k) {
-                // if (util::isFlag(Field[Lat.getNbrId(id, k)], voidFlag) &&
-                //     !util::isFlag(Field[Lat.getNbrId(id, latset::opp<LatSet>(k))], voidFlag)) {
-                // using util::isFlag requires voidFlag to be non-zero
-                if (util::isFlag(Field[Lat.getNbrId(id, k)], voidFlag)) {
-                  fixedbdcell.outflows.push_back(latset::opp<LatSet>(k));
-                }
+      // add owned cells
+      flbgeo::forEachOwnedCell<flbgeo::CellPhase::Owned>(
+        Lat.getBlock(), [&](std::size_t id) {
+          if (util::isFlag(Field[id], BdCellFlag)) {
+            BdCells.emplace_back(id, LatSet::q);
+            FixedBdCell& fixedbdcell = BdCells.back();
+            // Attention: if voidFlag is 0, DO NOT use util::isFlag
+            for (int k = 1; k < LatSet::q; ++k) {
+              if (util::isFlag(Field[Lat.getNbrId(id, k)], voidFlag)) {
+                fixedbdcell.outflows.push_back(latset::opp<LatSet>(k));
               }
             }
           }
-        }
-      } else if constexpr (LatSet::d == 3) {
-        for (int iz = Lat.getOverlap(); iz < Lat.getNz() - Lat.getOverlap(); ++iz) {
-          for (int iy = Lat.getOverlap(); iy < Lat.getNy() - Lat.getOverlap(); ++iy) {
-            for (int ix = Lat.getOverlap(); ix < Lat.getNx() - Lat.getOverlap(); ++ix) {
-              std::size_t id =
-                ix + iy * Lat.getProjection()[1] + iz * Lat.getProjection()[2];
-              if (util::isFlag(Field[id], BdCellFlag)) {
-                BdCells.emplace_back(id, LatSet::q);
-                FixedBdCell &fixedbdcell = BdCells.back();
-                // get neighbor
-                // Attention: if voidFlag is 0, DO NOT use util::isFlag
-                for (int k = 1; k < LatSet::q; ++k) {
-                  // if (util::isFlag(Field[Lat.getNbrId(id, k)], voidFlag) &&
-                  //     !util::isFlag(Field[Lat.getNbrId(id, latset::opp<LatSet>(k))], voidFlag))
-                  //     {
-                  // using util::isFlag requires voidFlag to be non-zero
-                  if (util::isFlag(Field[Lat.getNbrId(id, k)], voidFlag)) {
-                    fixedbdcell.outflows.push_back(latset::opp<LatSet>(k));
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
+        });
       // shrink capacity to actual size
       BdCells.shrink_to_fit();
       //

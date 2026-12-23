@@ -450,7 +450,7 @@ struct FreeSurfaceApply {
 
   static void Apply(LATTICEMANAGERTYPE& latManager) {
     // mass transfer
-    latManager.template ApplyInnerCellDynamics<MassTransfer<CELL>>();
+    latManager.template ApplyOwnedCellDynamics<MassTransfer<CELL>>();
     latManager.template getField<FLAG>().AllNormalCommunicate();
     latManager.template getField<MASS<T>>().AllNormalCommunicate();
     // communicate reconstructed pops streamed in from a gas cell
@@ -459,7 +459,7 @@ struct FreeSurfaceApply {
 
 
     // to fluid neighbor conversion
-    latManager.template ApplyInnerCellDynamics<ToFluidNbrConversion<CELL, scalardir>>();
+    latManager.template ApplyOwnedCellDynamics<ToFluidNbrConversion<CELL, scalardir>>();
     latManager.template getField<FLAG>().AllNormalCommunicate();
     // communicate equilibrium fi from nbr Fluid/Interface cells' rho and u for a Gas->Interface cell
     // this is NOT a post-stream process, so we must communicate fi in each direction
@@ -467,19 +467,19 @@ struct FreeSurfaceApply {
 
 
     // to gas neighbor conversion
-    latManager.template ApplyInnerCellDynamics<ToGasNbrConversion<CELL>>();
+    latManager.template ApplyOwnedCellDynamics<ToGasNbrConversion<CELL>>();
     latManager.template getField<FLAG>().AllNormalCommunicate();
 		latManager.template getField<MASS<T>>().AllNormalCommunicate();
 
 
     // interface excess mass
-    latManager.template ApplyInnerCellDynamics<InterfaceExcessMass<CELL>>();
+    latManager.template ApplyOwnedCellDynamics<InterfaceExcessMass<CELL>>();
     latManager.template getField<MASS<T>>().AllNormalCommunicate();
     latManager.template getField<MASSEX<T, LatSet::q>>().AllNormalCommunicate();
 
 
     // finalize conversion
-    latManager.template ApplyInnerCellDynamics<FinalizeConversion<CELL, scalardir>>();
+    latManager.template ApplyOwnedCellDynamics<FinalizeConversion<CELL, scalardir>>();
     latManager.template getField<STATE>().AllNormalCommunicate();
     latManager.template getField<MASS<T>>().AllNormalCommunicate();
     latManager.template getField<VOLUMEFRAC<T>>().AllNormalCommunicate();
@@ -492,7 +492,7 @@ struct FreeSurfaceApply {
 
   static void Apply(LATTICEMANAGERTYPE& latManager, std::int64_t count) {
     // mass transfer
-    latManager.template ApplyInnerCellDynamics<MassTransfer<CELL>>(count);
+    latManager.template ApplyOwnedCellDynamics<MassTransfer<CELL>>(count);
     latManager.template getField<FLAG>().AllNormalCommunicate(count);
     latManager.template getField<MASS<T>>().AllNormalCommunicate(count);
     // communicate reconstructed pops streamed in from a gas cell
@@ -501,7 +501,7 @@ struct FreeSurfaceApply {
 
 
     // to fluid neighbor conversion
-    latManager.template ApplyInnerCellDynamics<ToFluidNbrConversion<CELL, scalardir>>(count);
+    latManager.template ApplyOwnedCellDynamics<ToFluidNbrConversion<CELL, scalardir>>(count);
     latManager.template getField<FLAG>().AllNormalCommunicate(count);
     // communicate equilibrium fi from nbr Fluid/Interface cells' rho and u for a Gas->Interface cell
     // this is NOT a post-stream process, so we must communicate fi in each direction
@@ -509,19 +509,19 @@ struct FreeSurfaceApply {
 
 
     // to gas neighbor conversion
-    latManager.template ApplyInnerCellDynamics<ToGasNbrConversion<CELL>>(count);
+    latManager.template ApplyOwnedCellDynamics<ToGasNbrConversion<CELL>>(count);
     latManager.template getField<FLAG>().AllNormalCommunicate(count);
 		latManager.template getField<MASS<T>>().AllNormalCommunicate(count);
 
 
     // interface excess mass
-    latManager.template ApplyInnerCellDynamics<InterfaceExcessMass<CELL>>(count);
+    latManager.template ApplyOwnedCellDynamics<InterfaceExcessMass<CELL>>(count);
     latManager.template getField<MASS<T>>().AllNormalCommunicate(count);
     latManager.template getField<MASSEX<T, LatSet::q>>().AllNormalCommunicate(count);
 
 
     // finalize conversion
-    latManager.template ApplyInnerCellDynamics<FinalizeConversion<CELL, scalardir>>(count);
+    latManager.template ApplyOwnedCellDynamics<FinalizeConversion<CELL, scalardir>>(count);
     latManager.template getField<STATE>().AllNormalCommunicate(count);
     latManager.template getField<MASS<T>>().AllNormalCommunicate(count);
     latManager.template getField<VOLUMEFRAC<T>>().AllNormalCommunicate(count);
@@ -622,7 +622,7 @@ struct CoupledFreeSurfaceApply {
     auto& latManager = latManagerCoupling.getLat0();
     auto& xlatManager = latManagerCoupling.getLat1();
     // mass transfer
-    latManager.template ApplyInnerCellDynamics<MassTransfer<CELL>>();
+    latManager.template ApplyOwnedCellDynamics<MassTransfer<CELL>>();
     latManager.template getField<FLAG>().AllNormalCommunicate();
     latManager.template getField<MASS<T>>().AllNormalCommunicate();
     // communicate reconstructed pops streamed in from a gas cell
@@ -631,7 +631,7 @@ struct CoupledFreeSurfaceApply {
 
 
     // to fluid neighbor conversion
-    latManagerCoupling.template ApplyInnerCellDynamics<CoupledToFluidNbrConversion<CELL, XCELL, scalardir>>();
+    latManagerCoupling.template ApplyOwnedCellDynamics<CoupledToFluidNbrConversion<CELL, XCELL, scalardir>>();
     latManager.template getField<FLAG>().AllNormalCommunicate();
     xlatManager.template getField<XGenericRho>().AllNormalCommunicate();
     // communicate equilibrium fi from nbr Fluid/Interface cells' rho and u for a Gas->Interface cell
@@ -641,19 +641,19 @@ struct CoupledFreeSurfaceApply {
 
 
     // to gas neighbor conversion
-    latManager.template ApplyInnerCellDynamics<ToGasNbrConversion<CELL>>();
+    latManager.template ApplyOwnedCellDynamics<ToGasNbrConversion<CELL>>();
     latManager.template getField<FLAG>().AllNormalCommunicate();
 		latManager.template getField<MASS<T>>().AllNormalCommunicate();
 
 
     // interface excess mass
-    latManager.template ApplyInnerCellDynamics<InterfaceExcessMass<CELL>>();
+    latManager.template ApplyOwnedCellDynamics<InterfaceExcessMass<CELL>>();
     latManager.template getField<MASS<T>>().AllNormalCommunicate();
     latManager.template getField<MASSEX<T, LatSet::q>>().AllNormalCommunicate();
 
 
     // finalize conversion
-    latManager.template ApplyInnerCellDynamics<FinalizeConversion<CELL, scalardir>>();
+    latManager.template ApplyOwnedCellDynamics<FinalizeConversion<CELL, scalardir>>();
     latManager.template getField<STATE>().AllNormalCommunicate();
     latManager.template getField<MASS<T>>().AllNormalCommunicate();
     latManager.template getField<VOLUMEFRAC<T>>().AllNormalCommunicate();
@@ -985,21 +985,21 @@ struct FreeSurfaceApply {
 
   static void apply(LATTICEMANAGERTYPE& latManager, std::int64_t count) {
     // mass transfer
-    latManager.template ApplyInnerCellDynamics<surface_post_process0<CELL>>(count);
+    latManager.template ApplyOwnedCellDynamics<surface_post_process0<CELL>>(count);
 
     latManager.template getField<STATE>().NormalCommunicate(count);
 
     latManager.template getField<MASS<T>>().AllCommunicate(count);
 
     // to fluid neighbor conversion
-    latManager.template ApplyInnerCellDynamics<surface_post_process1<CELL>>(count);
+    latManager.template ApplyOwnedCellDynamics<surface_post_process1<CELL>>(count);
 
     latManager.template getField<STATE>().NormalCommunicate(count);
 
 
 
     // gas to interface pop init and to gas neighbor conversion
-    latManager.template ApplyInnerCellDynamics<surface_post_process2<CELL>>(count);
+    latManager.template ApplyOwnedCellDynamics<surface_post_process2<CELL>>(count);
 
     latManager.template getField<STATE>().NormalCommunicate(count);
 
@@ -1008,7 +1008,7 @@ struct FreeSurfaceApply {
 
 
     // finalize
-    latManager.template ApplyInnerCellDynamics<surface_post_process3<CELL>>(count);
+    latManager.template ApplyOwnedCellDynamics<surface_post_process3<CELL>>(count);
 
     latManager.template getField<STATE>().NormalCommunicate(count);
 
