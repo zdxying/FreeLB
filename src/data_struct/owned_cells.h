@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 #include <utility>
 
 #include "data_struct/voxel_map.h"
@@ -36,6 +37,48 @@ namespace flbgeo {
 enum class CellPhase : std::uint8_t { Owned, OwnedEdge, OwnedInterior };
 
 namespace detail {
+
+template <typename ArrayT>
+struct IsCyclicArray : std::false_type {};
+template <typename T>
+struct IsCyclicArray<CyclicArray<T>> : std::true_type {};
+
+// Shallow read-only array view for cell-loop captures.  Copying the array
+// itself deep-copies GenericArray, and capturing a reference makes the
+// compiler reload the data pointer every cell.
+template <typename ArrayT>
+class ArrayView {
+ public:
+  using value_type = typename ArrayT::value_type;
+
+  explicit ArrayView(const ArrayT& arr) {
+    if constexpr (IsCyclicArray<ArrayT>::value) {
+      _start0 = arr.getStart(0);
+      _start1 = arr.getStart(1);
+      _remainder = arr.getRemainder();
+    } else {
+      _start0 = arr.getdataPtr();
+    }
+  }
+
+  const value_type& operator[](std::size_t id) const {
+    if constexpr (IsCyclicArray<ArrayT>::value) {
+      return (id > _remainder ? _start1 : _start0)[id];
+    } else {
+      return _start0[id];
+    }
+  }
+
+ private:
+  const value_type* _start0 = nullptr;
+  const value_type* _start1 = nullptr;
+  std::size_t _remainder = 0;
+};
+
+template <typename ArrayT>
+inline ArrayView<ArrayT> makeArrayView(const ArrayT& arr) {
+  return ArrayView<ArrayT>(arr);
+}
 
 template <bool Parallel, unsigned int D, typename BlockT, typename Func>
 inline void forEachCellBox(const BlockT& block, int i0, int i1, int j0, int j1,
@@ -79,6 +122,12 @@ inline void forEachCellBox(const BlockT& block, int i0, int i1, int j0, int j1,
   }
 }
 
+template <typename Func>
+inline void forEachRow(std::size_t rowStart, int xa, int xb, Func& func) {
+  std::size_t id = rowStart + static_cast<std::size_t>(xa);
+  for (int i = xa; i < xb; ++i, ++id) func(id);
+}
+
 template <CellPhase Phase, bool Parallel, unsigned int D, typename BlockT, typename Func>
 inline void forEachOwnedDense(const BlockT& block, Func func) {
   const int ol = block.getOverlap();
@@ -112,16 +161,52 @@ inline void forEachOwnedDense(const BlockT& block, Func func) {
     forEachCellBox<Parallel, D>(block, x0 + xm0, x0 + xm1, y0 + ym0, y0 + ym1,
                                 z0 + zm0, z0 + zm1, func);
   } else {
-    // Disjoint strips covering the owned box.
-    forEachCellBox<Parallel, D>(block, x0, x0 + xm0, y0, y1, z0, z1, func);
-    forEachCellBox<Parallel, D>(block, x0 + xm1, x1, y0, y1, z0, z1, func);
-    forEachCellBox<Parallel, D>(block, x0 + xm0, x0 + xm1, y0, y0 + ym0, z0, z1, func);
-    forEachCellBox<Parallel, D>(block, x0 + xm0, x0 + xm1, y0 + ym1, y1, z0, z1, func);
-    if constexpr (D == 3) {
-      forEachCellBox<Parallel, D>(block, x0 + xm0, x0 + xm1, y0 + ym0, y0 + ym1,
-                                  z0, z0 + zm0, func);
-      forEachCellBox<Parallel, D>(block, x0 + xm0, x0 + xm1, y0 + ym0, y0 + ym1,
-                                  z0 + zm1, z1, func);
+#ifdef SingleBlock_OMP
+    if constexpr (Parallel) {
+      forEachCellBox<Parallel, D>(block, x0, x0 + xm0, y0, y1, z0, z1, func);
+      forEachCellBox<Parallel, D>(block, x0 + xm1, x1, y0, y1, z0, z1, func);
+      forEachCellBox<Parallel, D>(block, x0 + xm0, x0 + xm1, y0, y0 + ym0, z0, z1, func);
+      forEachCellBox<Parallel, D>(block, x0 + xm0, x0 + xm1, y0 + ym1, y1, z0, z1, func);
+      if constexpr (D == 3) {
+        forEachCellBox<Parallel, D>(block, x0 + xm0, x0 + xm1, y0 + ym0, y0 + ym1,
+                                    z0, z0 + zm0, func);
+        forEachCellBox<Parallel, D>(block, x0 + xm0, x0 + xm1, y0 + ym0, y0 + ym1,
+                                    z0 + zm1, z1, func);
+      }
+      return;
+    }
+#endif
+    // Row-major edge shell: one increasing-id pass, matching dense cell order.
+    const auto& proj = block.getProjection();
+    if constexpr (D == 2) {
+      auto row = [&](int j) {
+        return static_cast<std::size_t>(j) * proj[1];
+      };
+      for (int j = y0; j < y0 + ym0; ++j) forEachRow(row(j), x0, x1, func);
+      for (int j = y0 + ym0; j < y0 + ym1; ++j) {
+        const std::size_t r = row(j);
+        forEachRow(r, x0, x0 + xm0, func);
+        forEachRow(r, x0 + xm1, x1, func);
+      }
+      for (int j = y0 + ym1; j < y1; ++j) forEachRow(row(j), x0, x1, func);
+    } else if constexpr (D == 3) {
+      auto row = [&](int k, int j) {
+        return static_cast<std::size_t>(k) * proj[2] +
+               static_cast<std::size_t>(j) * proj[1];
+      };
+      for (int k = z0; k < z0 + zm0; ++k)
+        for (int j = y0; j < y1; ++j) forEachRow(row(k, j), x0, x1, func);
+      for (int k = z0 + zm0; k < z0 + zm1; ++k) {
+        for (int j = y0; j < y0 + ym0; ++j) forEachRow(row(k, j), x0, x1, func);
+        for (int j = y0 + ym0; j < y0 + ym1; ++j) {
+          const std::size_t r = row(k, j);
+          forEachRow(r, x0, x0 + xm0, func);
+          forEachRow(r, x0 + xm1, x1, func);
+        }
+        for (int j = y0 + ym1; j < y1; ++j) forEachRow(row(k, j), x0, x1, func);
+      }
+      for (int k = z0 + zm1; k < z1; ++k)
+        for (int j = y0; j < y1; ++j) forEachRow(row(k, j), x0, x1, func);
     }
   }
 }

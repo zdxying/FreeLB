@@ -216,28 +216,38 @@ int main(int argc, char* argv[]) {
 
   auto checkActiveCount = [&](const char* phase) {
     std::size_t expected = 0;
+    std::size_t expectedOwned = 0;
     for (std::size_t iblock = 0; iblock < geo.getBlocks().size(); ++iblock) {
+      const auto& block = geo.getBlock(static_cast<int>(iblock));
       const auto& field =
         FlagFM.getBlockField(static_cast<int>(iblock)).getField(0);
       for (std::size_t id = 0; id < field.size(); ++id) {
         if (field[id] != VoidFlag) ++expected;
       }
+#ifdef _VOX_ENABLED
+      const VoxelMap& map = block.getVoxelMap();
+      expectedOwned += map.isInitialized() ? map.getOwnedNum() : block.getBaseBlock().getN();
+#else
+      expectedOwned += block.getBaseBlock().getN();
+#endif
     }
     CountDynamics::count = 0;
     NSLattice.ApplyCellDynamics<CountDynamics>(FlagFM);
     CHECK_EQ(CountDynamics::count, expected);
     const std::size_t globalCount = globalSum(CountDynamics::count);
     CHECK_EQ(globalCount, globalSum(expected));
-    // The voxel-filtered hidden step must visit the same active cells only;
-    // raw-id iteration would also run the dynamics on void cells.
+    // Full hidden collides owned cells only; the ghost is refreshed by the
+    // exchange.  Voxel iteration must still skip void cells.
     CountDynamics::count = 0;
     NSLattice
       .template ApplyCellDynamicsWithHiddenComm<CountDynamics, flbcomm::CommMode::Full>(
         FlagFM);
-    CHECK_EQ(CountDynamics::count, expected);
+    CHECK_EQ(CountDynamics::count, expectedOwned);
+    const std::size_t globalOwned = globalSum(expectedOwned);
+    CHECK_EQ(globalSum(CountDynamics::count), globalOwned);
     if (mpi().getRank() == 0) {
       std::cout << "[block/compact_mpi] " << phase << ": active cells "
-                << globalCount << std::endl;
+                << globalCount << ", owned cells " << globalOwned << std::endl;
     }
   };
 

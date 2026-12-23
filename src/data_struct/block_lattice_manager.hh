@@ -903,9 +903,9 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
 #endif
   for (int i = 0; i < numBlocks; ++i) {
     if (!active(i)) continue;
-    BlockLats[i].template ApplyCellDynamicsWithHiddenCommLast<CELLDYNAMICS,
+    BlockLats[i].template ApplyCellDynamicsWithHiddenCommLast<CELLDYNAMICS, Mode,
       typename FieldType::array_type>(BFM.getBlockField(i).getField(0),
-                                      Mode == flbcomm::CommMode::Full);
+                                      maxLevel > 0);
   }
 #else
   // No messages to overlap: one collision pass, then the local halo copy.
@@ -915,12 +915,13 @@ void BlockLatticeManager<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenComm(
 #endif
   for (int i = 0; i < numBlocks; ++i) {
     if (!active(i)) continue;
-    if constexpr (Mode == flbcomm::CommMode::Full) {
-      BlockLats[i].template ApplyCellDynamicsWithHiddenCommLocal<CELLDYNAMICS,
-        typename FieldType::array_type>(BFM.getBlockField(i).getField(0));
-    } else {
+    if constexpr (Mode == flbcomm::CommMode::Partial) {
       BlockLats[i].template ApplyCellDynamics<CELLDYNAMICS,
         typename FieldType::array_type>(BFM.getBlockField(i).getField(0));
+    } else {
+      BlockLats[i].template ApplyCellDynamicsWithHiddenCommLocal<CELLDYNAMICS,
+        typename FieldType::array_type>(BFM.getBlockField(i).getField(0),
+                                        maxLevel > 0);
     }
   }
 #endif

@@ -566,8 +566,9 @@ template <typename Func>
 void BlockFieldManager<FieldType, FloatType, Dim>::forEachOwned(const Func& func) {
   for (const auto& blockfield : this->getBlockFields()) {
     const auto& field = blockfield.getFieldType().getField(0);
+    const auto fieldView = flbgeo::detail::makeArrayView(field);
     flbgeo::forEachOwnedCell<flbgeo::CellPhase::Owned>(
-      blockfield.getBlock(), [field, &func](std::size_t id) { func(field[id]); });
+      blockfield.getBlock(), [fieldView, &func](std::size_t id) { func(fieldView[id]); });
   }
 }
 

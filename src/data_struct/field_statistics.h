@@ -67,8 +67,9 @@ private:
 
 		for (const auto& blockfield : BFM.getBlockFields()) {
 			const auto& field = blockfield.getFieldType().getField(fieldidx);
-			TotalCount += forEachCell(blockfield, field.size(), useolap, [&](std::size_t id) {
-				const auto var = field[id];
+			const auto fieldView = flbgeo::detail::makeArrayView(field);
+			TotalCount += forEachCell(blockfield, field.size(), useolap, [fieldView, &count](std::size_t id) {
+				const auto var = fieldView[id];
 				auto it = std::find_if(count.begin(), count.end(), [var](const auto& p) {
 					if constexpr (FlagMode) {
 						return util::isFlag(var, p.first);
@@ -179,9 +180,10 @@ public:
 #endif
 		for (const auto& blockfield : BFM.getBlockFields()) {
 			const auto& field = blockfield.getFieldType().getField(fieldidx);
+			const auto fieldView = flbgeo::detail::makeArrayView(field);
 			FieldDataType sum{};
-			const std::size_t size = forEachCell(blockfield, field.size(), useolap, [&](std::size_t id) {
-				sum += field[id];
+			const std::size_t size = forEachCell(blockfield, field.size(), useolap, [fieldView, &sum](std::size_t id) {
+				sum += fieldView[id];
 			});
 			if (size > 0) TotalSum += sum / size;
 		}
@@ -207,12 +209,15 @@ public:
 			const auto& blockfield = BFM.getBlockField(iField);
 			const auto& field = blockfield.getFieldType().getField(fieldidx);
 			const auto& flagf = FlagFM.getBlockField(iField).getFieldType().getField(fieldidx);
+			const auto fieldView = flbgeo::detail::makeArrayView(field);
+			const auto flagView = flbgeo::detail::makeArrayView(flagf);
 
 			FieldDataType sum{};
 			std::size_t size{};
-			forEachCell(blockfield, field.size(), useolap, [&](std::size_t id) {
-				if (util::isFlag(flagf[id], flag)) {
-					sum += field[id];
+			forEachCell(blockfield, field.size(), useolap,
+			            [fieldView, flagView, &flag, &sum, &size](std::size_t id) {
+				if (util::isFlag(flagView[id], flag)) {
+					sum += fieldView[id];
 					++size;
 				}
 			});
@@ -238,9 +243,10 @@ public:
 #endif
 		for (const auto& blockfield : BFM.getBlockFields()) {
 			const auto& field = blockfield.getFieldType().getField(fieldidx);
+			const auto fieldView = flbgeo::detail::makeArrayView(field);
 			FieldDataType max{};
-			forEachCell(blockfield, field.size(), useolap, [&](std::size_t id) {
-				max = max > field[id] ? max : field[id];
+			forEachCell(blockfield, field.size(), useolap, [fieldView, &max](std::size_t id) {
+				max = max > fieldView[id] ? max : fieldView[id];
 			});
 			TotalMax = TotalMax > max ? TotalMax : max;
 		}
@@ -261,9 +267,10 @@ public:
 #endif
 		for (const auto& blockfield : BFM.getBlockFields()) {
 			const auto& field = blockfield.getFieldType().getField(fieldidx);
+			const auto fieldView = flbgeo::detail::makeArrayView(field);
 			FieldDataType min{};
-			forEachCell(blockfield, field.size(), useolap, [&](std::size_t id) {
-				min = min < field[id] ? min : field[id];
+			forEachCell(blockfield, field.size(), useolap, [fieldView, &min](std::size_t id) {
+				min = min < fieldView[id] ? min : fieldView[id];
 			});
 			TotalMin = TotalMin < min ? TotalMin : min;
 		}
@@ -284,9 +291,11 @@ public:
 #endif
 		for (const auto& blockfield : BFM.getBlockFields()) {
 			const auto& field = blockfield.getFieldType().getField(fieldidx);
+			const auto fieldView = flbgeo::detail::makeArrayView(field);
 			std::size_t count{};
-			forEachCell(blockfield, field.size(), useolap, [&](std::size_t id) {
-				if (field[id] == value) ++count;
+			forEachCell(blockfield, field.size(), useolap,
+			            [fieldView, &value, &count](std::size_t id) {
+				if (fieldView[id] == value) ++count;
 			});
 			TotalValueCount += count;
 		}
@@ -309,9 +318,11 @@ public:
 #endif
 		for (const auto& blockfield : BFM.getBlockFields()) {
 			const auto& field = blockfield.getFieldType().getField(fieldidx);
+			const auto fieldView = flbgeo::detail::makeArrayView(field);
 			std::size_t count{};
-			TotalCount += forEachCell(blockfield, field.size(), useolap, [&](std::size_t id) {
-				if (field[id] == value) ++count;
+			TotalCount += forEachCell(blockfield, field.size(), useolap,
+			                          [fieldView, &value, &count](std::size_t id) {
+				if (fieldView[id] == value) ++count;
 			});
 			TotalValueCount += count;
 		}
@@ -335,9 +346,11 @@ public:
 #endif
 		for (const auto& blockfield : BFM.getBlockFields()) {
 			const auto& field = blockfield.getFieldType().getField(fieldidx);
+			const auto fieldView = flbgeo::detail::makeArrayView(field);
 			std::size_t count{};
-			forEachCell(blockfield, field.size(), useolap, [&](std::size_t id) {
-				if (util::isFlag(field[id], flag)) ++count;
+			forEachCell(blockfield, field.size(), useolap,
+			            [fieldView, &flag, &count](std::size_t id) {
+				if (util::isFlag(fieldView[id], flag)) ++count;
 			});
 			TotalValueCount += count;
 		}
@@ -360,9 +373,11 @@ public:
 #endif
 		for (const auto& blockfield : BFM.getBlockFields()) {
 			const auto& field = blockfield.getFieldType().getField(fieldidx);
+			const auto fieldView = flbgeo::detail::makeArrayView(field);
 			std::size_t count{};
-			TotalCount += forEachCell(blockfield, field.size(), useolap, [&](std::size_t id) {
-				if (util::isFlag(field[id], flag)) ++count;
+			TotalCount += forEachCell(blockfield, field.size(), useolap,
+			                          [fieldView, &flag, &count](std::size_t id) {
+				if (util::isFlag(fieldView[id], flag)) ++count;
 			});
 			TotalValueCount += count;
 		}

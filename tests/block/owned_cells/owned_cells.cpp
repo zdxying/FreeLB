@@ -19,7 +19,7 @@
  */
 
 // owned_cells.cpp
-// The owned-cell traversal must visit each owned cell once and no halo cell,
+// The owned-cell traversal must visit each owned cell once and no ghost cell,
 // in both dense and VoxelMap blocks, for every CellPhase.
 
 #include <cstddef>
@@ -145,7 +145,7 @@ static void run2D() {
   checkPhase<flbgeo::CellPhase::OwnedEdge, 2>(block, lat, flagFM, nullptr, Void);
   checkPhase<flbgeo::CellPhase::OwnedInterior, 2>(block, lat, flagFM, nullptr, Void);
 
-  // voxel: owner mask with void cells in both owned and halo regions
+  // voxel: owner mask with void cells in both owned and ghost regions
   auto paint = [&](int m) {
     for (std::size_t id = 0; id < block.getN(); ++id) {
       const auto loc = block.getLoc(id);

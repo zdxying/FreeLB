@@ -76,17 +76,12 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
   mutable std::vector<std::vector<unsigned int>> SendDirection;
 #endif
 
-  // Hidden step split: phase 1 collides the base slab a same-level exchange
-  // can send, phase 2 the remaining cells.  The lists are built once per block
-  // and used with and without MPI.
-  std::vector<std::size_t> _collideFirst;
+  // Partial keeps the full remaining cell set after the owned edge phase
+  // (Partial only refreshes a direction subset); Full/All use owned interior
+  // plus, on refined blocks, the ghost cells the exchange does not refresh.
   std::vector<std::size_t> _collideLast;
-  // _collideLast minus the cells a full exchange refreshes
-  std::vector<std::size_t> _collideLastFull;
-  // membership of _collideFirst by cell id, for the voxel-filtered iteration
-  std::vector<bool> _isCollideFirst;
-  // cells a full exchange overwrites (non-MPI single-pass skip)
-  std::vector<bool> _isReceiveFull;
+  std::vector<std::size_t> _collideFullGhost;
+  std::vector<std::size_t> _collideAllGhost;
 
   void initHiddenCommunication();
 
@@ -188,17 +183,14 @@ class BlockLattice : public BlockLatticeBase<T, LatSet, TypePack> {
   template <typename CELLDYNAMICS, typename ArrayType>
   void ApplyCellDynamicsWithHiddenCommFirst(const ArrayType& flagarr);
 
-  // Second half: apply the dynamics to the remaining cells.  The halo is
-  // refreshed afterwards by the manager, in the same order a normal communicate
-  // uses.  skipReceive selects the list without the cells a full exchange
-  // overwrites.
-  template <typename CELLDYNAMICS, typename ArrayType>
-  void ApplyCellDynamicsWithHiddenCommLast(const ArrayType& flagarr, bool skipReceive = false);
+  // Second half: Full/All collide owned interior cells (plus unrefreshed ghost
+  // on refined blocks); Partial collides the remaining full cell set.
+  template <typename CELLDYNAMICS, flbcomm::CommMode Mode, typename ArrayType>
+  void ApplyCellDynamicsWithHiddenCommLast(const ArrayType& flagarr, bool includeGhost);
 
-  // Non-MPI hidden schedule: no messages to overlap, so one collision pass;
-  // the receive cells a full exchange overwrites are skipped.
+  // Non-MPI hidden schedule: no messages to overlap, so one owned-cell pass.
   template <typename CELLDYNAMICS, typename ArrayType>
-  void ApplyCellDynamicsWithHiddenCommLocal(const ArrayType& flagarr);
+  void ApplyCellDynamicsWithHiddenCommLocal(const ArrayType& flagarr, bool includeGhost);
 
 #ifdef MPI_ENABLED
   // Experimental Partial-only packing helpers (the supported Full/All paths
@@ -834,14 +826,15 @@ class BlockLatManagerCoupling {
       auto& blocklat1 = BlockLatMan1.getBlockLat(iblock);
       if (flbcomm::isActive(count, blocklat0.getLevel(), BlockLatMan0.getMaxLevel())) {
         const auto& flagArray = BFM.getBlockField(iblock).getField(0);
+        const auto flagView = flbgeo::detail::makeArrayView(flagArray);
         CELL0 cell0(0, blocklat0);
         CELL1 cell1(0, blocklat1);
         flbgeo::forEachOwnedCell<flbgeo::CellPhase::Owned>(
           blocklat0.getBlock(),
-          [cell0, cell1, flagArray](std::size_t id) mutable {
+          [cell0, cell1, flagView](std::size_t id) mutable {
             cell0.setId(id);
             cell1.setId(id);
-            CELLDYNAMICS::Execute(flagArray[id], cell0, cell1);
+            CELLDYNAMICS::Execute(flagView[id], cell0, cell1);
           });
       }
     }
@@ -855,14 +848,15 @@ class BlockLatManagerCoupling {
       auto& blocklat0 = BlockLatMan0.getBlockLat(iblock);
       auto& blocklat1 = BlockLatMan1.getBlockLat(iblock);
       const auto& flagArray = BFM.getBlockField(iblock).getField(0);
+      const auto flagView = flbgeo::detail::makeArrayView(flagArray);
       CELL0 cell0(0, blocklat0);
       CELL1 cell1(0, blocklat1);
       flbgeo::forEachOwnedCell<flbgeo::CellPhase::Owned>(
         blocklat0.getBlock(),
-        [cell0, cell1, flagArray](std::size_t id) mutable {
+        [cell0, cell1, flagView](std::size_t id) mutable {
           cell0.setId(id);
           cell1.setId(id);
-          CELLDYNAMICS::Execute(flagArray[id], cell0, cell1);
+          CELLDYNAMICS::Execute(flagView[id], cell0, cell1);
         });
     }
   }

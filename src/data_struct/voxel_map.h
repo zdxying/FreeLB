@@ -19,7 +19,7 @@
  */
 
 // voxel_map.h
-// map between active voxels and cells of the AABB, with owned/halo identity
+// map between active voxels and cells of the AABB, with owned/ghost identity
 
 #pragma once
 
@@ -47,7 +47,7 @@ class VoxelMap {
   std::int32_t* Aabb_to_Vox;
   // active slot -> AABB cell
   std::size_t* Vox_to_AABB;
-  // active slot -> owned (1) or halo (0)
+  // active slot -> owned (1) or ghost (0)
   std::uint8_t* Vox_Owned;
   // active slot -> owned edge (1) or not (0)
   std::uint8_t* Vox_Edge;

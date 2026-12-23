@@ -8,12 +8,9 @@
 //      ever did the MPI part, so a block whose neighbour lives on the same rank
 //      never had its overlap refreshed.  It went unnoticed because every
 //      configuration exercised so far had exactly one block per rank;
-//   2. the second collision phase must cover every cell except the inner ring.
-//      The communicate only writes the directions the neighbour needs; the other
-//      directions of an overlap cell keep whatever is in it, and a normal
-//      communicate has just collided them.  Skipping that collision made the two
-//      paths differ in the overlap, which reached the fluid through the rotation
-//      and the bounce-back's getPrevious().
+//   2. Full/All collide owned interior cells after the owned-edge phase;
+//      Partial refreshes only a direction subset, so it must still collide the
+//      full remaining cell set including ghost cells.
 //
 // The same schedule now also drives the full (MPIComm) and all (AllMPIComm)
 // exchanges, and a BlockFieldManager exchange can be split around the step with

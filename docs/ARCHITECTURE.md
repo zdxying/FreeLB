@@ -1,6 +1,6 @@
 # FreeLB architecture and module map
 
-Status: current (factual; no implementation phase) | Updated: 2026-12-21 | Target: let a change find its place before any code is written
+Status: current (factual; no implementation phase) | Updated: 2026-12-23 | Target: let a change find its place before any code is written
 
 > This file records the present: where things are, which way dependencies point, how data is
 > organised. It records no open work; a defect or todo belongs to the topic that owns it.
@@ -125,6 +125,12 @@ VoxelGeometry --writeVoxelFlags--> BlockFieldManager --InitVoxelMap--> active ma
 The record has no block or rank notion; `writeVoxelFlags` maps it onto blocks and halos, and
 `InitVoxelMap` derives the owned/active counts. Nothing writes the record back.
 
+**Owned cells and ghost cells.** Owned cells are the base box, or the owned active slots of
+`VoxelMap`; the overlap region stored around it is the ghost region. Loops that must not touch
+ghosts use `flbgeo::forEachOwnedCell` (`data_struct/owned_cells.h`) with the owned, owned-edge and
+owned-interior phases. Full-block traversal stays explicit for communication, periodic boundary
+writes, checkpoints, and ghosts an exchange does not refresh.
+
 For the decomposition the record can also fill a `GeometryFlagField` directly
 (`GeometryFlagField::Init(VoxelGeometry)`), which is the input
 `BlockGeometryHelper3D::FillAwareDecomposition` counts; `writeVoxelFlags` remains the field-layer
@@ -172,13 +178,12 @@ conflicts.
 **One message per peer, receives first.** A plan merges every link to one peer rank into one
 message, so the message count is `O(peer rank)`, not `O(block x neighbour)`. Receives are posted
 before packing and sending, and pack/unpack run per group under OpenMP with every MPI call
-outside the parallel region. The hidden step shares its local halo refresh and level filter
-across MPI and non-MPI: with MPI, phase 1 collides the overlap-wide send slab before packing and
-phase 2 the rest; without MPI, one collision pass skips the Full receive cells. The local copy
-and receive unpack refresh the halo while the sends complete. Under the default `CommMode::Full`
-plans omit the neighbour-supplied receive cells from collision, because the full copy/unpack
-rewrites every population of those cells before the next `Stream`; `Partial` and `All` keep the
-full cell set. The voxel path ignores the skip.
+outside the parallel region. The hidden step shares its local ghost refresh and level filter
+across MPI and non-MPI: with MPI, phase 1 collides the owned edge before packing and phase 2 the
+owned interior; refined blocks add ghost cells a same-level exchange does not refresh, and
+`Partial` keeps the full remaining set including ghosts. Without MPI, single-level blocks collide
+owned cells in one pass and refined blocks the full set. The local copy and receive unpack refresh
+the ghost while sends complete; `Full` overwrites receive ghosts before the next `Stream`.
 
 **Tags**: seven constant slots (`DirTag/FullTag/AllTag/AverTag/IntpTag/AllAverTag/AllIntpTag` in
 `parallel/comm_plan.h`) plus a per-field-manager base above `FieldTagBase = 1 << 14`. Order
@@ -213,6 +218,7 @@ Paths are relative to `src/`.
 | Cell, fields, POP policy | `data_struct/cell.h`, `data_struct/field.h`, `data_struct/interpolation.h`, `data_struct/pop_policy.h` |
 | 2D/3D finite difference helpers | `data_struct/fdm_solver.h` |
 | block manager, field manager, comm plan | `data_struct/block_lattice.h`, `data_struct/field_struct.h`, `parallel/comm_plan.h` |
+| owned-cell traversal, voxel ownership map | `data_struct/owned_cells.h`, `data_struct/voxel_map.h` |
 | field aliases (`RHO`/`VELOCITY`/`FLAG`/`POP`...) | `utils/alias.h` |
 | blocks, AABB, shapes, decomposition (`RCB`, `FillAwareDecomposition`), active mask (`InitVoxelMap`) | `geometry/block_geometry2d.h`, `geometry/block_geometry3d.h` (impl fragments `block_geometry{2,3}d_{comm,decomp,helper}.hh`), `geometry/basic_shape2d.h`, `geometry/basic_shape3d.h` |
 | voxel geometry record (role/entity/material, patches, band) -> flag mask | `geometry/voxel_geometry.h`, `geometry/voxel_geometry.hh` |

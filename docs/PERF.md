@@ -1,6 +1,6 @@
 # Performance measurements: one node and the cancon cluster
 
-Status: current | Updated: 2026-12-21 | Target: measured answers to "how does this solver scale, and where does the time go"
+Status: current | Updated: 2026-12-23 | Target: measured answers to "how does this solver scale, and where does the time go"
 
 Exit condition: a change to the block-to-rank assignment, to the hidden-communication step, or to
 the full loop makes one of the tables below wrong.
@@ -130,14 +130,16 @@ and still carries the partial-exchange defect; the default `Full` does not.
 ### 2.3 The hidden/Full step skips the receive-cell collision
 
 Under the default `CommMode::Full` the copy and unpack rewrite every population of a
-neighbour-supplied cell before the next `Stream`, so colliding those cells is dead work. The step
-selects a `_collideLastFull` list that omits them (same-rank `Comms` and remote `Recvs`);
-`Partial` and `All` keep the old set. It is a list choice, not a per-cell test.
+neighbour-supplied ghost cell before the next `Stream`, so colliding those cells is dead work. The
+hidden step traverses owned cells directly (owned edge, then owned interior on single-level
+blocks); refined blocks also collide unrefreshed ghosts and `Partial` keeps the full remaining set
+including ghosts.
 
 Hidden engine, 128^3, 50 steps, base and new interleaved in one session, best of 3: +2.6% at np=1
 edge 64, **+10.1%** at np=1 edge 32, +6.0% and +5.2% at np=8. The full-loop engine with
 `SCHEDULE=hidden` gains +2.7/+8.6/+4.4% at np=1/e64, np=1/e32 and np=4/e32. The `[checksum]` is
-bit-identical across np=1/2/4/8. It does not remove the tax in §2.1.
+bit-identical across np=1/2/4/8. It does not remove the tax in §2.1. These numbers predate the
+owned-cell traversal; a 100^3 / 8-block A/B across that switch moved hidden by ~1%, inside noise.
 
 ## 3. Counters: what the memory system is doing
 

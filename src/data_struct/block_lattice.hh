@@ -36,17 +36,17 @@
 
 template <typename T, typename LatSet, typename TypePack>
 void BlockLattice<T, LatSet, TypePack>::initHiddenCommunication() {
-  // Phase 1 covers the base slab any same-level exchange can send: one layer
-  // for Full/Partial and `overlap` layers for All.  All send lists are subsets
-  // of that slab, so one split serves every mode and both overlap widths.
+  // Phase 1 is the owned edge (width overlap).  Collect the dense cell lists
+  // Partial and refined blocks need; single-level Full/All trim to owned cells.
   const int ol = this->getOverlap();
   const int w = ol;
+  std::vector<std::size_t> first;
   if constexpr (LatSet::d == 2) {
     for (int j = ol; j < this->getNy() - ol; ++j) {
       for (int i = ol; i < this->getNx() - ol; ++i) {
         const bool edge = i - ol < w || (this->getNx() - ol - 1) - i < w ||
                           j - ol < w || (this->getNy() - ol - 1) - j < w;
-        if (edge) _collideFirst.push_back(static_cast<std::size_t>(j) * this->getNx() + i);
+        if (edge) first.push_back(static_cast<std::size_t>(j) * this->getNx() + i);
       }
     }
   } else if constexpr (LatSet::d == 3) {
@@ -57,31 +57,46 @@ void BlockLattice<T, LatSet, TypePack>::initHiddenCommunication() {
                             j - ol < w || (this->getNy() - ol - 1) - j < w ||
                             k - ol < w || (this->getNz() - ol - 1) - k < w;
           if (edge) {
-            _collideFirst.push_back(static_cast<std::size_t>(k) * this->getProjection()[2] +
-                                    static_cast<std::size_t>(j) * this->getProjection()[1] + i);
+            first.push_back(static_cast<std::size_t>(k) * this->getProjection()[2] +
+                            static_cast<std::size_t>(j) * this->getProjection()[1] + i);
           }
         }
       }
     }
   }
+  std::vector<bool> isFirst(this->getN(), false);
+  for (std::size_t id : first) isFirst[id] = true;
 
-  // add to _collideLast: every cell that is not in the sending slab (the halo
-  // included).  Both paths must collide the same set of cells; the only
-  // difference may be whether collision or halo refresh comes first.
-  //
-  // A full exchange rewrites every population of its receive cells before the
-  // next Stream(), so colliding those cells is dead work: _collideLastFull is
-  // _collideLast without them.  Partial and All keep _collideLast.
-  _isCollideFirst.assign(this->getN(), false);
-  for (std::size_t id : _collideFirst) _isCollideFirst[id] = true;
-  for (std::size_t id = 0; id < this->getN(); ++id) {
-    if (!_isCollideFirst[id]) _collideLast.push_back(id);
+  const auto& mesh = this->getBlock().getBaseBlock().getMesh();
+  const auto split = [ol](int len) {
+    const int m0 = std::min(ol, len);
+    const int m1 = std::max(len - ol, m0);
+    return std::pair<int, int>{m0, m1};
+  };
+  const auto [xm0, xm1] = split(mesh[0]);
+  const auto [ym0, ym1] = split(mesh[1]);
+  const auto [zm0, zm1] = [&]() -> std::pair<int, int> {
+    if constexpr (LatSet::d == 3) return split(mesh[2]);
+    return {0, 1};
+  }();
+  std::vector<bool> isOwnedInterior(this->getN(), false);
+  const auto& proj = this->getProjection();
+  for (int k = (LatSet::d == 3 ? ol + zm0 : 0);
+       k < (LatSet::d == 3 ? ol + zm1 : 1); ++k) {
+    for (int j = ol + ym0; j < ol + ym1; ++j) {
+      for (int i = ol + xm0; i < ol + xm1; ++i) {
+        const std::size_t id =
+          LatSet::d == 3 ? static_cast<std::size_t>(k) * proj[2] +
+                             static_cast<std::size_t>(j) * proj[1] + i
+                         : static_cast<std::size_t>(j) * proj[1] + i;
+        isOwnedInterior[id] = true;
+      }
+    }
   }
 
   std::vector<bool> isReceive(this->getN(), false);
   const Communicator& communicator = this->getBlock().getCommunicator();
   for (const SharedComm& comm : communicator.Comm.Comms) {
-    // normal pair layout: send, recv, send, recv, ...
     for (std::size_t i = 1; i < comm.SendRecvCells.size(); i += 2) {
       isReceive[comm.SendRecvCells[i]] = true;
     }
@@ -91,10 +106,17 @@ void BlockLattice<T, LatSet, TypePack>::initHiddenCommunication() {
     for (std::size_t id : comm.Cells) isReceive[id] = true;
   }
 #endif
-  for (std::size_t id : _collideLast) {
-    if (!isReceive[id]) _collideLastFull.push_back(id);
+
+  _collideLast.clear();
+  _collideFullGhost.clear();
+  _collideAllGhost.clear();
+  for (std::size_t id = 0; id < this->getN(); ++id) {
+    if (isFirst[id]) continue;
+    _collideLast.push_back(id);
+    if (isOwnedInterior[id]) continue;
+    _collideAllGhost.push_back(id);
+    if (!isReceive[id]) _collideFullGhost.push_back(id);
   }
-  _isReceiveFull = std::move(isReceive);
 }
 
 template <typename T, typename LatSet, typename TypePack>
@@ -231,25 +253,12 @@ void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommFirst(
 #ifdef _HIDDEN_PROFILE
   const double _t0 = MPI_Wtime();
 #endif
-#ifdef _VOX_ENABLED
-  const VoxelMap& map = this->getBlock().getVoxelMap();
-  if (map.isInitialized()) {
-    const std::size_t voxNum = this->getVoxNum();
-    for (std::size_t slot = 0; slot < voxNum; ++slot) {
-      const std::size_t cellId = map[slot];
-      if (!_isCollideFirst[cellId]) continue;
-      cell.setId(cellId);
-      CELLDYNAMICS::Execute(flagarr[cellId], cell);
-    }
-  } else
-#endif
-  {
-    // apply first cell dynamics
-    for (std::size_t id : _collideFirst) {
+  const auto flagView = flbgeo::detail::makeArrayView(flagarr);
+  flbgeo::forEachOwnedCell<flbgeo::CellPhase::OwnedEdge>(
+    this->getBlock(), [cell, flagView](std::size_t id) mutable {
       cell.setId(id);
-      CELLDYNAMICS::Execute(flagarr[id], cell);
-    }
-  }
+      CELLDYNAMICS::Execute(flagView[id], cell);
+    });
 #ifdef _HIDDEN_PROFILE
   g_hiddenCommProfile.collideFirst += MPI_Wtime() - _t0;
 #endif
@@ -331,41 +340,63 @@ void BlockLattice<T, LatSet, TypePack>::unpackFullRecv(
 
 #endif
 
-// Second half: collide the remaining cells.  The overlap is still stale here --
-// exactly as in a normal communicate, where every cell is collided before the
-// halos are refreshed -- so the result does not depend on where the halo
-// refresh happens inside the step.  skipReceive leaves out the receive cells
-// the full exchange rewrites below.
+// Second half: Full/All collide owned interior cells; Partial collides every
+// remaining cell including ghost because it refreshes only a direction subset.
 template <typename T, typename LatSet, typename TypePack>
-template <typename CELLDYNAMICS, typename ArrayType>
+template <typename CELLDYNAMICS, flbcomm::CommMode Mode, typename ArrayType>
 void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommLast(
-  const ArrayType& flagarr, bool skipReceive) {
+  const ArrayType& flagarr, bool includeGhost) {
   Cell<T, LatSet, TypePack> cell(0, *this);
 #ifdef _HIDDEN_PROFILE
   const double _t0 = MPI_Wtime();
 #endif
+  const auto flagView = flbgeo::detail::makeArrayView(flagarr);
+  if constexpr (Mode == flbcomm::CommMode::Partial) {
 #ifdef _VOX_ENABLED
-  const VoxelMap& map = this->getBlock().getVoxelMap();
-  if (map.isInitialized()) {
-    // The plain path collides every active voxel.  _collideLastFull is built
-    // from the communicator at construction and can go stale when
-    // InitVoxelMap() re-prunes it, so voxel mode collides every active cell
-    // outside the inner ring; a full exchange overwrites receive cells just as
-    // in the plain path.
-    const std::size_t voxNum = this->getVoxNum();
-    for (std::size_t slot = 0; slot < voxNum; ++slot) {
-      const std::size_t cellId = map[slot];
-      if (_isCollideFirst[cellId]) continue;
-      cell.setId(cellId);
-      CELLDYNAMICS::Execute(flagarr[cellId], cell);
-    }
-  } else
+    const VoxelMap& map = this->getBlock().getVoxelMap();
+    if (map.isInitialized()) {
+      const std::size_t voxNum = this->getVoxNum();
+      for (std::size_t slot = 0; slot < voxNum; ++slot) {
+        if (map.isOwnedEdge(slot)) continue;
+        const std::size_t cellId = map[slot];
+        cell.setId(cellId);
+        CELLDYNAMICS::Execute(flagView[cellId], cell);
+      }
+    } else
 #endif
-  {
-    const std::vector<std::size_t>& cells = skipReceive ? _collideLastFull : _collideLast;
-    for (std::size_t id : cells) {
-      cell.setId(id);
-      CELLDYNAMICS::Execute(flagarr[id], cell);
+    {
+      for (std::size_t id : _collideLast) {
+        cell.setId(id);
+        CELLDYNAMICS::Execute(flagView[id], cell);
+      }
+    }
+  } else {
+    flbgeo::forEachOwnedCell<flbgeo::CellPhase::OwnedInterior>(
+      this->getBlock(), [cell, flagView](std::size_t id) mutable {
+        cell.setId(id);
+        CELLDYNAMICS::Execute(flagView[id], cell);
+      });
+    if (includeGhost) {
+#ifdef _VOX_ENABLED
+      const VoxelMap& map = this->getBlock().getVoxelMap();
+      if (map.isInitialized()) {
+        const std::size_t voxNum = this->getVoxNum();
+        for (std::size_t slot = 0; slot < voxNum; ++slot) {
+          if (map.isOwned(slot)) continue;
+          const std::size_t cellId = map[slot];
+          cell.setId(cellId);
+          CELLDYNAMICS::Execute(flagView[cellId], cell);
+        }
+      } else
+#endif
+      {
+        const auto& ghost = Mode == flbcomm::CommMode::Full ? _collideFullGhost
+                                                            : _collideAllGhost;
+        for (std::size_t id : ghost) {
+          cell.setId(id);
+          CELLDYNAMICS::Execute(flagView[id], cell);
+        }
+      }
     }
   }
 #ifdef _HIDDEN_PROFILE
@@ -376,26 +407,18 @@ void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommLast(
 template <typename T, typename LatSet, typename TypePack>
 template <typename CELLDYNAMICS, typename ArrayType>
 void BlockLattice<T, LatSet, TypePack>::ApplyCellDynamicsWithHiddenCommLocal(
-  const ArrayType& flagarr) {
-  Cell<T, LatSet, TypePack> cell(0, *this);
-#ifdef _VOX_ENABLED
-  const VoxelMap& map = this->getBlock().getVoxelMap();
-  if (map.isInitialized()) {
-    // Voxel mode keeps the plain active-cell set (see the Last comment).
-    const std::size_t voxNum = this->getVoxNum();
-    for (std::size_t slot = 0; slot < voxNum; ++slot) {
-      const std::size_t cellId = map[slot];
-      cell.setId(cellId);
-      CELLDYNAMICS::Execute(flagarr[cellId], cell);
-    }
+  const ArrayType& flagarr, bool includeGhost) {
+  if (includeGhost) {
+    this->template ApplyCellDynamics<CELLDYNAMICS>(flagarr);
     return;
   }
-#endif
-  for (std::size_t id = 0; id < this->getN(); ++id) {
-    if (_isReceiveFull[id]) continue;
-    cell.setId(id);
-    CELLDYNAMICS::Execute(flagarr[id], cell);
-  }
+  Cell<T, LatSet, TypePack> cell(0, *this);
+  const auto flagView = flbgeo::detail::makeArrayView(flagarr);
+  flbgeo::forEachOwnedCell<flbgeo::CellPhase::Owned>(
+    this->getBlock(), [cell, flagView](std::size_t id) mutable {
+      cell.setId(id);
+      CELLDYNAMICS::Execute(flagView[id], cell);
+    });
 }
 
 template <typename T, typename LatSet, typename TypePack>
@@ -413,13 +436,13 @@ template <typename T, typename LatSet, typename TypePack>
 template <typename CELLDYNAMICS, typename ArrayType, flbgeo::CellPhase Phase>
 void BlockLattice<T, LatSet, TypePack>::ApplyOwnedCellDynamics(const ArrayType& flagarr) {
   Cell<T, LatSet, TypePack> cell(0, *this);
-  // Capture the flag array by value: its data pointer then cannot alias the
-  // cell fields, so the optimizer hoists it out of the cell loop.  Capturing
-  // the reference made each cell reload that pointer (~20% in voxel blocks).
+  // Capture a shallow view: by-value capture deep-copies GenericArray, while
+  // a reference capture reloads its data pointer every cell (~20% voxel loss).
+  const auto flagView = flbgeo::detail::makeArrayView(flagarr);
   flbgeo::forEachOwnedCell<Phase, true>(
-    this->getBlock(), [cell, flagarr](std::size_t id) mutable {
+    this->getBlock(), [cell, flagView](std::size_t id) mutable {
       cell.setId(id);
-      CELLDYNAMICS::Execute(flagarr[id], cell);
+      CELLDYNAMICS::Execute(flagView[id], cell);
     });
 }
 
