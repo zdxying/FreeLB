@@ -23,6 +23,7 @@
 #pragma once
 
 #include "geometry/basic_geometry.h"
+#include "geometry/partition_types.h"
 #include "io/block_reader.h"
 
 // Communicator member
@@ -408,6 +409,27 @@ class BlockGeometryHelper2D : public BasicBlock<T, 2> {
   void Optimize(int ProcessNum, bool enforce = true);
   void Optimize(std::vector<BasicBlock<T, 2>>& Blocks, int ProcessNum,
                 bool enforce = true);
+
+  // Active-cell mask in base-block local index order.  2-D has no flag field
+  // in this helper, so every base cell is active.
+  std::vector<std::uint8_t> BuildActiveMask();
+
+  // Metrics of the current block table and rank assignment (after
+  // LoadBalancing).
+  flbgeo::PartitionMetrics MeasurePartition(int overlap = -1,
+                                            bool verbose = false);
+
+  // Rank-first recursive box partition over the active cells.  Replaces the
+  // block table and rank assignment; params.Ranks/Threads are independent of
+  // the MPI communicator so callers can plan any (rank, block-per-rank) pair.
+  flbgeo::PartitionPlan<T, 2> PlanPartition(flbgeo::PartitionParams params);
+
+  // PlanPartition() followed by ApplyPartitionPlan(); returns the plan metrics.
+  flbgeo::PartitionMetrics RankFirstDecomposition(
+      flbgeo::PartitionParams params, bool verbose = false);
+
+  // Install a plan's blocks and rank assignment into this helper.
+  void ApplyPartitionPlan(const flbgeo::PartitionPlan<T, 2>& plan);
 
   // greedy (default) or RCB spatial assignment of existing blocks to processes
   void LoadBalancing(int ProcessNum = mpi().getSize(), bool rcb = false);

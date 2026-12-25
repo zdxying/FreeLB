@@ -88,6 +88,10 @@ Domain 128^3, 50 timed steps, best of 2, boundaries inside the collision.
 
 `RCBOptimization(ProcNum)` splits at the median along the longest axis and needs a power of two;
 the flag field must be initialised first and `LoadBalancing(n)` still runs afterwards.
+`BlockGeometryHelper3D::RankFirstDecomposition` is the active-cell-aware candidate
+(`tests/block/partition_planner`): its surrogate cost matches RCB on the uniform domain and
+avoids greedy's active-work imbalance on an asymmetric mask. Its MLUPS curves are not measured
+yet; a `benchmarks/scaling` run replaces this note with a table.
 
 ### 2.1 The same-rank halo tax, with no MPI at all
 

@@ -99,7 +99,8 @@ identity (grid, origin, per-cell entity, patches, digest) and validates it on re
 and task definitions are re-created by the example's setup, so a restart assumes the same
 parameters and block set. The rank count may differ when the block set does not depend on it:
 blocks are matched by global `blockid`; use `GeoHelper.CreateBlocks(bx, by[, bz])` +
-`LoadBalancing(np)` rather than `AdaptiveOptimization(mpi().getSize())`.
+`LoadBalancing(np)` rather than `AdaptiveOptimization(mpi().getSize())` or a planner call with
+a rank-dependent `Ranks` value.
 
 Checkpoints are atomic: `latest` marks the newest complete step, and old `step_<s>` directories
 are not deleted automatically. A resumed run reproduces an uninterrupted one bit-exactly

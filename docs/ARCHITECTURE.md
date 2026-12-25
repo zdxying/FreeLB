@@ -1,6 +1,6 @@
 # FreeLB architecture and module map
 
-Status: current (factual; no implementation phase) | Updated: 2026-12-23 | Target: let a change find its place before any code is written
+Status: current (factual; no implementation phase) | Updated: 2026-12-25 | Target: let a change find its place before any code is written
 
 > This file records the present: where things are, which way dependencies point, how data is
 > organised. It records no open work; a defect or todo belongs to the topic that owns it.
@@ -109,12 +109,14 @@ clear `_dirPlans`/`_fullPlans`/`_allPlans`/`_averPlans`/`_intpPlans`. **Any path
 blocks or fields must invalidate the plans** for every depth; a plan built against an older
 geometry is rejected when used (see Plan stamps).
 
-The basic-block pointer table is the same kind of derived state: `LoadBalancing` builds it at the
-call site, so every block replacement must be followed by it before `BlockGeometry3D` is
-constructed. `LoadBalancing(np)` is greedy by cell count; `LoadBalancing(np, true)` assigns
-existing blocks by RCB spatial bisection. A rebuild never assumes old blocks are local or in
-the new order: old fields are read in the old full-block frame (base plus overlap) and remote
-old blocks are gathered before the swap.
+The basic-block pointer table and rank assignment are the same kind of derived state: every block
+replacement must be followed by a call that rebuilds both (`LoadBalancing`, or
+`RankFirstDecomposition`/`ApplyPartitionPlan`) before `BlockGeometry3D` is constructed.
+`LoadBalancing(np)` is greedy by cell count; `LoadBalancing(np, true)` assigns existing blocks by
+RCB spatial bisection; `RankFirstDecomposition` replaces the table with rank-first active-cell
+boxes and installs the rank assignment and pointer table together. A rebuild never assumes old
+blocks are local or in the new order: old fields are read in the old full-block frame (base plus
+overlap) and remote old blocks are gathered before the swap.
 
 **Voxel geometry** is an input to the flag field, sized by the domain rather than by the block
 decomposition:
@@ -134,11 +136,16 @@ writes, checkpoints, and ghosts an exchange does not refresh.
 
 For the decomposition the record can also fill a `GeometryFlagField` directly
 (`GeometryFlagField::Init(VoxelGeometry)`), which is the input
-`BlockGeometryHelper3D::FillAwareDecomposition` counts; `writeVoxelFlags` remains the field-layer
-path. The split is a helper method, not a storage policy: it accepts a cut only when the whole
-split subtree lowers the dense footprint (base box plus overlap halo), so the block table is
-derived from the geometry and is the same for every rank count. `GetBlockLayout()` records it in memory and `ValidateActiveCoverage()` enforces one
-owner per active cell.
+`BlockGeometryHelper3D::FillAwareDecomposition` and the active-cell mask
+(`BlockGeometryHelper3D::BuildActiveMask`) count; `writeVoxelFlags` remains the field-layer path.
+The split is a helper method, not a storage policy: `FillAwareDecomposition` accepts a cut only
+when the whole split subtree lowers the dense footprint (base box plus overlap halo), so its
+block table is derived from the geometry and is the same for every rank count. The rank-first
+planner (`PlanPartition`/`RankFirstDecomposition`) instead cuts active-cell boxes recursively
+across `PartitionParams::Ranks` and then per-rank blocks (`Threads`), using an active-cell prefix
+sum and a balance/cut/overlap cost; its block table depends on the rank count. `MeasurePartition`
+reports the same active, overlap, cut and cost metrics for old and new block tables, and
+`ValidateActiveCoverage()` enforces one owner per active cell.
 
 **POP storage and policy**: `POP<T,q>` wraps `FREELB_POP_ARRAY<PopStorage<T>>`, where
 `PopStorage` is `__half` under FP16. The policies are `DirectPop` (recompute the address from
@@ -223,7 +230,7 @@ Paths are relative to `src/`.
 | block manager, field manager, comm plan | `data_struct/block_lattice.h`, `data_struct/field_struct.h`, `parallel/comm_plan.h` |
 | owned-cell traversal, voxel ownership map | `data_struct/owned_cells.h`, `data_struct/voxel_map.h` |
 | field aliases (`RHO`/`VELOCITY`/`FLAG`/`POP`...) | `utils/alias.h` |
-| blocks, AABB, shapes, decomposition (`RCB`, `FillAwareDecomposition`), active mask (`InitVoxelMap`) | `geometry/block_geometry2d.h`, `geometry/block_geometry3d.h` (impl fragments `block_geometry{2,3}d_{comm,decomp,helper}.hh`), `geometry/basic_shape2d.h`, `geometry/basic_shape3d.h` |
+| blocks, AABB, shapes, decomposition (`RCB`, `FillAwareDecomposition`, `RankFirstDecomposition`), partition types/planner, active mask (`InitVoxelMap`) | `geometry/block_geometry2d.h`, `geometry/block_geometry3d.h` (impl fragments `block_geometry{2,3}d_{comm,decomp,helper}.hh`), `geometry/partition_types.h`, `geometry/partition_planner.hh`, `geometry/basic_shape2d.h`, `geometry/basic_shape3d.h` |
 | voxel geometry record (role/entity/material, patches, band) -> flag mask | `geometry/voxel_geometry.h`, `geometry/voxel_geometry.hh` |
 | STL/primitive -> `VoxelGeometry` | `io/voxel_geometry_builder.h`, `io/voxel_geometry_builder.hh` |
 | `.flbgeo` geometry file and its build recipe | `io/geometry_file.h`, `io/geometry_file.hh` |
@@ -249,8 +256,9 @@ Outside `src/`:
 | `tools/casegen/` | `.case` -> case scaffold, incl. `[geometry]`/`[geometry.source.*]`/`[geometry.patch.*]` |
 
 The geometry path is pinned by `tests/io/geometry_file`, `feature/voxel_geometry`,
-`feature/casegen_geo_box3d`, `feature/casegen_geo_patch3d`, and `block/compact_mpi`; the Python
-generator has no C++ target and is run by `make test-casegen`.
+`feature/casegen_geo_box3d`, `feature/casegen_geo_patch3d`, `block/compact_mpi`, and
+`block/partition_planner`; the Python generator has no C++ target and is run by
+`make test-casegen`.
 
 ## 4. Assembly shape
 

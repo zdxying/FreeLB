@@ -1,6 +1,6 @@
 # Checkpoint/restart: decision record
 
-Status: P1–P3 landed; GPU multi-block verified; P4 (CA / runtime AMR) deferred | Updated: 2026-12-16 | Target: record the restart guarantees and the deferred scope
+Status: P1–P3 landed; GPU multi-block verified; P4 (CA / runtime AMR) deferred | Updated: 2026-12-25 | Target: record the restart guarantees and the deferred scope
 
 > Exit condition: a change to one of the guarantees below, or P4 landing. Until then this file is
 > the reference for checkpoint semantics.
@@ -14,6 +14,8 @@ Status: P1–P3 landed; GPU multi-block verified; P4 (CA / runtime AMR) deferred
   so a different rank count or block-to-process assignment works when the block set does not
   depend on the rank count. `AdaptiveOptimization(mpi().getSize())` re-splits by rank count and is
   rejected on a change; use `GeoHelper.CreateBlocks(bx, by[, bz])` + `LoadBalancing(np)`.
+  `RankFirstDecomposition` is also rank-dependent (`PartitionParams::Ranks`), so it is only valid
+  when the restart keeps the same block table and rank count.
 - **Geometry identity (format v2).** A snapshot optionally stores grid, origin, voxel size,
   per-cell entity, boundary patches and a digest. `readWithGeometry` verifies the digest and grid;
   a mismatch is a hard error. A snapshot carrying an identity cannot be resumed through the

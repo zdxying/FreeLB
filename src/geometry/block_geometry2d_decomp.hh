@@ -29,6 +29,7 @@
 #include "data_struct/field.h"
 #include "geometry/intp_stencil.h"
 #include "geometry/aver_stencil.h"
+#include "geometry/partition_planner.hh"
 
 template <typename T>
 void BlockGeometryHelper2D<T>::AdaptiveOptimization(int OptProcNum, int MaxProcNum,
@@ -150,4 +151,86 @@ void BlockGeometryHelper2D<T>::Optimize(std::vector<BasicBlock<T, 2>> &Blocks,
     Blocks[i].setBlockId(i);
   }
   InvalidateBlockIndexPtrs();
+}
+
+// --- partition planner integration ---
+
+template <typename T>
+std::vector<std::uint8_t> BlockGeometryHelper2D<T>::BuildActiveMask() {
+  std::vector<std::uint8_t> active(static_cast<std::size_t>(_BaseBlock.getN()), 1);
+  return active;
+}
+
+template <typename T>
+flbgeo::PartitionMetrics BlockGeometryHelper2D<T>::MeasurePartition(
+    int overlap, bool verbose) {
+  const std::vector<std::uint8_t> active = BuildActiveMask();
+  const int ov = overlap < 0 ? _Overlap : overlap;
+  flbgeo::PartitionMetrics metrics = flbgeo::MeasurePartitionLayout(
+      _BaseBlock, active, getAllBasicBlocks(), getAllBlockIndices(), ov);
+  if (verbose) {
+    IF_MPI_RANK(0) { flbgeo::PrintPartitionMetrics(metrics, "MeasurePartition"); }
+  }
+  return metrics;
+}
+
+template <typename T>
+flbgeo::PartitionPlan<T, 2> BlockGeometryHelper2D<T>::PlanPartition(
+    flbgeo::PartitionParams params) {
+  if (params.Ranks < 1) params.Ranks = mpi().getSize();
+  if (params.Threads < 1) params.Threads = 1;
+  if (params.Overlap < 0) params.Overlap = _Overlap;
+  const bool verbose = params.Verbose;
+  params.Verbose = false;
+  const std::vector<std::uint8_t> active = BuildActiveMask();
+  flbgeo::PartitionPlan<T, 2> plan =
+      flbgeo::PlanPartition<T, 2>(_BaseBlock, active, params);
+  if (verbose) {
+    IF_MPI_RANK(0) {
+      flbgeo::PrintPartitionMetrics(plan.Metrics, "PartitionPlanner");
+    }
+  }
+  return plan;
+}
+
+template <typename T>
+void BlockGeometryHelper2D<T>::ApplyPartitionPlan(
+    const flbgeo::PartitionPlan<T, 2>& plan) {
+  std::vector<BasicBlock<T, 2>>& blocks = getAllBasicBlocks();
+  blocks = plan.Blocks;
+  for (std::size_t i = 0; i < blocks.size(); ++i) {
+    blocks[i].setBlockId(static_cast<int>(i));
+  }
+  // Planner blocks are level 0; do not keep a stale refined level for
+  // BlockGeometry construction.
+  _MaxLevel = 0;
+  std::vector<std::vector<int>>& oldIndices = getAllOldBlockIndices();
+  oldIndices.clear();
+  _IndexExchanged = !_IndexExchanged;
+  std::vector<std::vector<int>>& indices = getAllBlockIndices();
+  indices = plan.RankBlocks;
+  InvalidateBlockIndexPtrs();
+  std::vector<std::vector<BasicBlock<T, 2>*>>& ptrs = getAllBlockIndexPtrs();
+  ptrs.resize(indices.size());
+  for (std::size_t r = 0; r < indices.size(); ++r) {
+    ptrs[r].clear();
+    for (int id : indices[r]) {
+      if (id >= 0 && id < static_cast<int>(blocks.size())) {
+        ptrs[r].push_back(&blocks[static_cast<std::size_t>(id)]);
+      }
+    }
+  }
+}
+
+template <typename T>
+flbgeo::PartitionMetrics BlockGeometryHelper2D<T>::RankFirstDecomposition(
+    flbgeo::PartitionParams params, bool verbose) {
+  flbgeo::PartitionPlan<T, 2> plan = PlanPartition(params);
+  ApplyPartitionPlan(plan);
+  if (verbose) {
+    IF_MPI_RANK(0) {
+      flbgeo::PrintPartitionMetrics(plan.Metrics, "RankFirstDecomposition");
+    }
+  }
+  return plan.Metrics;
 }

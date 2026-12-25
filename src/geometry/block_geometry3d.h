@@ -23,6 +23,7 @@
 #pragma once
 
 #include "geometry/basic_geometry.h"
+#include "geometry/partition_types.h"
 // GenericFieldBase / GenericArray flag fields are held by value below
 #include "data_struct/field.h"
 // Communicator member
@@ -295,6 +296,7 @@ class GeometryFlagField {
 
   public:
   std::uint8_t _VoidFlag = std::uint8_t{1};
+  bool isInitialized() const { return _FlagField != nullptr; }
   GeometryFlagField() = default;
   GeometryFlagField(const StlReader<T>& reader, int ext = 1, 
     std::uint8_t stlflag = std::uint8_t{2}, 
@@ -705,6 +707,26 @@ class BlockGeometryHelper3D : public BasicBlock<T, 3> {
   // call LoadBalancing() afterwards like the other decomposition steps.
   void FillAwareDecomposition(int MaxBlocks, T TargetOwnedFill = T(0),
                               bool verbose = false);
+
+  // Active-cell mask in base-block local index order (non-void cells).
+  std::vector<std::uint8_t> BuildActiveMask(std::uint8_t voidflag = std::uint8_t{1});
+
+  // Metrics of the current block table and rank assignment (after
+  // LoadBalancing), using active cells from the flag field when initialized.
+  flbgeo::PartitionMetrics MeasurePartition(int overlap = -1,
+                                            bool verbose = false);
+
+  // Rank-first recursive box partition over the active cells.  Replaces the
+  // block table and rank assignment; params.Ranks/Threads are independent of
+  // the MPI communicator so callers can plan any (rank, block-per-rank) pair.
+  flbgeo::PartitionPlan<T, 3> PlanPartition(flbgeo::PartitionParams params);
+
+  // PlanPartition() followed by ApplyPartitionPlan(); returns the plan metrics.
+  flbgeo::PartitionMetrics RankFirstDecomposition(
+      flbgeo::PartitionParams params, bool verbose = false);
+
+  // Install a plan's blocks and rank assignment into this helper.
+  void ApplyPartitionPlan(const flbgeo::PartitionPlan<T, 3>& plan);
 
   // Stable description of the current basic blocks, sorted by block id.
   std::vector<BlockLayoutEntry> GetBlockLayout() const;

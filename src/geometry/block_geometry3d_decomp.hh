@@ -33,6 +33,7 @@
 #include "geometry/intp_stencil.h"
 #include "geometry/aver_stencil.h"
 #include "geometry/voxel_geometry.h"
+#include "geometry/partition_planner.hh"
 
 template <typename T>
 void BlockGeometryHelper3D<T>::AdaptiveOptimization(int OptProcNum, int MaxProcNum,
@@ -1585,4 +1586,110 @@ void BlockGeometryHelper3D<T>::ValidateActiveCoverage(std::uint8_t voidflag,
     std::cout << "[ValidateActiveCoverage]: " << blocks.size() << " blocks own "
               << activeTotal << " active cells exactly once" << std::endl;
   }
+}
+
+// --- partition planner integration ---
+
+template <typename T>
+std::vector<std::uint8_t> BlockGeometryHelper3D<T>::BuildActiveMask(
+    std::uint8_t voidflag) {
+  std::vector<std::uint8_t> active(static_cast<std::size_t>(_BaseBlock.getN()), 0);
+  if (!_FlagField.isInitialized()) {
+    std::fill(active.begin(), active.end(), std::uint8_t{1});
+    return active;
+  }
+  const int nx = _BaseBlock.getNx();
+  const int ny = _BaseBlock.getNy();
+  const int nz = _BaseBlock.getNz();
+  for (int z = 0; z < nz; ++z) {
+    for (int y = 0; y < ny; ++y) {
+      for (int x = 0; x < nx; ++x) {
+        const Vector<int, 3> loc{x, y, z};
+        const std::size_t id = _BaseBlock.getIndex(loc);
+        active[id] =
+            (_FlagField[_BaseBlock.getVoxel(loc)] != voidflag) ? 1 : 0;
+      }
+    }
+  }
+  return active;
+}
+
+template <typename T>
+flbgeo::PartitionMetrics BlockGeometryHelper3D<T>::MeasurePartition(
+    int overlap, bool verbose) {
+  const std::uint8_t voidflag =
+      _FlagField.isInitialized() ? _FlagField._VoidFlag : std::uint8_t{1};
+  const std::vector<std::uint8_t> active = BuildActiveMask(voidflag);
+  const int ov = overlap < 0 ? _Overlap : overlap;
+  flbgeo::PartitionMetrics metrics = flbgeo::MeasurePartitionLayout(
+      _BaseBlock, active, getAllBasicBlocks(), getAllBlockIndices(), ov);
+  if (verbose) {
+    IF_MPI_RANK(0) { flbgeo::PrintPartitionMetrics(metrics, "MeasurePartition"); }
+  }
+  return metrics;
+}
+
+template <typename T>
+flbgeo::PartitionPlan<T, 3> BlockGeometryHelper3D<T>::PlanPartition(
+    flbgeo::PartitionParams params) {
+  if (params.Ranks < 1) params.Ranks = mpi().getSize();
+  if (params.Threads < 1) params.Threads = 1;
+  if (params.Overlap < 0) params.Overlap = _Overlap;
+  const bool verbose = params.Verbose;
+  params.Verbose = false;
+  const std::uint8_t voidflag =
+      _FlagField.isInitialized() ? _FlagField._VoidFlag : std::uint8_t{1};
+  const std::vector<std::uint8_t> active = BuildActiveMask(voidflag);
+  flbgeo::PartitionPlan<T, 3> plan =
+      flbgeo::PlanPartition<T, 3>(_BaseBlock, active, params);
+  if (verbose) {
+    IF_MPI_RANK(0) {
+      flbgeo::PrintPartitionMetrics(plan.Metrics, "PartitionPlanner");
+    }
+  }
+  return plan;
+}
+
+template <typename T>
+void BlockGeometryHelper3D<T>::ApplyPartitionPlan(
+    const flbgeo::PartitionPlan<T, 3>& plan) {
+  std::vector<BasicBlock<T, 3>>& blocks = getAllBasicBlocks();
+  blocks = plan.Blocks;
+  for (std::size_t i = 0; i < blocks.size(); ++i) {
+    blocks[i].setBlockId(static_cast<int>(i));
+  }
+  // Planner blocks are level 0; do not keep a stale refined level for
+  // BlockGeometry construction.
+  _MaxLevel = 0;
+  // Swap the active index table the same way LoadBalancing() does so that
+  // getAllBlockIndices()/getAllBlockIndexPtrs() expose the new assignment.
+  std::vector<std::vector<int>>& oldIndices = getAllOldBlockIndices();
+  oldIndices.clear();
+  _IndexExchanged = !_IndexExchanged;
+  std::vector<std::vector<int>>& indices = getAllBlockIndices();
+  indices = plan.RankBlocks;
+  InvalidateBlockIndexPtrs();
+  std::vector<std::vector<BasicBlock<T, 3>*>>& ptrs = getAllBlockIndexPtrs();
+  ptrs.resize(indices.size());
+  for (std::size_t r = 0; r < indices.size(); ++r) {
+    ptrs[r].clear();
+    for (int id : indices[r]) {
+      if (id >= 0 && id < static_cast<int>(blocks.size())) {
+        ptrs[r].push_back(&blocks[static_cast<std::size_t>(id)]);
+      }
+    }
+  }
+}
+
+template <typename T>
+flbgeo::PartitionMetrics BlockGeometryHelper3D<T>::RankFirstDecomposition(
+    flbgeo::PartitionParams params, bool verbose) {
+  flbgeo::PartitionPlan<T, 3> plan = PlanPartition(params);
+  ApplyPartitionPlan(plan);
+  if (verbose) {
+    IF_MPI_RANK(0) {
+      flbgeo::PrintPartitionMetrics(plan.Metrics, "RankFirstDecomposition");
+    }
+  }
+  return plan.Metrics;
 }
