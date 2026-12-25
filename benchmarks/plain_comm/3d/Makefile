@@ -5,6 +5,7 @@ FLAGS += -O2
 FLAGS += -DFLOAT_TYPE=double
 FLAGS += -DThread_Num=1
 FLAGS += -DMPI_ENABLED
+FLAGS += $(EXTRA_FLAGS)
 CXXC := mpic++
 
 include $(ROOT)/make.mk

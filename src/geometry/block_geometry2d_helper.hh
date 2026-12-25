@@ -225,42 +225,46 @@ void BlockGeometryHelper2D<T>::forEachBlockCell(const Func& func) {
 }
 
 template <typename T>
-void BlockGeometryHelper2D<T>::LoadBalancing(int ProcessNum) {
+void BlockGeometryHelper2D<T>::LoadBalancing(int ProcessNum, bool rcb) {
   std::vector<std::vector<int>> &BlockIndex = getAllOldBlockIndices();
   BlockIndex.clear();
   std::vector<std::vector<BasicBlock<T, 2> *>> &BlockIndexPtr = getAllOldBlockIndexPtrs();
   BlockIndexPtr.clear();
   _IndexExchanged = !_IndexExchanged;
 #ifdef MPI_ENABLED
-  BlockIndex.resize(ProcessNum);
-  // map block's cell num to block id
-  std::vector<std::pair<std::size_t, int>> BlockId_CellNum;
-  for (BasicBlock<T, 2> &block : getAllBasicBlocks()) {
-    BlockId_CellNum.emplace_back(std::make_pair(block.getN(), block.getBlockId()));
-  }
-  // sort blocks by number of cells in descending order
-  std::sort(BlockId_CellNum.begin(), BlockId_CellNum.end(),
-            [](const std::pair<std::size_t, int> &a,
-               const std::pair<std::size_t, int> &b) { return a.first > b.first; });
-  // divide blocks into ProcessNum parts, each part has number of cells as close as
-  // possible: a greedy algorithm
-  for (std::pair<std::size_t, int> &pair : BlockId_CellNum) {
-    int blockid = pair.second;
-    // in std::vector<std::vector<int>> BlockIndex, find the part with smallest sum
-    std::size_t minsum = std::numeric_limits<std::size_t>::max();
-    int minidx = 0;
-    for (int i = 0; i < ProcessNum; ++i) {
-      std::size_t sum = 0;
-      for (int id : BlockIndex[i]) {
-        sum += getAllBasicBlock(static_cast<std::size_t>(id)).getN();
-      }
-      if (sum < minsum) {
-        minsum = sum;
-        minidx = i;
-      }
+  if (rcb) {
+    flbgeo::rcbAssignBlocks(getAllBasicBlocks(), ProcessNum, BlockIndex);
+  } else {
+    BlockIndex.resize(ProcessNum);
+    // map block's cell num to block id
+    std::vector<std::pair<std::size_t, int>> BlockId_CellNum;
+    for (BasicBlock<T, 2> &block : getAllBasicBlocks()) {
+      BlockId_CellNum.emplace_back(std::make_pair(block.getN(), block.getBlockId()));
     }
-    // add blockid to vector with minidx
-    BlockIndex[minidx].push_back(blockid);
+    // sort blocks by number of cells in descending order
+    std::sort(BlockId_CellNum.begin(), BlockId_CellNum.end(),
+              [](const std::pair<std::size_t, int> &a,
+                 const std::pair<std::size_t, int> &b) { return a.first > b.first; });
+    // divide blocks into ProcessNum parts, each part has number of cells as close as
+    // possible: a greedy algorithm
+    for (std::pair<std::size_t, int> &pair : BlockId_CellNum) {
+      int blockid = pair.second;
+      // in std::vector<std::vector<int>> BlockIndex, find the part with smallest sum
+      std::size_t minsum = std::numeric_limits<std::size_t>::max();
+      int minidx = 0;
+      for (int i = 0; i < ProcessNum; ++i) {
+        std::size_t sum = 0;
+        for (int id : BlockIndex[i]) {
+          sum += getAllBasicBlock(static_cast<std::size_t>(id)).getN();
+        }
+        if (sum < minsum) {
+          minsum = sum;
+          minidx = i;
+        }
+      }
+      // add blockid to vector with minidx
+      BlockIndex[minidx].push_back(blockid);
+    }
   }
 #else
   BlockIndex.resize(1);

@@ -724,12 +724,12 @@ void BlockFieldManager<FieldType, FloatType, Dim>::postFieldPlan(
 template <typename FieldType, typename FloatType, unsigned int Dim>
 void BlockFieldManager<FieldType, FloatType, Dim>::finishFieldPlan(
   flbcomm::CommPlan<buffer_type>& plan, bool all) {
-  flbcomm::waitSends(plan);
   flbcomm::finishRecvs(
     plan,
     [&](const flbcomm::CommRef& r, const buffer_type& buffer, std::size_t offset) {
       _Fields[r.Block].unpackRecv(r.Comm, buffer, offset, all);
     });
+  flbcomm::waitSends(plan);
 }
 
 template <typename FieldType, typename FloatType, unsigned int Dim>

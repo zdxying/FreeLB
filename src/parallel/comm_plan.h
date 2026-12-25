@@ -164,7 +164,10 @@ template <typename buffer_type>
 struct CommGroup {
   int TargetRank{};
   int Tag{};  // smallest tag in the group; both sides pick the same one
+  // Wire order: offsets are assigned in this order.
   std::vector<CommRef> Refs;
+  // Local-block processing order into Refs; empty means Refs is already sorted.
+  std::vector<std::size_t> LocalOrder;
   buffer_type Buffer;  // owned here so it outlives the non-blocking call
 };
 
@@ -277,6 +280,19 @@ void buildGroups(std::vector<CommRef>& refs,
       group.Refs.push_back(refs[k]);
     }
     group.Buffer.resize(offset);
+    if (group.Refs.size() > 1) {
+      group.LocalOrder.resize(group.Refs.size());
+      for (std::size_t r = 0; r < group.LocalOrder.size(); ++r)
+        group.LocalOrder[r] = r;
+      std::sort(group.LocalOrder.begin(), group.LocalOrder.end(),
+                [&](std::size_t a, std::size_t b) {
+                  const CommRef& ra = group.Refs[a];
+                  const CommRef& rb = group.Refs[b];
+                  if (ra.Block != rb.Block) return ra.Block < rb.Block;
+                  if (ra.Comm != rb.Comm) return ra.Comm < rb.Comm;
+                  return ra.Offset < rb.Offset;
+                });
+    }
     groups.push_back(std::move(group));
     i = j;
   }

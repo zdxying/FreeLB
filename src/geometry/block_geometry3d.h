@@ -719,8 +719,8 @@ class BlockGeometryHelper3D : public BasicBlock<T, 3> {
 	// this function is valid only if GeoHelper is constructed from stlreader
   void Init(int blockcelllen);
 	
-	// greedy algorithm to balance the load of each process
-  void LoadBalancing(int ProcessNum = mpi().getSize());
+	// greedy (default) or RCB spatial assignment of existing blocks to processes
+  void LoadBalancing(int ProcessNum = mpi().getSize(), bool rcb = false);
 
 #ifdef MPI_ENABLED
   // call this after LoadBalancing()

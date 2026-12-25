@@ -111,9 +111,10 @@ geometry is rejected when used (see Plan stamps).
 
 The basic-block pointer table is the same kind of derived state: `LoadBalancing` builds it at the
 call site, so every block replacement must be followed by it before `BlockGeometry3D` is
-constructed. A rebuild never assumes old blocks are local or in the new order: old fields are
-read in the old full-block frame (base plus overlap) and remote old blocks are gathered before
-the swap.
+constructed. `LoadBalancing(np)` is greedy by cell count; `LoadBalancing(np, true)` assigns
+existing blocks by RCB spatial bisection. A rebuild never assumes old blocks are local or in
+the new order: old fields are read in the old full-block frame (base plus overlap) and remote
+old blocks are gathered before the swap.
 
 **Voxel geometry** is an input to the flag field, sized by the domain rather than by the block
 decomposition:
@@ -177,10 +178,12 @@ conflicts.
 
 **One message per peer, receives first.** A plan merges every link to one peer rank into one
 message, so the message count is `O(peer rank)`, not `O(block x neighbour)`. Receives are posted
-before packing and sending, and pack/unpack run per group under OpenMP with every MPI call
-outside the parallel region. The hidden step shares its local ghost refresh and level filter
-across MPI and non-MPI: with MPI, phase 1 collides the owned edge before packing and phase 2 the
-owned interior; refined blocks add ghost cells a same-level exchange does not refresh, and
+before packing and sending, and pack/unpack run per group under OpenMP when `Thread_Num > 1`
+and the plan has enough groups and elements; small plans stay serial and unpack on arrival.
+Every MPI call stays outside the parallel region. The hidden step shares its local ghost
+refresh and level filter across MPI and non-MPI: with MPI, phase 1 collides the owned edge
+before packing and phase 2 the owned interior; refined blocks add ghost cells a same-level
+exchange does not refresh, and
 `Partial` keeps the full remaining set including ghosts. Without MPI, single-level blocks collide
 owned cells in one pass and refined blocks the full set. The local copy and receive unpack refresh
 the ghost while sends complete; `Full` overwrites receive ghosts before the next `Stream`.

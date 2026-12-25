@@ -409,7 +409,8 @@ class BlockGeometryHelper2D : public BasicBlock<T, 2> {
   void Optimize(std::vector<BasicBlock<T, 2>>& Blocks, int ProcessNum,
                 bool enforce = true);
 
-  void LoadBalancing(int ProcessNum = mpi().getSize());
+  // greedy (default) or RCB spatial assignment of existing blocks to processes
+  void LoadBalancing(int ProcessNum = mpi().getSize(), bool rcb = false);
 
 #ifdef MPI_ENABLED
   // call this after LoadBalancing()

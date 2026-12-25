@@ -106,15 +106,14 @@ reproduce. The 128-rank per-rank throughput (4.982) agrees with the N=512 strong
 - Only 1/2/4 nodes are representable at this domain; 3/5/6/7 nodes are blocked by the
   power-of-two RCB requirement and the 512/96 split. 8 nodes is representable if the CPU quota is
   raised.
-- `weak_j128539398_raw.csv` keeps the original output, but its `weak_efficiency` column is the
-  aggregate speedup; use `weak_j128539398_corrected.csv`. The driver formula is fixed in
-  `benchmarks/scaling/slurm/run_weak.sbatch`.
+- The weak CSV uses the corrected driver formula in `benchmarks/scaling/slurm/run_weak.sbatch`;
+  the original job stdout remains under `logs/` for audit.
 - No MPI+OpenMP measurements.
 
 ## Files and reproduce
 
 CSVs: `strong_N256_j128381930_{rcb,blocks}.csv`,
-`strong_N512_j128463906_{rcb,blocks}.csv`, `weak_j128539398_{raw,corrected}.csv`; `logs/` holds
+`strong_N512_j128463906_{rcb,blocks}.csv`, `weak_j128539398_corrected.csv`; `logs/` holds
 the job stdout. Drivers: `benchmarks/scaling/scaling.sh` (`BASE_RANKS` overrides the 100% point),
 `benchmarks/scaling/slurm/{env.sh,run_multinode.sbatch,run_weak.sbatch,run_scaling.sbatch,run_portal.sh}`.
 

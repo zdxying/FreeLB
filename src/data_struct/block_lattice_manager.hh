@@ -1005,8 +1005,8 @@ void BlockLatticeManager<T, LatSet, TypePack>::normalCommunicateOverlapped(
     }
   }
 #ifdef MPI_ENABLED
-  flbcomm::waitSends(plan);
   finishPlanExchange(plan, Mode);
+  flbcomm::waitSends(plan);
 #endif
 }
 

@@ -409,6 +409,91 @@ class BasicBlock : public AABB<T, D> {
   void getRefinedCellIdx(std::size_t idx, std::vector<std::size_t>& refinedIdx) const;
 };
 
+namespace flbgeo {
+
+// Recursive coordinate bisection of existing blocks: split along the longest
+// center-coordinate extent at the cell-count median and recurse with half the
+// ranks per side.  Blocks keep their ids; the spatial grouping balances the cut
+// surface across ranks.
+template <typename T, unsigned int D>
+void rcbAssignBlocks(const std::vector<BasicBlock<T, D>>& blocks, int processNum,
+                     std::vector<std::vector<int>>& blockIndex) {
+  blockIndex.clear();
+  if (processNum <= 0 || blocks.empty()) return;
+  blockIndex.resize(static_cast<std::size_t>(processNum));
+  std::vector<int> ids;
+  ids.reserve(blocks.size());
+  for (const BasicBlock<T, D>& block : blocks) ids.push_back(block.getBlockId());
+
+  auto weightOf = [&](int id) {
+    return blocks[static_cast<std::size_t>(id)].getN();
+  };
+  auto centerOf = [&](int id) -> Vector<T, D> {
+    return blocks[static_cast<std::size_t>(id)].getCenter();
+  };
+
+  auto assign = [&](auto&& self, std::vector<int>& subset, int r0, int r1) -> void {
+    if (subset.empty() || r0 >= r1) return;
+    const int ranks = r1 - r0;
+    if (ranks == 1 || subset.size() == 1) {
+      for (int id : subset) blockIndex[static_cast<std::size_t>(r0)].push_back(id);
+      return;
+    }
+    std::size_t total = 0;
+    Vector<T, D> lo = centerOf(subset[0]);
+    Vector<T, D> hi = lo;
+    for (int id : subset) {
+      total += weightOf(id);
+      const Vector<T, D> c = centerOf(id);
+      for (unsigned int d = 0; d < D; ++d) {
+        if (c[d] < lo[d]) lo[d] = c[d];
+        if (c[d] > hi[d]) hi[d] = c[d];
+      }
+    }
+    int axis = 0;
+    T extent = hi[0] - lo[0];
+    for (unsigned int d = 1; d < D; ++d) {
+      const T e = hi[d] - lo[d];
+      if (e > extent) {
+        extent = e;
+        axis = d;
+      }
+    }
+    std::sort(subset.begin(), subset.end(), [&](int a, int b) {
+      const Vector<T, D> ca = centerOf(a);
+      const Vector<T, D> cb = centerOf(b);
+      if (ca[axis] != cb[axis]) return ca[axis] < cb[axis];
+      for (unsigned int d = 0; d < D; ++d) {
+        if (d == static_cast<unsigned int>(axis)) continue;
+        if (ca[d] != cb[d]) return ca[d] < cb[d];
+      }
+      return a < b;
+    });
+    const int leftRanks = ranks / 2;
+    const int rightRanks = ranks - leftRanks;
+    std::size_t prefix = 0;
+    std::size_t split = 1;
+    double bestDiff = std::numeric_limits<double>::max();
+    for (std::size_t i = 1; i < subset.size(); ++i) {
+      prefix += weightOf(subset[i - 1]);
+      const double lhs = static_cast<double>(prefix) * rightRanks;
+      const double rhs = static_cast<double>(total - prefix) * leftRanks;
+      const double diff = lhs > rhs ? lhs - rhs : rhs - lhs;
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        split = i;
+      }
+    }
+    std::vector<int> left(subset.begin(), subset.begin() + static_cast<std::ptrdiff_t>(split));
+    std::vector<int> right(subset.begin() + static_cast<std::ptrdiff_t>(split), subset.end());
+    self(self, left, r0, r0 + leftRanks);
+    self(self, right, r0 + leftRanks, r1);
+  };
+  assign(assign, ids, 0, processNum);
+}
+
+}  // namespace flbgeo
+
 
 
 #include "geometry/block_divide.h"

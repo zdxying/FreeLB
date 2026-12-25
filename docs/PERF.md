@@ -1,9 +1,9 @@
 # Performance measurements: one node and the cancon cluster
 
-Status: current | Updated: 2026-12-23 | Target: measured answers to "how does this solver scale, and where does the time go"
+Status: current | Updated: 2026-12-25 | Target: measured answers to "how does this solver scale, and where does the time go"
 
-Exit condition: a change to the block-to-rank assignment, to the hidden-communication step, or to
-the full loop makes one of the tables below wrong.
+Exit condition: a change to the block-to-rank assignment, to the hidden-communication step, to the
+commplan exchange, or to the full loop makes one of the tables below wrong.
 
 > One table is one session: points inside a table are comparable, the same point across sessions is
 > not (§0). The cluster curves are a separate set and live in `benchmarks/scaling/results/`.
@@ -49,10 +49,12 @@ e64 = 8 blocks of edge 64, e32 = 64 blocks of edge 32. \* at one rank "comm" is 
 halo copy.
 
 The block edge matters more than the rank count (edge 64 is 1.64x edge 32 at 8 ranks). Coalescing
-works: at np=8/e32, 80 communicators become 3 messages, one per peer, and the halo is 8.3% of the
-owned cells. The fragmentation is not — 18 of the 80 carry a single cell, only 20 a full face — so
-the cost is per-communicator work and latency, not bytes. `LoadBalancing` balances load, not
-locality: consecutive block ids are x-neighbours, and each rank receives a scattered set.
+works: at np=8/e32, 80 communicators become 3 messages, one per peer, the halo is 8.3% of the owned
+cells, and §2.4 measures the old per-communicator path against the plan. The fragmentation is not —
+18 of the 80 carry a single cell, only 20 a full face — so the cost is per-communicator work and
+latency, not bytes. The default greedy `LoadBalancing` balances cell counts, not locality:
+consecutive block ids are x-neighbours, and each rank receives a scattered set. `LoadBalancing(np,
+true)` assigns the existing blocks by RCB (spatial bisection); §2.4 measures both.
 
 ## 2. Full loop: the solver's scaling
 
@@ -140,6 +142,57 @@ edge 64, **+10.1%** at np=1 edge 32, +6.0% and +5.2% at np=8. The full-loop engi
 `SCHEDULE=hidden` gains +2.7/+8.6/+4.4% at np=1/e64, np=1/e32 and np=4/e32. The `[checksum]` is
 bit-identical across np=1/2/4/8. It does not remove the tax in §2.1. These numbers predate the
 owned-cell traversal; a 100^3 / 8-block A/B across that switch moved hidden by ~1%, inside noise.
+
+### 2.4 Coalescing: commplan vs the per-communicator exchange
+
+`benchmarks/plain_comm` compares `NormalFullCommunicate()` against `legacy_comm.h`, a
+reconstruction of the pre-plan exchange: per-communicator `Isend`/`Irecv`, fresh buffers and
+requests each step, local copy then a barrier, `Waitall` on sends before receive waits. Both
+paths share the fixed block grid and local-copy loop. `compare.sh` runs 4 ABBA-interleaved
+rounds of independent `mpirun` jobs per case (2 s rest) and checks that all checksums of a
+case are bit-identical. Values are medians of the 4 processes (each min of 3 reps after
+warmup); each rep times a batch of `steps` calls by world-max rank time (`MPI_Allreduce` after
+`t1`). MLUPS uses global owned base cells (§0). Host: i7-11800H (8 cores, WSL2), OpenMPI 4.1.2,
+`-O2 -DFLOAT_TYPE=double -DMPI_ENABLED -DThread_Num=1`, 2026-12-25. `l/p` below is legacy/plan;
+`comms`/`msgs`/`cells` are per-rank maxima; `comm` is exchange-only us/step and `step` is
+`Stream` + `ApplyCellDynamics` + `NormalFullCommunicate`.
+
+| grid | np | assignment | comms/msgs | cells | comm us l/p | comm ratio | MLUPS l/p | step ratio |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2D 120^2, 10x10 blocks | 2 | greedy | 226/1 | 1227 | 159.6 / 43.5 | 3.67x | 32.55 / 44.02 | 1.352x |
+| 2D 120^2, 10x10 blocks | 4 | greedy | 148/3 | 960 | 81.6 / 28.4 | 2.87x | 58.33 / 80.82 | 1.388x |
+| 2D 120^2, 10x10 blocks | 8 | greedy | 87/7 | 560 | 74.7 / 31.7 | 2.35x | 65.59 / 85.22 | 1.299x |
+| 2D 240^2, 20x20 blocks | 8 | greedy | 368/7 | 2472 | 604.0 / 190.6 | 3.17x | 51.99 / 81.25 | 1.563x |
+| 3D 32^3, 4x4x4 blocks | 8 | greedy | 130/5 | 2356 | 672.6 / 378.9 | 1.78x | 19.79 / 25.44 | 1.286x |
+| 3D 64^3, 2x2x2 blocks | 8 | greedy | 7/7 | 3169 | 2968.2 / 2182.7 | 1.36x | 22.07 / 24.91 | 1.129x |
+| 3D 64^3, 4x4x4 blocks | 8 | greedy | 130/5 | 8260 | 12242.8 / 12876.3 | 0.95x | 11.52 / 11.70 | 1.016x |
+| 2D 120^2, 10x10 blocks | 2 | RCB | 28/1 | 138 | 34.4 / 36.8 | 0.94x | 45.56 / 45.38 | 0.996x |
+| 2D 120^2, 10x10 blocks | 4 | RCB | 27/3 | 137 | 22.3 / 20.2 | 1.10x | 74.52 / 85.39 | 1.158x |
+| 2D 120^2, 10x10 blocks | 8 | RCB | 36/5 | 190 | 36.4 / 24.4 | 1.50x | 81.78 / 89.31 | 1.092x |
+| 2D 240^2, 20x20 blocks | 8 | RCB | 71/5 | 346 | 122.3 / 98.6 | 1.24x | 81.12 / 87.91 | 1.084x |
+| 3D 32^3, 4x4x4 blocks | 8 | RCB | 61/7 | 1027 | 420.0 / 264.8 | 1.59x | 24.44 / 27.26 | 1.116x |
+| 3D 64^3, 2x2x2 blocks | 8 | RCB | 7/7 | 3169 | 3162.9 / 2380.8 | 1.33x | 22.01 / 23.96 | 1.089x |
+| 3D 64^3, 4x4x4 blocks | 8 | RCB | 61/7 | 3571 | 10840.5 / 9858.7 | 1.10x | 13.10 / 13.83 | 1.056x |
+
+CSVs: `benchmarks/plain_comm/results/comm_plan_compare.csv` (greedy, first 7 rows) and
+`comm_plan_rcb_compare.csv` in the same directory (RCB, last 7 rows). Median full step favours
+commplan on 13 rows (1.016-1.563x; 10 with non-overlapping process ranges, 4 overlapping) and
+ties on RCB 120^2 np=2 (0.996x). Exchange-only ratios do not predict step
+ratios: comm-only loses on RCB 120^2 np=2 (0.94x, one ~9.9 KB peer message above this host's
+4096 B `btl_vader_eager_limit` vs 28 ~350 B legacy links) and greedy 64^3 4x4x4 (0.95x), yet
+those steps tie. The `comms == msgs` control (64^3 2x2x2, 7 == 7) still shows 1.36x/1.33x comm
+speedup, so persistent buffers/requests, overlap and barrier removal — not coalescing alone —
+supply much of `comm_us`. Coalescing helps most under greedy, which scatters links into tiny
+fragments (226 links / 1227 remote cells vs RCB's 28 / 138 at 120^2 np=2). RCB plan MLUPS is
+higher on 6/7 rows across the two CSVs (+3.1% to +18.2%), within §0's cross-table caution; RCB
+assignment remains opt-in and does not reduce §2.1's same-rank halo tax.
+
+`plan_runner.h`'s scheduling and `LocalOrder` (local-block pack/unpack order, wire offsets
+unchanged) were separately A/B-tested against `dev` `plan_runner.h` (72 MPI jobs, 6 permutation
+orders, 32^3/64^3 full step on greedy and RCB, bit-identical checksums): they cut 64^3 median
+step time by 5.7% on greedy (6/6 paired blocks) and 3.8% on RCB (32^3 within noise; `LocalOrder`
+helped 32^3 greedy ~5.6%, within ±1% elsewhere) and are kept. RCB assignment itself is checked
+by `tests/block/rcb_assign`.
 
 ## 3. Counters: what the memory system is doing
 
@@ -282,9 +335,14 @@ and a full loop that is not the README's single-block 100^3 benchmark.
 ## 7. Reproduce
 
 `make -C benchmarks/scaling` builds both engines, then
-`cd benchmarks/scaling && N=128 B=2 STEPS=50 RANKS="1 2 4 8" ./scaling.sh 3d`; each table above is a
-CSV under `benchmarks/scaling/results/` whose header names its knobs (`DECOMP`, `ENGINE`, `THREADS`,
-`SCHEDULE`, `FLOAT_TYPE`). The driver measures np=1 as the baseline even when it is not listed.
+`cd benchmarks/scaling && N=128 B=2 STEPS=50 RANKS="1 2 4 8" ./scaling.sh 3d`. The full-loop scaling
+tables are the CSVs under `benchmarks/scaling/results/`, whose headers name their knobs (`DECOMP`,
+`ENGINE`, `THREADS`, `SCHEDULE`, `FLOAT_TYPE`); the counter, triad and OpenMP tables are
+single-session summaries. The driver measures np=1 as the baseline even when it is not listed.
+`cd benchmarks/plain_comm && ./compare.sh` writes `results/comm_plan_compare.csv`; adding
+`ASSIGN=rcb OUT=results/comm_plan_rcb_compare.csv` writes the RCB table. Knobs (`MEASURE`,
+`REPS`, `SLEEP`, `CASES`, `STEPS_FACTOR`, `EXTRA_FLAGS`) are documented at the top of
+`compare.sh`; the script exits non-zero on a checksum mismatch.
 
 ## 8. Next measurements
 
@@ -302,6 +360,6 @@ CSV under `benchmarks/scaling/results/` whose header names its knobs (`DECOMP`, 
    below FP16's ~5e-4 rounding. The GPU storage-only FP16 path is separate and measured in
    `FP16_RECORD.md`. On CPU, splitting the 19-population array so a line is used completely before
    eviction is the remaining traffic experiment.
-4. **Pack/unpack OpenMP is landed, not measured.** The group-parallel pack/unpack and its serial
-   threshold are in `parallel/plan_runner.h` (`4430d78`, whose verification records no benchmark
-   comparison); a measured A/B at several blocks per rank against the serial threshold remains.
+4. **Pack/unpack OpenMP is not the remaining lever.** Thresholds are in `plan_runner.h`
+   (`useParallelPlan`); phase timing put pack+unpack at 12-32% of exchange-only time behind
+   same-rank copies and receive waits, so the remaining lever is volume and decomposition (§2.1).
