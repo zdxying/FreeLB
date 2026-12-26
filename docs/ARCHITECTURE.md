@@ -113,10 +113,10 @@ The basic-block pointer table and rank assignment are the same kind of derived s
 replacement must be followed by a call that rebuilds both (`LoadBalancing`, or
 `RankFirstDecomposition`/`ApplyPartitionPlan`) before `BlockGeometry3D` is constructed.
 `LoadBalancing(np)` is greedy by cell count; `LoadBalancing(np, true)` assigns existing blocks by
-RCB spatial bisection; `RankFirstDecomposition`/`ApplyPartitionPlan` install rank-first boxes and the matching rank
-assignment, block pointers and MPI neighbour table together. A rebuild never assumes old blocks
-are local or in the new order: old fields are read in the old full-block frame (base plus
-overlap) and remote old blocks are gathered before the swap.
+RCB spatial bisection; `RankFirstDecomposition`/`ApplyPartitionPlan` install rank-first boxes and
+the matching rank assignment, block pointers and MPI neighbour table together. A rebuild never
+assumes old blocks are local or in the new order: old fields are read in the old full-block frame
+(base plus overlap) and remote old blocks are gathered before the swap.
 
 **Voxel geometry** is an input to the flag field, sized by the domain rather than by the block
 decomposition:
@@ -142,15 +142,16 @@ cell as active). `writeVoxelFlags` remains the field-layer path.
 The split is a helper method, not a storage policy: `FillAwareDecomposition` accepts a cut only
 when the whole split subtree lowers the dense footprint (base box plus overlap halo), so its
 block table is derived from the geometry and is the same for every rank count. The rank-first
-planner (`flbgeo::PlanPartition`, helper `PlanPartition`/`RankFirstDecomposition`) instead cuts
-active-cell boxes across ranks and then per-rank blocks (`Threads`), using active weight,
-trimmed-box halo/volume estimates, exact cut-plane faces, a global rank-load soft cap and a
-search-only cache-axis preference (retried without it above the 1.05 load ceiling). Helper
-`PlanPartition` is offline (`Ranks < 1` resolves to `mpi().getSize()`) and does not mutate the
-helper; installing a plan requires one `RankBlocks` row per process and rebuilds pointers and
-MPI neighbours. `Metrics.Cost` and `MeasurePartition` use canonical `ComputePartitionCost`;
-`MeasurePartitionLayout` rejects incomplete or overlapping tables and `ValidateActiveCoverage()`
-enforces one owner per active cell.
+planner (`flbgeo::PlanPartition`, helper `PlanPartition`/`RankFirstDecomposition`) is opt-in: it
+cuts active-cell boxes across ranks and then per-rank blocks (`Threads`), using active weight,
+trimmed-box halo/volume estimates, exact cut-plane faces, a rank-load soft cap and a search-only
+cache-axis preference (retried without it above the 1.05 ceiling). Helper `PlanPartition` is
+offline (`Ranks < 1` resolves to `mpi().getSize()`) and does not mutate the helper; installing a
+plan requires one `RankBlocks` row per process and rebuilds pointers and MPI neighbours.
+`Metrics.Cost`/`MeasurePartition` use canonical `ComputePartitionCost`; `MeasurePartitionLayout`
+rejects incomplete or overlapping tables and `ValidateActiveCoverage()` enforces one owner per
+active cell. `AdaptiveOptimization`/`LoadBalancing`, `RCBOptimization` and `FillAwareDecomposition`
+remain the default decomposition paths.
 
 **POP storage and policy**: `POP<T,q>` wraps `FREELB_POP_ARRAY<PopStorage<T>>`, where
 `PopStorage` is `__half` under FP16. The policies are `DirectPop` (recompute the address from

@@ -1,6 +1,6 @@
 # Complex geometry: decision record
 
-Status: B0–B5, B7a, patch binding and boundary table lifecycle landed; B6a–c and B7b deferred | Updated: 2026-12-25 | Target: record what complex geometry supports and why sparse storage is deferred
+Status: B0–B5, B7a, patch binding and boundary table lifecycle landed; B6a–c and B7b deferred | Updated: 2026-12-26 | Target: record what complex geometry supports and why sparse storage is deferred
 
 > Exit condition: a production case is measured memory-bound, or the thin fixture must meet its
 > 0.25 owned-fill floor. Either reopens B6; until then this file is the decision record.
@@ -19,7 +19,9 @@ Complex geometry is four separable concerns:
 
 1. **Geometry/entities** — a domain-sized record owns role, entity, material and a narrow band.
 2. **Active ownership** — decomposition and load balance use owned active cells, not AABB cells.
-   The active-cell rank-first planner is recorded in `PARTITION_PLANNER_PLAN.md`.
+   `RankFirstDecomposition` is an opt-in active-cell rank-first partition; default examples still
+   use `AdaptiveOptimization`/`LoadBalancing`. Cross-rank cut weight calibration, AMR footprint
+   weights and sparse `Overlap > 1` link tests remain deferred.
 3. **Boundary physics** — a surface-link table carries distance, wall velocity and entity;
    interpolated bounce-back replaces staircase reflection.
 4. **Storage/execution** — dense AABB remains the default; active-cell storage is a policy.

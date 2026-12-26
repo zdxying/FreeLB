@@ -108,12 +108,11 @@ non-void cells; metrics are `MeasurePartition` on the helper:
 `RCBOptimization` + greedy `LoadBalancing`; adaptive is `AdaptiveOptimization` + greedy. Planner
 matches RCB on uniform/corner and wins ~14% on slab with lower overlap/cut; adaptive+greedy is
 3.5-4x slower. `Threads=2` raises slab overlap `0.1642 -> 0.1995` and lowers MLUPS; the `shell`
-fixture is for weight calibration (with `planBlocks=2`, `Overlap=0` raises overlap
-`0.1995 -> 0.2161` and Cost `1.4216 -> 1.4334`, while `0.25/0.5/1.0` keep the lower-halo
-layout). `CrossRankCut` sweeps left tested layouts unchanged. Run-to-run noise is 15-25%.
-Keeping the x extent longest (tie-break plus `CacheAxisWeight=0.03`) moved np=4 uniform planner
-from ~36 to ~50 MLUPS and brought the cavity3d pilot to ~34.0 vs ~34.0 MLUPS parity
-(`docs/PARTITION_PLANNER_PLAN.md`).
+fixture validates the `Overlap` weight and `CrossRankCut` sweeps left tested layouts unchanged.
+The offline `benchmarks/partition_planner` corpus (1200 cases) has `over1.05=0`, `cost=1.5708`,
+and `exact-small` GuardedCost gap 0.317% (25/30). Run-to-run noise is 15-25%. Keeping x longest
+(tie-break plus `CacheAxisWeight=0.03`) moved np=4 uniform planner from ~36 to ~50 MLUPS and the
+cavity3d pilot to ~34.0 vs ~34.0 MLUPS parity.
 
 ### 2.1 The same-rank halo tax, with no MPI at all
 
