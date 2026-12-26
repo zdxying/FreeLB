@@ -32,9 +32,9 @@
 
 namespace flbgeo {
 
-// Canonical surrogate cost weights used by ComputePartitionCost() and
-// MeasurePartitionLayout().  PartitionParams::Weights reuses these fields for
-// local cut search without changing the reported Metrics.Cost yardstick.
+// Canonical surrogate cost weights used by ComputePartitionCost().
+// PartitionParams::Weights reuses these fields for local cut search without
+// changing the reported Metrics.Cost yardstick.
 struct PartitionCostWeights {
   double ActiveBalance = 1.0;
   double AllocatedBalance = 0.25;
@@ -79,11 +79,6 @@ struct PartitionMetrics {
   std::size_t TotalActive = 0;
   std::size_t TotalBase = 0;
   std::size_t TotalAllocated = 0;
-  std::size_t MaxRankActive = 0;
-  std::size_t MinRankActive = 0;
-  std::size_t MaxRankAllocated = 0;
-  std::size_t MinRankAllocated = 0;
-  std::size_t MaxRankBase = 0;
   std::size_t CrossRankFaces = 0;
   std::size_t SameRankBlockFaces = 0;
   std::size_t TotalActiveFaces = 0;
@@ -96,9 +91,7 @@ struct PartitionMetrics {
   int MaxBlocksPerRank = 0;
   double Cost = 0;
   std::vector<std::size_t> RankActive;
-  std::vector<std::size_t> RankAllocated;
   std::vector<std::size_t> RankBase;
-  std::vector<int> RankBlockCount;
 };
 
 template <typename T, unsigned int D>

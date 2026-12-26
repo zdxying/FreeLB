@@ -486,18 +486,27 @@ BasicBlock<T, D> MakeBlockFromBox(const BasicBlock<T, D>& base,
                           AABB<int, D>(idxMin, idxMax), blockId);
 }
 
-// Pure check of a block table and rank assignment: non-negative unique block
-// ids and every block assigned to exactly one rank row.
+// Pure check of a block table and rank assignment.  expectedRanks < 0 checks
+// only uniqueness and complete assignment; a non-negative value also requires
+// one rank row per process.
 template <typename T, unsigned int D>
-bool ValidatePartitionLayout(
+bool ValidateBlockRankTable(
     const std::vector<BasicBlock<T, D>>& blocks,
-    const std::vector<std::vector<int>>& rankBlocks,
+    const std::vector<std::vector<int>>& rankBlocks, int expectedRanks,
     std::string* error = nullptr) {
   if (error != nullptr) error->clear();
   auto fail = [&](const char* message) {
     if (error != nullptr) *error = message;
     return false;
   };
+  if (expectedRanks >= 0) {
+    if (expectedRanks < 1 ||
+        static_cast<int>(rankBlocks.size()) != expectedRanks) {
+      return fail("RankBlocks row count does not match the process count");
+    }
+  } else if (!blocks.empty() && rankBlocks.empty()) {
+    return fail("rank table is empty for a non-empty block set");
+  }
   std::unordered_map<int, std::size_t> indexOfId;
   indexOfId.reserve(blocks.size());
   for (std::size_t i = 0; i < blocks.size(); ++i) {
@@ -505,9 +514,6 @@ bool ValidatePartitionLayout(
     if (id < 0 || !indexOfId.emplace(id, i).second) {
       return fail("block ids must be non-negative and unique");
     }
-  }
-  if (!blocks.empty() && rankBlocks.empty()) {
-    return fail("rank table is empty for a non-empty block set");
   }
   std::vector<std::uint8_t> seen(blocks.size(), 0);
   std::size_t assigned = 0;
@@ -530,6 +536,14 @@ bool ValidatePartitionLayout(
   return true;
 }
 
+template <typename T, unsigned int D>
+bool ValidatePartitionLayout(
+    const std::vector<BasicBlock<T, D>>& blocks,
+    const std::vector<std::vector<int>>& rankBlocks,
+    std::string* error = nullptr) {
+  return ValidateBlockRankTable<T, D>(blocks, rankBlocks, -1, error);
+}
+
 // Metrics of a block table and rank assignment.  Invalid layouts (incomplete
 // or duplicate rank rows, overlapping or out-of-base blocks, uncovered active
 // cells) fail loudly unless `error` is supplied, in which case the message is
@@ -539,7 +553,6 @@ PartitionMetrics MeasurePartitionLayout(
     const BasicBlock<T, D>& base, const std::vector<std::uint8_t>& active,
     const std::vector<BasicBlock<T, D>>& blocks,
     const std::vector<std::vector<int>>& rankBlocks, int overlap,
-    const PartitionCostWeights& weights = {},
     std::string* error = nullptr) {
   if (error != nullptr) error->clear();
   PartitionMetrics m;
@@ -566,9 +579,9 @@ PartitionMetrics MeasurePartitionLayout(
   m.Ranks = ranks;
   m.Blocks = static_cast<int>(blocks.size());
   m.RankActive.assign(static_cast<std::size_t>(ranks), 0);
-  m.RankAllocated.assign(static_cast<std::size_t>(ranks), 0);
   m.RankBase.assign(static_cast<std::size_t>(ranks), 0);
-  m.RankBlockCount.assign(static_cast<std::size_t>(ranks), 0);
+  std::vector<std::size_t> rankAllocated(static_cast<std::size_t>(ranks), 0);
+  std::vector<int> rankBlockCount(static_cast<std::size_t>(ranks), 0);
 
   std::vector<int> blockRank(blocks.size(), 0);
   if (!rankBlocks.empty()) {
@@ -622,8 +635,8 @@ PartitionMetrics MeasurePartitionLayout(
     const std::size_t allocated =
         ov > 0 ? b.getExtBlock(ov).getN() : b.getN();
     m.TotalAllocated += allocated;
-    m.RankAllocated[static_cast<std::size_t>(r)] += allocated;
-    m.RankBlockCount[static_cast<std::size_t>(r)] += 1;
+    rankAllocated[static_cast<std::size_t>(r)] += allocated;
+    rankBlockCount[static_cast<std::size_t>(r)] += 1;
 
     const int bx0 = mesh[0];
     const int by0 = mesh[1];
@@ -697,24 +710,22 @@ PartitionMetrics MeasurePartitionLayout(
     }
   }
 
-  m.MinRankActive = std::numeric_limits<std::size_t>::max();
-  m.MinRankAllocated = std::numeric_limits<std::size_t>::max();
+  std::size_t maxRankActive = 0;
+  std::size_t maxRankAllocated = 0;
+  std::size_t maxRankBase = 0;
+  int maxBlocksPerRank = 0;
   for (int r = 0; r < ranks; ++r) {
     const std::size_t idx = static_cast<std::size_t>(r);
-    m.MaxRankActive = std::max(m.MaxRankActive, m.RankActive[idx]);
-    m.MinRankActive = std::min(m.MinRankActive, m.RankActive[idx]);
-    m.MaxRankAllocated =
-        std::max(m.MaxRankAllocated, m.RankAllocated[idx]);
-    m.MinRankAllocated =
-        std::min(m.MinRankAllocated, m.RankAllocated[idx]);
-    m.MaxRankBase = std::max(m.MaxRankBase, m.RankBase[idx]);
-    m.MaxBlocksPerRank =
-        std::max(m.MaxBlocksPerRank, m.RankBlockCount[idx]);
+    maxRankActive = std::max(maxRankActive, m.RankActive[idx]);
+    maxRankAllocated = std::max(maxRankAllocated, rankAllocated[idx]);
+    maxRankBase = std::max(maxRankBase, m.RankBase[idx]);
+    maxBlocksPerRank = std::max(maxBlocksPerRank, rankBlockCount[idx]);
   }
+  m.MaxBlocksPerRank = maxBlocksPerRank;
   const double meanActive =
       static_cast<double>(m.TotalActive) / static_cast<double>(ranks);
   m.MaxActiveRatio =
-      meanActive > 0 ? static_cast<double>(m.MaxRankActive) / meanActive : 0.;
+      meanActive > 0 ? static_cast<double>(maxRankActive) / meanActive : 0.;
   double variance = 0.;
   if (meanActive > 0) {
     for (int r = 0; r < ranks; ++r) {
@@ -730,13 +741,12 @@ PartitionMetrics MeasurePartitionLayout(
   const double meanAlloc =
       static_cast<double>(m.TotalAllocated) / static_cast<double>(ranks);
   m.MaxAllocatedRatio = meanAlloc > 0
-                            ? static_cast<double>(m.MaxRankAllocated) /
-                                  meanAlloc
+                            ? static_cast<double>(maxRankAllocated) / meanAlloc
                             : 0.;
   const double meanBase =
       static_cast<double>(m.TotalBase) / static_cast<double>(ranks);
   m.MaxBaseRatio =
-      meanBase > 0 ? static_cast<double>(m.MaxRankBase) / meanBase : 0.;
+      meanBase > 0 ? static_cast<double>(maxRankBase) / meanBase : 0.;
   m.OverlapRatio = m.TotalBase > 0
                        ? static_cast<double>(m.TotalAllocated - m.TotalBase) /
                              static_cast<double>(m.TotalBase)
@@ -746,55 +756,18 @@ PartitionMetrics MeasurePartitionLayout(
           ? static_cast<double>(m.CrossRankFaces) /
                 static_cast<double>(m.TotalActiveFaces)
           : 0.;
-  m.Cost = ComputePartitionCost(m, weights);
+  m.Cost = ComputePartitionCost(m);
   return m;
 }
 
 // Checks that a plan can be installed on a helper running expectedRanks MPI
-// processes: one rank row per process, unique non-negative block ids and every
-// block assigned exactly once.  Pure so tests can exercise rejection without
-// terminating an MPI job.
+// processes.  Pure so tests can exercise rejection without terminating an MPI job.
 template <typename T, unsigned int D>
 bool ValidatePartitionPlanAssignment(const PartitionPlan<T, D>& plan,
                                      int expectedRanks,
                                      std::string* error = nullptr) {
-  auto fail = [&](const char* message) {
-    if (error != nullptr) *error = message;
-    return false;
-  };
-  if (expectedRanks < 1 ||
-      static_cast<int>(plan.RankBlocks.size()) != expectedRanks) {
-    return fail("RankBlocks row count does not match the process count");
-  }
-
-  std::unordered_map<int, std::size_t> indexOfId;
-  indexOfId.reserve(plan.Blocks.size());
-  for (std::size_t i = 0; i < plan.Blocks.size(); ++i) {
-    const int id = plan.Blocks[i].getBlockId();
-    if (id < 0 || !indexOfId.emplace(id, i).second) {
-      return fail("block ids must be non-negative and unique");
-    }
-  }
-
-  std::vector<std::uint8_t> seen(plan.Blocks.size(), 0);
-  std::size_t assigned = 0;
-  for (const std::vector<int>& row : plan.RankBlocks) {
-    for (int id : row) {
-      const auto it = indexOfId.find(id);
-      if (it == indexOfId.end()) {
-        return fail("rank table references an unknown block id");
-      }
-      if (seen[it->second] != 0) {
-        return fail("block id is assigned more than once");
-      }
-      seen[it->second] = 1;
-      ++assigned;
-    }
-  }
-  if (assigned != plan.Blocks.size()) {
-    return fail("some blocks are not assigned to any rank");
-  }
-  return true;
+  return ValidateBlockRankTable<T, D>(plan.Blocks, plan.RankBlocks,
+                                      expectedRanks, error);
 }
 
 template <typename T, unsigned int D>

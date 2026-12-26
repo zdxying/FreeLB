@@ -964,23 +964,23 @@ int main(int argc, char* argv[]) {
       CHECK(err.empty());
 
       const auto mGood = flbgeo::MeasurePartitionLayout(base, active, good,
-                                                        {{0}, {1}}, 1, {}, &err);
+                                                        {{0}, {1}}, 1, &err);
       CHECK(err.empty());
       CHECK_EQ(mGood.TotalActive, active.size());
 
       const std::vector<BasicBlock<T, 3>> overlap = {
           mk(0, 5, 0, B - 1, 0, B - 1, 0),
           mk(4, B - 1, 0, B - 1, 0, B - 1, 1)};
-      flbgeo::MeasurePartitionLayout(base, active, overlap, {{0}, {1}}, 1, {},
+      flbgeo::MeasurePartitionLayout(base, active, overlap, {{0}, {1}}, 1,
                                     &err);
       CHECK(!err.empty());
       const std::vector<BasicBlock<T, 3>> outside = {
           mk(0, B, 0, B - 1, 0, B - 1, 0)};
-      flbgeo::MeasurePartitionLayout(base, active, outside, {{0}}, 1, {}, &err);
+      flbgeo::MeasurePartitionLayout(base, active, outside, {{0}}, 1, &err);
       CHECK(!err.empty());
       const std::vector<BasicBlock<T, 3>> partial = {
           mk(0, 3, 0, B - 1, 0, B - 1, 0)};
-      flbgeo::MeasurePartitionLayout(base, active, partial, {{0}}, 1, {}, &err);
+      flbgeo::MeasurePartitionLayout(base, active, partial, {{0}}, 1, &err);
       CHECK(!err.empty());
     }
 

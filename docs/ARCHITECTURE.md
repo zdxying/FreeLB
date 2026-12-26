@@ -143,16 +143,14 @@ The split is a helper method, not a storage policy: `FillAwareDecomposition` acc
 when the whole split subtree lowers the dense footprint (base box plus overlap halo), so its
 block table is derived from the geometry and is the same for every rank count. The rank-first
 planner (`flbgeo::PlanPartition`, helper `PlanPartition`/`RankFirstDecomposition`) instead cuts
-active-cell boxes recursively across ranks and then per-rank blocks (`Threads`), guiding cuts with
-active weight, trimmed-box halo/volume estimates, exact cut-plane faces, a global rank-load
-soft cap and a search-only cache-axis preference (retried without it if the resulting rank
-load exceeds the 1.05 ceiling). Helper `PlanPartition` is offline
-(`Ranks < 1` resolves to `mpi().getSize()`) and never touches the helper; installing a plan
-(`ApplyPartitionPlan`/`RankFirstDecomposition`) requires
-`RankBlocks` to have one row per process, rebuilds pointers and MPI neighbours, and its block
-table depends on the rank count. `Metrics.Cost` and `MeasurePartition` use the same canonical
-`ComputePartitionCost` weights; `MeasurePartitionLayout` rejects incomplete or overlapping block
-tables instead of counting them, and `ValidateActiveCoverage()` enforces one owner per active cell.
+active-cell boxes across ranks and then per-rank blocks (`Threads`), using active weight,
+trimmed-box halo/volume estimates, exact cut-plane faces, a global rank-load soft cap and a
+search-only cache-axis preference (retried without it above the 1.05 load ceiling). Helper
+`PlanPartition` is offline (`Ranks < 1` resolves to `mpi().getSize()`) and does not mutate the
+helper; installing a plan requires one `RankBlocks` row per process and rebuilds pointers and
+MPI neighbours. `Metrics.Cost` and `MeasurePartition` use canonical `ComputePartitionCost`;
+`MeasurePartitionLayout` rejects incomplete or overlapping tables and `ValidateActiveCoverage()`
+enforces one owner per active cell.
 
 **POP storage and policy**: `POP<T,q>` wraps `FREELB_POP_ARRAY<PopStorage<T>>`, where
 `PopStorage` is `__half` under FP16. The policies are `DirectPop` (recompute the address from
