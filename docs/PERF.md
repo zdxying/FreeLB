@@ -122,7 +122,9 @@ unchanged; cross-rank weight calibration still lacks a fixture where cut-face an
 disagree at rank cuts. Run-to-run noise on this host
 is 15-25%: treat the slab gap and the adaptive factor (3.5-4x) as the effects, and planner/RCB
 parity on uniform/corner as the expected control. Keeping the x extent longest in the planner
-tie-break (`64x32x32` instead of `32x32x64`) moved np=4 uniform planner from ~36 to ~50 MLUPS.
+tie-break (`64x32x32` instead of `32x32x64`) moved np=4 uniform planner from ~36 to ~50 MLUPS;
+the search-only `CacheAxisWeight=0.03` keeps that preference on asymmetric masks (cavity3d pilot
+parity ~34.0 vs ~34.0 MLUPS, `docs/PARTITION_PLANNER_PLAN.md`).
 
 ### 2.1 The same-rank halo tax, with no MPI at all
 

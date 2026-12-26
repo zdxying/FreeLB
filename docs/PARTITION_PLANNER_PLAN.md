@@ -1,6 +1,6 @@
 # Rank-first block partition: current plan
 
-Status: planner, metrics, MPI-safe apply and MLUPS evidence landed; old decomposition call sites remain default; default switch pending | Updated: 2026-12-26 | Target: choose the decomposition path and its acceptance gate
+Status: planner, metrics, cache-axis preference, MPI-safe apply and MLUPS evidence landed; old decomposition call sites remain default; default switch pending | Updated: 2026-12-26 | Target: choose the decomposition path and its acceptance gate
 
 Exit condition: the default-switch decision replaces this plan; the MLUPS baseline and
 `docs/PERF.md` §2 are the evidence, and `tests/block/partition_planner` is the gate.
@@ -13,13 +13,15 @@ Exit condition: the default-switch decision replaces this plan; the MLUPS baseli
   cut) with a global per-rank soft load cap, then each rank is cut into `Threads` blocks by a local
   block cut (no cross-rank term).
 - **One yardstick, separate search knobs**: `Metrics.Cost` and `MeasurePartition` use default
-  `ComputePartitionCost` weights (`PartitionCostWeights`). `PartitionParams::Weights`, candidate
-  caps (`MaxCutCandidates`, `CutRefineTop`) and the load cap (`ActiveBalanceCap`,
-  `ActiveBalancePenalty`) steer search only, so layouts from different settings stay comparable.
+  `ComputePartitionCost` weights (`PartitionCostWeights`). `PartitionParams::Weights`, the
+  cache-axis preference (`CacheAxisWeight`), candidate caps (`MaxCutCandidates`, `CutRefineTop`)
+  and the load cap (`ActiveBalanceCap`, `ActiveBalancePenalty`) steer search only, so layouts
+  from different settings stay comparable.  The cache-axis term penalises child boxes whose
+  contiguous x extent is not their longest axis, keeping x-long blocks on asymmetric masks.
   Tie-breaks form a total order, so results are deterministic and independent of candidate order;
-  equal-score cuts prefer the higher axis index, leaving the contiguous x extent longest, and
-  trimmed-box volumes use integer products so axis permutations are bit-identical. Cross-rank cut
-  weights use the exact active-active face count across the cut plane.
+  equal-score cuts prefer the higher axis index, and trimmed-box volumes use integer products so
+  axis permutations are bit-identical. Cross-rank cut weights use the exact active-active face
+  count across the cut plane.
 - **Offline preview vs MPI apply**: helper `PlanPartition` is offline and non-mutating (`Ranks < 1`
   resolves to `mpi().getSize()`). `ApplyPartitionPlan`/`RankFirstDecomposition` install into a live
   helper only when `RankBlocks` has one row per MPI process and every block id is assigned once;
@@ -45,7 +47,7 @@ G2 is a gate because a synchronous solver step runs at its slowest rank's speed 
 
 ## 2. Evidence
 
-`tests/block/partition_planner` (4-rank MPI): **196 checks, 0 failures**; also passes with 1, 3
+`tests/block/partition_planner` (4-rank MPI): **199 checks, 0 failures**; also passes with 1, 3
 and 6 ranks. It covers real 2-D/3-D geometry and halo exchanges (including a gap-slab
 `Overlap=1/2` cross-rank fixture), coverage, validation rejection, exact small-instance gap
 `< 5%`, exact cut-face counts and a 16-case corpus smoke subset.
@@ -80,7 +82,9 @@ Offline serial corpus from `benchmarks/partition_planner` (`bench.cpp`): 8 synth
 families (box union, tube, shell, L, periodic slabs, sparse speckles, U, thin slab) × 5 seeds ×
 `R ∈ {3,4,5,6,7}` × `T ∈ {1,2,4}` × `Overlap ∈ {1,2}` = 1200 cases (600 per `Overlap`).
 The baseline column is the pre-tuning planner of `145bd85`, measured offline on the identical
-masks and canonical `Cost`; commands run from `benchmarks/partition_planner/` after `make`:
+masks and canonical `Cost`; commands run from `benchmarks/partition_planner/` after `make`.  The
+current columns predate the cache-axis term; see the full-corpus line below for the present
+default:
 
 | Metric | `ov=1` baseline → current | `ov=2` baseline → current |
 | --- | --- | --- |
@@ -109,16 +113,31 @@ Other measured facts on the same corpus and `exact-small` (`./partition_planner_
 
 ## 3. Open work
 
-- **Default switch**: author decision on examples/tests moving to `RankFirstDecomposition`, with
-  geometry goldens, numerics checksums and checkpoint guidance updated in the same change. The
-  uniform/corner/slab comparisons in `PERF.md` §2 are the evidence; `MeasurePartition` on a live
-  helper reports `max_active`, overlap and cut alongside MLUPS.
+- **Default switch (cavity3d pilot now passes)**: the pilot uses a temporary
+  `Decomposition`/`PlannerThreads` switch, reverted after measurement.  With `CacheAxisWeight=0.03`
+  the planner keeps the contiguous x extent longest (`100x50x51/49` blocks instead of
+  `50x50x100`).  `cavity3d` (np=4 hybrid, `thread_num=4`, 40 steps, 7 runs) is at parity with
+  `AdaptiveOptimization`: ~34.0 MLUPS both (`Threads=1`, allocated `1,103,232`).  At 4 blocks per
+  rank the fair old-path control `AdaptiveOptimization(16)` also gives `50x50x25` blocks and
+  ~27.2 MLUPS, vs planner `Threads=4` ~28.2 MLUPS (`allocated 1,168,128`, 3 runs each); the
+  ~25-28 MLUPS group is the 16-block layout cost, not a planner regression.  Earlier pilot checks
+  also matched pure-fluid (`AABBFlag`) checksums across adaptive/planner and np=1/4 and resumed a
+  planner checkpoint at step 10 to step 20 with the same `Res` (`247.314`).
+  `dambreak3d` (omp, `overlap=2`, np=1, 20 steps, 3 runs) has the same single-block
+  `200x50x50` layout at old default and planner `Threads=1` (`allocated 594864`), so
+  ~8.69 vs ~9.00 MLUPS is run noise (an earlier pilot measured ~8.55 vs ~8.35).  At 4 blocks
+  (same `50x50x50` shape, `allocated 629856`) old `AdaptiveOptimization(4)` is ~11.0 MLUPS and
+  planner `Threads=4` ~10.9 MLUPS, with identical mass/rho; an `MPI_ENABLED` build of dambreak3d
+  still fails on `MpiDatatype<olbfs::FSFlag>`, so its cross-rank path is untested.  Remaining
+  before switching default call sites or updating goldens: make dambreak3d MPI-buildable (or
+  pilot another `overlap=2` MPI example) and rerun the physics/checkpoint checks on the final
+  block tables.
 - **Cross-rank cut weight calibration**: `Weights.Overlap` is validated on the `shell` fixture
   (`Threads > 1`, see §2), but no fixture yet makes `Weights.CrossRankCut` change a rank-cut
   layout; a mask where cut-face and halo terms disagree at rank cuts is still needed.
 - **AMR and large `Overlap`**: refined levels and AMR footprint weights need a separate design.
-  For `params.Overlap > 1` on sparse masks, audit halo links against existing `SetupMPINbrs()`
-  neighbour enumeration (which pairs blocks via `getExtBlock(1)`).
+  For `params.Overlap > 1` on sparse masks, add a dedicated cross-rank link test; `SetupMPINbrs()`
+  now queries up to `getOverlap()`, so the remaining risk is sparse-mask link coverage.
 
 ## 4. Rejected (measured or justified)
 

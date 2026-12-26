@@ -237,9 +237,11 @@ struct CutChoice {
 // the global rank target for crossRank, local block target for same-rank cuts),
 // the halo volume of the two trimmed child boxes over their base volume, and
 // for crossRank cuts the exact number of active-active faces across the cut
-// plane over the fixed global active-face count.  For crossRank == false (a
-// cut between blocks on the same rank) the cross-rank cut term is zero.
-// BlockOverhead is constant per target part budget and omitted from the argmin.
+// plane over the fixed global active-face count.  The search-only cache-axis
+// term penalises children whose contiguous x extent is not their longest axis.
+// For crossRank == false (a cut between blocks on the same rank) the cross-rank
+// cut term is zero.  BlockOverhead is constant per target part budget and
+// omitted from the argmin.
 template <typename T, unsigned int D>
 CutChoice<D> ChooseCut(const PartitionGrid<T, D>& grid,
                        const PartitionBox<D>& box, int parts,
@@ -340,6 +342,19 @@ CutChoice<D> ChooseCut(const PartitionGrid<T, D>& grid,
             ? (allocLD + allocRD - baseSum) / baseSum
             : 0.0;
 
+    auto cacheAxisPenalty = [](const PartitionBox<D>& b) {
+      const int xExt = b.Hi[0] - b.Lo[0] + 1;
+      int otherExt = 0;
+      for (unsigned int d = 1; d < D; ++d) {
+        otherExt = std::max(otherExt, b.Hi[d] - b.Lo[d] + 1);
+      }
+      if (otherExt <= xExt || otherExt <= 0) return 0.0;
+      return static_cast<double>(otherExt - xExt) /
+             static_cast<double>(otherExt);
+    };
+    const double cacheAxisTerm =
+        std::max(cacheAxisPenalty(trimL), cacheAxisPenalty(trimR));
+
     double crossCutRatio = 0.0;
     if (crossRank) {
       crossCutRatio =
@@ -354,7 +369,8 @@ CutChoice<D> ChooseCut(const PartitionGrid<T, D>& grid,
     out.LeftParts = leftParts;
     out.Score = w.ActiveBalance * activeTerm +
                 w.AllocatedBalance * allocatedRatio +
-                w.Overlap * overlapRatio + w.CrossRankCut * crossCutRatio;
+                w.Overlap * overlapRatio + w.CrossRankCut * crossCutRatio +
+                params.CacheAxisWeight * cacheAxisTerm;
   };
 
   for (int axis = 0; axis < static_cast<int>(D); ++axis) {

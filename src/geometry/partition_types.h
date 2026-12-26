@@ -65,6 +65,11 @@ struct PartitionParams {
   // Number of best coarse candidates per axis whose stride neighbourhood is
   // searched exhaustively when the coarse stride is greater than 1.
   int CutRefineTop = 4;
+  // Search-only preference for child boxes whose contiguous x extent is the
+  // longest axis.  Each child contributes max(0, max(y,z) - x) / max extent,
+  // and the cut takes the worse child; 0 disables the term.  Not part of the
+  // canonical Metrics.Cost so layouts stay comparable across settings.
+  double CacheAxisWeight = 0.03;
   bool Verbose = false;
 };
 

@@ -1012,8 +1012,51 @@ int main(int argc, char* argv[]) {
     CHECK_EQ(baseSum, wPlan1.Metrics.TotalBase);
   }
 
+  // Cache-axis preference: a central void column in a cube makes the balanced
+  // cut prefer the x/y planes and leave a z-long block; the search-only
+  // shape term keeps the contiguous x extent longest.
+  {
+    constexpr int C = 40;
+    std::vector<std::uint8_t> active(static_cast<std::size_t>(C) * C * C, 1);
+    for (int z = 0; z < 28; ++z)
+      for (int y = 16; y < 24; ++y)
+        for (int x = 16; x < 24; ++x)
+          active[static_cast<std::size_t>(x) +
+                 (static_cast<std::size_t>(y) + static_cast<std::size_t>(z) * C) *
+                     C] = 0;
+    BasicBlock<T, 3> base(T(1),
+                          AABB<T, 3>(Vector<T, 3>{0, 0, 0},
+                                     Vector<T, 3>{T(C), T(C), T(C)}),
+                          AABB<int, 3>(Vector<int, 3>{0, 0, 0},
+                                       Vector<int, 3>{C - 1, C - 1, C - 1}));
+    flbgeo::PartitionParams pref;
+    pref.Ranks = 4;
+    pref.Threads = 1;
+    pref.Overlap = 1;
+    const auto prefPlan = flbgeo::PlanPartition<T, 3>(base, active, pref);
+    CHECK(planHasCleanCoverage(base, active, prefPlan.Blocks,
+                               prefPlan.RankBlocks, 4));
+    bool allXLongest = true;
+    for (const auto& b : prefPlan.Blocks) {
+      const auto m = b.getMesh();
+      if (m[0] < m[1] || m[0] < m[2]) allXLongest = false;
+    }
+    CHECK(allXLongest);
+
+    flbgeo::PartitionParams noPref = pref;
+    noPref.CacheAxisWeight = 0;
+    const auto noPrefPlan = flbgeo::PlanPartition<T, 3>(base, active, noPref);
+    bool anyXShort = false;
+    for (const auto& b : noPrefPlan.Blocks) {
+      const auto m = b.getMesh();
+      if (m[0] < m[1] || m[0] < m[2]) anyXShort = true;
+    }
+    CHECK(anyXShort);
+  }
+
   // Soft-cap regression fixture: pure linear local active weights let one rank
   // reach 11.7% overload; default soft cap brings it under 1.05 with less halo.
+  // Cache-axis preference is disabled so only the load cap varies.
   {
     const int nx = 192, ny = 128, nz = 96;
     BasicBlock<T, 3> base(T(1),
@@ -1026,6 +1069,7 @@ int main(int argc, char* argv[]) {
     lp.Ranks = 7;
     lp.Threads = 1;
     lp.Overlap = 1;
+    lp.CacheAxisWeight = 0;
     lp.ActiveBalancePenalty = 0;
     const auto linPlan = flbgeo::PlanPartition<T, 3>(base, active, lp);
     flbgeo::PartitionParams dp = lp;
