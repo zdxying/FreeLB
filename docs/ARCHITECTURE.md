@@ -145,7 +145,8 @@ block table is derived from the geometry and is the same for every rank count. T
 planner (`flbgeo::PlanPartition`, helper `PlanPartition`/`RankFirstDecomposition`) instead cuts
 active-cell boxes recursively across ranks and then per-rank blocks (`Threads`), guiding cuts with
 active weight, trimmed-box halo/volume estimates, exact cut-plane faces, a global rank-load
-soft cap and a search-only cache-axis preference. Helper `PlanPartition` is offline
+soft cap and a search-only cache-axis preference (retried without it if the resulting rank
+load exceeds the 1.05 ceiling). Helper `PlanPartition` is offline
 (`Ranks < 1` resolves to `mpi().getSize()`) and never touches the helper; installing a plan
 (`ApplyPartitionPlan`/`RankFirstDecomposition`) requires
 `RankBlocks` to have one row per process, rebuilds pointers and MPI neighbours, and its block

@@ -807,45 +807,62 @@ PartitionPlan<T, D> PlanPartition(const BasicBlock<T, D>& base,
   if (p.Overlap < 0) p.Overlap = 1;
 
   PartitionGrid<T, D> grid(base, active);
-  PartitionPlan<T, D> plan;
-  plan.RankBlocks.resize(static_cast<std::size_t>(p.Ranks));
+  auto buildPlan = [&](const PartitionParams& q) {
+    PartitionPlan<T, D> plan;
+    plan.RankBlocks.resize(static_cast<std::size_t>(q.Ranks));
 
-  PartitionBox<D> root;
-  for (unsigned int d = 0; d < D; ++d) {
-    root.Lo[d] = 0;
-    root.Hi[d] = base.getMesh()[d] - 1;
-  }
-  std::vector<std::pair<PartitionBox<D>, int>> leaves;
-  SplitRankRegion(grid, p, root, 0, p.Ranks, leaves);
+    PartitionBox<D> root;
+    for (unsigned int d = 0; d < D; ++d) {
+      root.Lo[d] = 0;
+      root.Hi[d] = base.getMesh()[d] - 1;
+    }
+    std::vector<std::pair<PartitionBox<D>, int>> leaves;
+    SplitRankRegion(grid, q, root, 0, q.Ranks, leaves);
 
-  std::sort(leaves.begin(), leaves.end(),
-            [](const std::pair<PartitionBox<D>, int>& a,
-               const std::pair<PartitionBox<D>, int>& b) {
-              for (unsigned int d = 0; d < D; ++d) {
-                if (a.first.Lo[d] != b.first.Lo[d]) {
-                  return a.first.Lo[d] < b.first.Lo[d];
+    std::sort(leaves.begin(), leaves.end(),
+              [](const std::pair<PartitionBox<D>, int>& a,
+                 const std::pair<PartitionBox<D>, int>& b) {
+                for (unsigned int d = 0; d < D; ++d) {
+                  if (a.first.Lo[d] != b.first.Lo[d]) {
+                    return a.first.Lo[d] < b.first.Lo[d];
+                  }
                 }
-              }
-              for (unsigned int d = 0; d < D; ++d) {
-                if (a.first.Hi[d] != b.first.Hi[d]) {
-                  return a.first.Hi[d] < b.first.Hi[d];
+                for (unsigned int d = 0; d < D; ++d) {
+                  if (a.first.Hi[d] != b.first.Hi[d]) {
+                    return a.first.Hi[d] < b.first.Hi[d];
+                  }
                 }
-              }
-              return a.second < b.second;
-            });
+                return a.second < b.second;
+              });
 
-  plan.Blocks.reserve(leaves.size());
-  for (std::size_t i = 0; i < leaves.size(); ++i) {
-    plan.Blocks.push_back(
-        MakeBlockFromBox(base, leaves[i].first, static_cast<int>(i)));
-    const int rank = leaves[i].second;
-    if (rank >= 0 && rank < p.Ranks) {
-      plan.RankBlocks[static_cast<std::size_t>(rank)].push_back(
-          static_cast<int>(i));
+    plan.Blocks.reserve(leaves.size());
+    for (std::size_t i = 0; i < leaves.size(); ++i) {
+      plan.Blocks.push_back(
+          MakeBlockFromBox(base, leaves[i].first, static_cast<int>(i)));
+      const int rank = leaves[i].second;
+      if (rank >= 0 && rank < q.Ranks) {
+        plan.RankBlocks[static_cast<std::size_t>(rank)].push_back(
+            static_cast<int>(i));
+      }
+    }
+    plan.Metrics = MeasurePartitionLayout(base, active, plan.Blocks,
+                                          plan.RankBlocks, q.Overlap);
+    return plan;
+  };
+
+  PartitionPlan<T, D> plan = buildPlan(p);
+  // Shape preference is secondary to the G2 rank-load ceiling (1.05): retry
+  // without it when it raises MaxActiveRatio above the ceiling.
+  constexpr double kActiveRatioCeiling = 1.05;
+  if (p.CacheAxisWeight != 0.0 &&
+      plan.Metrics.MaxActiveRatio > kActiveRatioCeiling) {
+    PartitionParams fallback = p;
+    fallback.CacheAxisWeight = 0.0;
+    PartitionPlan<T, D> fallbackPlan = buildPlan(fallback);
+    if (fallbackPlan.Metrics.MaxActiveRatio < plan.Metrics.MaxActiveRatio) {
+      plan = std::move(fallbackPlan);
     }
   }
-  plan.Metrics = MeasurePartitionLayout(base, active, plan.Blocks,
-                                        plan.RankBlocks, p.Overlap);
   if (p.Verbose) {
     PrintPartitionMetrics(plan.Metrics, "PartitionPlanner");
   }

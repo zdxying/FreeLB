@@ -1054,6 +1054,30 @@ int main(int argc, char* argv[]) {
     CHECK(anyXShort);
   }
 
+  // Cache-axis fallback: a weight that pushes a corpus mask above the 1.05
+  // rank-load ceiling retries without the shape term and keeps the balanced
+  // layout.
+  {
+    const int nx = 192, ny = 128, nz = 96;
+    BasicBlock<T, 3> base(T(1),
+                          AABB<T, 3>(Vector<T, 3>{0, 0, 0},
+                                     Vector<T, 3>{T(nx), T(ny), T(nz)}),
+                          AABB<int, 3>(Vector<int, 3>{0, 0, 0},
+                                       Vector<int, 3>{nx - 1, ny - 1, nz - 1}));
+    const auto active = makeCorpusMask(0, 3, nx, ny, nz);
+    flbgeo::PartitionParams sp;
+    sp.Ranks = 7;
+    sp.Threads = 1;
+    sp.Overlap = 2;
+    sp.CacheAxisWeight = 0.05;
+    const auto guarded = flbgeo::PlanPartition<T, 3>(base, active, sp);
+    flbgeo::PartitionParams plain = sp;
+    plain.CacheAxisWeight = 0;
+    const auto plainPlan = flbgeo::PlanPartition<T, 3>(base, active, plain);
+    CHECK(guarded.Metrics.MaxActiveRatio <= 1.05);
+    CHECK(samePlanLayout(guarded, plainPlan));
+  }
+
   // Soft-cap regression fixture: pure linear local active weights let one rank
   // reach 11.7% overload; default soft cap brings it under 1.05 with less halo.
   // Cache-axis preference is disabled so only the load cap varies.

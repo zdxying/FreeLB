@@ -17,7 +17,9 @@ Exit condition: the default-switch decision replaces this plan; the MLUPS baseli
   cache-axis preference (`CacheAxisWeight`), candidate caps (`MaxCutCandidates`, `CutRefineTop`)
   and the load cap (`ActiveBalanceCap`, `ActiveBalancePenalty`) steer search only, so layouts
   from different settings stay comparable.  The cache-axis term penalises child boxes whose
-  contiguous x extent is not their longest axis, keeping x-long blocks on asymmetric masks.
+  contiguous x extent is not their longest axis, keeping x-long blocks on asymmetric masks;
+  when that term pushes `MaxActiveRatio` above the 1.05 G2 ceiling and the zero-term plan has a
+  lower ratio, `PlanPartition` retries without it and keeps the balanced layout.
   Tie-breaks form a total order, so results are deterministic and independent of candidate order;
   equal-score cuts prefer the higher axis index, and trimmed-box volumes use integer products so
   axis permutations are bit-identical. Cross-rank cut weights use the exact active-active face
@@ -47,7 +49,7 @@ G2 is a gate because a synchronous solver step runs at its slowest rank's speed 
 
 ## 2. Evidence
 
-`tests/block/partition_planner` (4-rank MPI): **199 checks, 0 failures**; also passes with 1, 3
+`tests/block/partition_planner` (4-rank MPI): **201 checks, 0 failures**; also passes with 1, 3
 and 6 ranks. It covers real 2-D/3-D geometry and halo exchanges (including a gap-slab
 `Overlap=1/2` cross-rank fixture), coverage, validation rejection, exact small-instance gap
 `< 5%`, exact cut-face counts and a 16-case corpus smoke subset.
