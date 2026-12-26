@@ -716,16 +716,19 @@ class BlockGeometryHelper3D : public BasicBlock<T, 3> {
   flbgeo::PartitionMetrics MeasurePartition(int overlap = -1,
                                             bool verbose = false);
 
-  // Rank-first recursive box partition over the active cells.  Replaces the
-  // block table and rank assignment; params.Ranks/Threads are independent of
-  // the MPI communicator so callers can plan any (rank, block-per-rank) pair.
+  // Offline rank-first plan over the active cells; does not modify this
+  // helper.  params.Ranks < 1 resolves to mpi().getSize(); pass an explicit
+  // Ranks to preview a layout for a different rank count.
   flbgeo::PartitionPlan<T, 3> PlanPartition(flbgeo::PartitionParams params);
 
   // PlanPartition() followed by ApplyPartitionPlan(); returns the plan metrics.
+  // The resolved Ranks must equal mpi().getSize() (1 without MPI).
   flbgeo::PartitionMetrics RankFirstDecomposition(
       flbgeo::PartitionParams params, bool verbose = false);
 
-  // Install a plan's blocks and rank assignment into this helper.
+  // Validate and install a plan's blocks and rank assignment into this helper,
+  // rebuilding the rank-local pointer table and the MPI neighbour table.
+  // Exits on a rank-count mismatch or an incomplete/duplicate assignment.
   void ApplyPartitionPlan(const flbgeo::PartitionPlan<T, 3>& plan);
 
   // Stable description of the current basic blocks, sorted by block id.

@@ -196,6 +196,25 @@ flbgeo::PartitionPlan<T, 2> BlockGeometryHelper2D<T>::PlanPartition(
 template <typename T>
 void BlockGeometryHelper2D<T>::ApplyPartitionPlan(
     const flbgeo::PartitionPlan<T, 2>& plan) {
+  std::string error;
+  if (!flbgeo::ValidatePartitionPlanAssignment(plan, mpi().getSize(), &error)) {
+    std::cerr << "[ApplyPartitionPlan]: invalid partition plan: " << error
+              << std::endl;
+    exit(1);
+  }
+
+  std::unordered_map<int, int> newIdOfOldId;
+  newIdOfOldId.reserve(plan.Blocks.size());
+  for (std::size_t i = 0; i < plan.Blocks.size(); ++i) {
+    newIdOfOldId.emplace(plan.Blocks[i].getBlockId(), static_cast<int>(i));
+  }
+  std::vector<std::vector<int>> normalized(plan.RankBlocks.size());
+  for (std::size_t r = 0; r < plan.RankBlocks.size(); ++r) {
+    for (int id : plan.RankBlocks[r]) {
+      normalized[r].push_back(newIdOfOldId.at(id));
+    }
+  }
+
   std::vector<BasicBlock<T, 2>>& blocks = getAllBasicBlocks();
   blocks = plan.Blocks;
   for (std::size_t i = 0; i < blocks.size(); ++i) {
@@ -208,18 +227,19 @@ void BlockGeometryHelper2D<T>::ApplyPartitionPlan(
   oldIndices.clear();
   _IndexExchanged = !_IndexExchanged;
   std::vector<std::vector<int>>& indices = getAllBlockIndices();
-  indices = plan.RankBlocks;
+  indices = normalized;
   InvalidateBlockIndexPtrs();
   std::vector<std::vector<BasicBlock<T, 2>*>>& ptrs = getAllBlockIndexPtrs();
   ptrs.resize(indices.size());
   for (std::size_t r = 0; r < indices.size(); ++r) {
     ptrs[r].clear();
     for (int id : indices[r]) {
-      if (id >= 0 && id < static_cast<int>(blocks.size())) {
-        ptrs[r].push_back(&blocks[static_cast<std::size_t>(id)]);
-      }
+      ptrs[r].push_back(&blocks[static_cast<std::size_t>(id)]);
     }
   }
+#ifdef MPI_ENABLED
+  SetupMPINbrs();
+#endif
 }
 
 template <typename T>

@@ -1,6 +1,6 @@
 # Rank-first block partition: current plan
 
-Status: planner and metrics landed; old decomposition call sites remain default; MLUPS and default switch pending | Updated: 2026-12-25 | Target: choose the decomposition path and its acceptance gate
+Status: planner, metrics and MPI-safe apply landed; old decomposition call sites remain default; MLUPS and default switch pending | Updated: 2026-12-26 | Target: choose the decomposition path and its acceptance gate
 
 Exit condition: a `benchmarks/scaling` MLUPS run and the default-switch decision replace this
 plan; until then this file is the reference for the planner and `tests/block/partition_planner`
@@ -8,28 +8,49 @@ is its gate.
 
 ## 0. Decision
 
-- **Go** for a rank-first recursive axis-aligned partition over active cells as the candidate
-  default: active-cell prefix sums give O(1) box weights; each cut balances active work across
-  `PartitionParams::Ranks` while charging the cut plane, and each rank is split into
-  `PartitionParams::Threads` blocks.
-- **Keep the old paths as candidates**: `AdaptiveOptimization`/`LoadBalancing`,
-  `RCBOptimization`, and `FillAwareDecomposition` are unchanged, so existing block tables and
-  goldens stay bit-identical while `MeasurePartition` compares them under one cost.
-- **Not default yet**: switching call sites changes block tables and therefore goldens
-  (`block/geo_pipeline`, `block/refblock`, `io/stlreader`) and numerics; that is a separate
-  author decision.
+- **Go** for rank-first recursive axis-aligned boxes over active cells as the candidate default:
+  prefix sums give O(1) box weights and binary-search active-box trim; rank cuts minimise local
+  estimates of the canonical cost terms (active, allocated volume, halo from `Overlap`, cross-rank
+  cut) with a global per-rank soft load cap, then each rank is cut into `Threads` blocks by a local
+  block cut (no cross-rank term).
+- **One yardstick, separate search knobs**: `Metrics.Cost` and `MeasurePartition` use default
+  `ComputePartitionCost` weights (`PartitionCostWeights`). `PartitionParams::Weights`, candidate
+  caps (`MaxCutCandidates`, `CutRefineTop`) and the load cap (`ActiveBalanceCap`,
+  `ActiveBalancePenalty`) steer search only, so layouts from different settings stay comparable.
+  Tie-breaks form a total order, so results are deterministic and independent of candidate order.
+- **Offline preview vs MPI apply**: helper `PlanPartition` is offline and non-mutating (`Ranks < 1`
+  resolves to `mpi().getSize()`). `ApplyPartitionPlan`/`RankFirstDecomposition` install into a live
+  helper only when `RankBlocks` has one row per MPI process and every block id is assigned once;
+  they rebuild the block pointers and `SetupMPINbrs()` neighbour table.
+- **Old paths unchanged, not default yet**: `AdaptiveOptimization`/`LoadBalancing`,
+  `RCBOptimization` and `FillAwareDecomposition` still own all current call sites and goldens.
 
-## 1. Current state
+## 1. Current state and evaluation standard
 
-The planner lives in `geometry/partition_types.h` and `geometry/partition_planner.hh`, with
-helper entry points on `BlockGeometryHelper3D`/`2D`; `ARCHITECTURE.md` §2–§3 holds the boundary
-and module map. Scope is level-0 base blocks only; the 2-D helper has no flag field, so all base
-cells are active. The gate is `tests/block/partition_planner` (4-rank MPI).
+Planner code lives in `src/geometry/partition_types.h` and `partition_planner.hh`, with helper
+methods on `BlockGeometryHelper3D`/`2D`. Scope is level-0 base blocks only; 2-D treats all base
+cells as active. Rank-dependent block tables are only for restart on the same block set (`README.md`
+restart section, `CHECKPOINT_RECORD.md`).
+
+Surrogate screening uses six gates, not a single score: (G1) disjoint in-base boxes, one owner per
+active cell, deterministic repeat; (G2) `MaxActiveRatio <= 1.05` on non-degenerate masks and mean
+near baseline; (G3) mean `OverlapRatio`, `MaxAllocatedRatio` and `MaxBaseRatio` (owned base AABB
+ratio) below baseline; (G4) small absolute change in `CrossRankCutRatio`; (G5) planning time of
+the same order; (G6) small-instance gap against exact guillotine enumeration reported under both
+canonical `Cost` and load-guarded `GuardedCost = Cost + 100*max(0, MaxActiveRatio - 1.03)^2`.
+G2 is a gate because a synchronous solver step runs at its slowest rank's speed and linear
+`Cost` can otherwise trade rank overload for halo savings.
 
 ## 2. Evidence
 
-Surrogate cost from `MeasurePartition` with `PartitionCostWeights`; uniform case is 60^3, corner
-case is a 32^3 domain with active cells only in the 16^3 corner:
+`tests/block/partition_planner` (4-rank MPI): **160 checks, 0 failures**; also passes with 1, 3
+and 6 ranks. It covers real 2-D/3-D geometry and halo exchanges, coverage, exact
+small-instance gap `< 5%` and a 16-case corpus smoke subset. `make test-cpu`:
+`PASS: 52 FAIL: 0 SKIP: 9`. `tools/check_headers.sh`: only the recorded `src/utils/cuda_device.h`
+baseline fails.
+
+Uniform case is 60^3 and corner case is a 32^3 domain with active cells only in the 16^3 corner;
+default metrics match RCB on both (table from `MeasurePartition(1)`):
 
 | Case | Path | Blocks | Max active/mean | Overlap | Cut | Cost |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -41,29 +62,57 @@ case is a 32^3 domain with active cells only in the 16^3 corner:
 | Corner | `AdaptiveOptimization(4)` + greedy | 4 | 4.000 | 0.3447 | 0 | 4.4224 |
 | Corner | RCB | 4 | 1.000 | 0.7578 | 0.04444 | 1.6511 |
 
-`tests/block/partition_planner`: 35 checks, 0 failures. `make test-cpu`:
-`PASS: 52 FAIL: 0 SKIP: 9`. `tools/check_headers.sh`: only the recorded
-`src/utils/cuda_device.h` baseline fails.
+Offline serial corpus from `benchmarks/partition_planner` (`bench.cpp`): 8 synthetic active
+families (box union, tube, shell, L, periodic slabs, sparse speckles, U, thin slab) × 5 seeds ×
+`R ∈ {3,4,5,6,7}` × `T ∈ {1,2,4}` × `Overlap ∈ {1,2}` = 1200 cases (600 per `Overlap`).
+The baseline column is the pre-tuning planner of `145bd85`, measured offline on the identical
+masks and canonical `Cost`; commands run from `benchmarks/partition_planner/` after `make`:
+
+| Metric | `ov=1` baseline → current | `ov=2` baseline → current |
+| --- | --- | --- |
+| `MaxActiveRatio > 1.05` cases (of 600) | 0 → **0** (current max 1.0494) | 0 → **0** (current max 1.0494) |
+| Mean `OverlapRatio` | 0.2918 → **0.2656** (-9.0%) | 0.6196 → **0.5487** (-11.4%) |
+| Mean `MaxBaseRatio` | 1.2398 → **1.1303** (-8.8%) | 1.2398 → **1.1506** (-7.2%) |
+| Mean `MaxAllocatedRatio` | 1.2108 → **1.1236** (-7.2%) | 1.1918 → **1.1352** (-4.7%) |
+| Mean canonical `Cost` change | **-1.86%** (227 better / 71 worse by >1%) | **-2.31%** (276 better / 82 worse by >1%) |
+| Mean `CrossRankCutRatio` | 0.00796 → 0.01008 | 0.00796 → 0.01030 |
+
+Other measured facts on the same corpus and `exact-small` (`./partition_planner_bench.exe ...`):
+- Default coarse-to-fine search matches exhaustive all-cut search (`MaxCutCandidates=0`) within
+  0.004% mean final Cost with 0 cases worse by >1%, and beats coarse-only (`CutRefineTop=0`) by >1%
+  on 50 (`ov=1`) and 42 (`ov=2`) cases.
+- `exact-small` (30 exact guillotine optima on `10×8×8` masks): `GuardedCost` mean gap **0.307%**
+  with **26/30** exact hits (baseline: 2.23% mean gap, 14/30 exact hits); canonical `Cost` mean gap
+  **2.27%** (baseline 3.43%, tail cases differ intentionally under the load cap).
+- Serial planning time is ~19 ms vs ~17.5 ms baseline per ~2.4M-cell case: a one-time offline cost,
+  not a solver-step cost. Surrogate gains trade a small global cross-rank cut increase for lower
+  halo/volume overhead; `Weights.CrossRankCut` is exposed for tuning with real phase timers.
+- Layouts fail G1 nowhere and `default` fails G2 nowhere; MLUPS is still unmeasured.
 
 ## 3. Open work
 
-- **MLUPS**: run `benchmarks/scaling/3d` with the planner block tables and record the curves in
-  `PERF.md`; the surrogate cost is not a throughput claim.
-- **Default switch**: decide whether examples/tests move to `RankFirstDecomposition`, and update
-  the geometry goldens and checkpoint guidance in the same change.
-- **AMR and fill-aware cost**: the planner treats only level-0 active cells; refined levels and
-  dense-footprint weights need a separate design.
+- **MLUPS on non-uniform workloads**: compare against `RCBOptimization` (power-of-two ranks) using
+  per-step wall time and collide/comm/shared timers on fixed active work. Do not compute throughput
+  from owned `Base CellNum` AABB cells: trimming changes that denominator independently of active
+  work. Calibrate `Weights.CrossRankCut` and `Overlap` weights and `Threads` there.
+- **Default switch**: author decision on examples/tests moving to `RankFirstDecomposition`, with
+  geometry goldens, numerics checksums and checkpoint guidance updated in the same change.
+- **AMR and large `Overlap`**: refined levels and AMR footprint weights need a separate design.
+  For `params.Overlap > 1` on sparse masks, audit halo links against existing `SetupMPINbrs()`
+  neighbour enumeration (which pairs blocks via `getExtBlock(1)`).
 
-## 4. Rejected
+## 4. Rejected (measured or justified)
 
-- **Optimizing block `getN()` standard deviation** (`AdaptiveOptimization`'s objective): it
-  measures AABB cells, not active work, halo or cross-rank cuts; the asymmetric fixture leaves
-  all active work on one rank (ratio 4.0).
-- **Greedy LPT assignment by block size** (`LoadBalancing`): balances allocated cells only and
-  scatters adjacent blocks; the existing MLUPS gap is +23/+26/+30% for RCB at equal owned cells
-  (`PERF.md` §2).
-- **Restricting the planner to `AdaptiveOptimization + LoadBalancing`**: the old block table is
-  already committed to a cut shape and goldens, and cannot see the active-cell cut cost; a
-  separate path allows candidate comparison without changing old results.
-- **Immediate default replacement in the same change**: changes block tables, goldens and
-  numerics before an MLUPS comparison; deferred to the default-switch step above.
+- **AABB-based greedy decomposition/assignment** (`AdaptiveOptimization` + `LoadBalancing`, or
+  `getN()` std-dev alone): corner fixture leaves active ratio 4.0; RCB wins by +23/+26/+30% MLUPS at
+  equal owned cells (`PERF.md` §2). Restricting the planner to reshuffling those blocks inherits
+  their fixed cut shapes.
+- **Pure linear active weights or uncapped local load ratio**: local estimates without child-box
+  trimming left up to a 37.8% exact-cost gap on separated clusters; dropping the soft cap after
+  aligning footprint terms let `MaxActiveRatio` reach **1.136** (21/1200 cases >1.05).
+- **Large linear `ActiveBalance` weight (e.g. 5) instead of a soft cap**: reached the 1.05 ceiling
+  but over-penalised balance everywhere, dropping small exact `GuardedCost` hits from 26/30 to 18/30.
+- **Searching `leftParts` around `lround` (`±2`) alone**: 0/192 `T=1` cases improved Cost by >1%
+  (max gain 0.73%), so `leftParts` stays `lround`.
+- **Immediate default replacement**: changes block tables, goldens and numerics before MLUPS
+  evidence; deferred to the default-switch step.

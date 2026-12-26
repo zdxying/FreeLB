@@ -28,6 +28,8 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -52,9 +54,17 @@ class PartitionGrid {
   int _Nz;
   std::vector<std::uint8_t> _Active;
   std::vector<std::size_t> _Prefix;
+  std::size_t _ActiveFaces = 0;
+  std::size_t _TotalActive = 0;
 
   std::size_t prefIndex(int x, int y, int z) const {
     return (static_cast<std::size_t>(z) * (_Ny + 1) + y) * (_Nx + 1) + x;
+  }
+
+  bool activeXYZ(int x, int y, int z) const {
+    if (_Active.empty()) return true;
+    const std::size_t id = cellIndex(x, y, z);
+    return id < _Active.size() && _Active[id] != 0;
   }
 
  public:
@@ -69,12 +79,8 @@ class PartitionGrid {
     for (int z = 0; z < _Nz; ++z) {
       for (int y = 0; y < _Ny; ++y) {
         for (int x = 0; x < _Nx; ++x) {
-          const std::size_t id = cellIndex(x, y, z);
-          const std::size_t a =
-              (_Active.empty() ||
-               (id < _Active.size() && _Active[id] != 0))
-                  ? std::size_t{1}
-                  : std::size_t{0};
+          const std::size_t a = activeXYZ(x, y, z) ? std::size_t{1} : std::size_t{0};
+          _TotalActive += a;
           _Prefix[prefIndex(x + 1, y + 1, z + 1)] =
               a + _Prefix[prefIndex(x, y + 1, z + 1)] +
               _Prefix[prefIndex(x + 1, y, z + 1)] +
@@ -83,6 +89,12 @@ class PartitionGrid {
               _Prefix[prefIndex(x, y + 1, z)] -
               _Prefix[prefIndex(x + 1, y, z)] +
               _Prefix[prefIndex(x, y, z)];
+          if (x + 1 < _Nx && activeXYZ(x + 1, y, z))
+            _ActiveFaces += static_cast<std::size_t>(a);
+          if (y + 1 < _Ny && activeXYZ(x, y + 1, z))
+            _ActiveFaces += static_cast<std::size_t>(a);
+          if (z + 1 < _Nz && activeXYZ(x, y, z + 1))
+            _ActiveFaces += static_cast<std::size_t>(a);
         }
       }
     }
@@ -91,6 +103,8 @@ class PartitionGrid {
   int getNx() const { return _Nx; }
   int getNy() const { return _Ny; }
   int getNz() const { return _Nz; }
+  std::size_t getActiveFaces() const { return _ActiveFaces; }
+  std::size_t getTotalActive() const { return _TotalActive; }
 
   std::size_t cellIndex(int x, int y, int z) const {
     if constexpr (D == 2) {
@@ -138,38 +152,37 @@ class PartitionGrid {
   }
 };
 
+// Exact active bounding box via per-axis binary searches on prefix sums:
+// O(D log extent) O(1) box queries instead of scanning every voxel in the box.
 template <typename T, unsigned int D>
 bool TrimBoxToActive(const PartitionGrid<T, D>& grid, PartitionBox<D>& box) {
   if (grid.sumBox(box.Lo, box.Hi) == 0) return false;
-  Vector<int, D> lo = box.Hi;
-  Vector<int, D> hi = box.Lo;
-  bool any = false;
-  const int zlo = (D == 3) ? box.Lo[2] : 0;
-  const int zhi = (D == 3) ? box.Hi[2] : 0;
-  for (int z = zlo; z <= zhi; ++z) {
-    for (int y = box.Lo[1]; y <= box.Hi[1]; ++y) {
-      for (int x = box.Lo[0]; x <= box.Hi[0]; ++x) {
-        Vector<int, D> loc;
-        if constexpr (D == 2) {
-          loc[0] = x;
-          loc[1] = y;
-        } else {
-          loc[0] = x;
-          loc[1] = y;
-          loc[2] = z;
-        }
-        if (!grid.activeAt(loc)) continue;
-        any = true;
-        for (unsigned int d = 0; d < D; ++d) {
-          if (loc[d] < lo[d]) lo[d] = loc[d];
-          if (loc[d] > hi[d]) hi[d] = loc[d];
-        }
+  for (unsigned int d = 0; d < D; ++d) {
+    int a = box.Lo[d], b = box.Hi[d];
+    while (a < b) {
+      const int mid = a + (b - a) / 2;
+      PartitionBox<D> sub = box;
+      sub.Hi[d] = mid;
+      if (grid.sumBox(sub.Lo, sub.Hi) > 0) {
+        b = mid;
+      } else {
+        a = mid + 1;
       }
     }
+    box.Lo[d] = a;
+    b = box.Hi[d];
+    while (a < b) {
+      const int mid = a + (b - a + 1) / 2;
+      PartitionBox<D> sub = box;
+      sub.Lo[d] = mid;
+      if (grid.sumBox(sub.Lo, sub.Hi) > 0) {
+        a = mid;
+      } else {
+        b = mid - 1;
+      }
+    }
+    box.Hi[d] = a;
   }
-  if (!any) return false;
-  box.Lo = lo;
-  box.Hi = hi;
   return true;
 }
 
@@ -182,85 +195,160 @@ struct CutChoice {
   double Score = std::numeric_limits<double>::max();
 };
 
+// Local cut score estimates the terms of ComputePartitionCost() weighted by
+// params.Weights: worst per-part active and allocated ratios (active against
+// the global rank target for crossRank, local block target for same-rank cuts),
+// the halo volume of the two trimmed child boxes over their base volume, and
+// the cut's share of the fixed global active-face count.  For crossRank ==
+// false (a cut between blocks on the same rank) the cross-rank cut term is zero.
+// BlockOverhead is constant per target part budget and omitted from the argmin.
 template <typename T, unsigned int D>
 CutChoice<D> ChooseCut(const PartitionGrid<T, D>& grid,
                        const PartitionBox<D>& box, int parts,
-                       const PartitionParams& params) {
+                       const PartitionParams& params, bool crossRank = true) {
   CutChoice<D> best;
   const std::size_t total = grid.sumBox(box.Lo, box.Hi);
   if (parts <= 1 || total == 0) return best;
+
+  // Order-independent total order so coarse and refined candidates give the
+  // same answer regardless of evaluation order.
+  auto better = [&](const CutChoice<D>& a, const CutChoice<D>& b) {
+    if (!b.Valid) return true;
+    if (!a.Valid) return false;
+    if (a.Score != b.Score) return a.Score < b.Score;
+    const int aDiff = std::abs(a.LeftParts - (parts - a.LeftParts));
+    const int bDiff = std::abs(b.LeftParts - (parts - b.LeftParts));
+    if (aDiff != bDiff) return aDiff < bDiff;
+    const int aExt = box.Hi[a.Axis] - box.Lo[a.Axis] + 1;
+    const int bExt = box.Hi[b.Axis] - box.Lo[b.Axis] + 1;
+    if (aExt != bExt) return aExt > bExt;
+    if (a.Axis != b.Axis) return a.Axis < b.Axis;
+    return a.Cut < b.Cut;
+  };
+
+  const int ov = std::max(0, params.Overlap);
+  const double totD = static_cast<double>(total);
+  const double partsD = static_cast<double>(parts);
+  const double activeFacesD = std::max(1.0, static_cast<double>(grid.getActiveFaces()));
+  const PartitionCostWeights& w = params.Weights;
+
+  auto evalPos = [&](int axis, int c, CutChoice<D>& out) {
+    out = CutChoice<D>{};
+    PartitionBox<D> left = box;
+    left.Hi[axis] = c - 1;
+    PartitionBox<D> right = box;
+    right.Lo[axis] = c;
+    const std::size_t leftActive = grid.sumBox(left.Lo, left.Hi);
+    if (leftActive == 0 || leftActive >= total) return;
+
+    int leftParts = static_cast<int>(std::lround(
+        static_cast<double>(parts) * static_cast<double>(leftActive) / totD));
+    if (leftParts < 1) leftParts = 1;
+    if (leftParts > parts - 1) leftParts = parts - 1;
+    const int rightParts = parts - leftParts;
+
+    const double laD = static_cast<double>(leftActive);
+    const double raD = static_cast<double>(total - leftActive);
+    const double lpD = static_cast<double>(leftParts);
+    const double rpD = static_cast<double>(rightParts);
+    // Rank cuts are measured against the global per-rank target, not the
+    // subtree mean: integer lp rounding makes subtree means deviate from the
+    // global mean, and global MaxActiveRatio is what the solver step sees.
+    const int globalRanks = std::max(1, params.Ranks > 0 ? params.Ranks : parts);
+    const double targetPerPart =
+        crossRank
+            ? (static_cast<double>(grid.getTotalActive()) /
+               static_cast<double>(globalRanks))
+            : (totD / partsD);
+    const double activeRatio =
+        targetPerPart > 0 ? std::max(laD / lpD, raD / rpD) / targetPerPart : 0.0;
+    double activeTerm = activeRatio;
+    if (crossRank && params.ActiveBalancePenalty > 0) {
+      const double over = activeRatio - (1.0 + params.ActiveBalanceCap);
+      if (over > 0) activeTerm += params.ActiveBalancePenalty * over * over;
+    }
+
+    // Estimate child footprints after trimming to their active bounding boxes:
+    // this rewards cuts that isolate void gaps between active clusters and
+    // matches the exact 2-leaf Overlap/Allocated terms when lp and rp are 1.
+    PartitionBox<D> trimL = left;
+    PartitionBox<D> trimR = right;
+    TrimBoxToActive(grid, trimL);
+    TrimBoxToActive(grid, trimR);
+    double allocL = 1.0, allocR = 1.0, baseL = 1.0, baseR = 1.0;
+    for (unsigned int d = 0; d < D; ++d) {
+      const int nL = trimL.Hi[d] - trimL.Lo[d] + 1;
+      const int nR = trimR.Hi[d] - trimR.Lo[d] + 1;
+      baseL *= static_cast<double>(nL);
+      baseR *= static_cast<double>(nR);
+      allocL *= static_cast<double>(nL + 2 * ov);
+      allocR *= static_cast<double>(nR + 2 * ov);
+    }
+    const double allocatedRatio =
+        std::max(allocL / lpD, allocR / rpD) / ((allocL + allocR) / partsD);
+    const double baseSum = baseL + baseR;
+    const double overlapRatio =
+        baseSum > 0 ? (allocL + allocR - baseSum) / baseSum : 0.0;
+
+    double crossCutRatio = 0.0;
+    if (crossRank) {
+      PartitionBox<D> planeLeft = box;
+      planeLeft.Lo[axis] = planeLeft.Hi[axis] = c - 1;
+      PartitionBox<D> planeRight = box;
+      planeRight.Lo[axis] = planeRight.Hi[axis] = c;
+      const double planeL =
+          static_cast<double>(grid.sumBox(planeLeft.Lo, planeLeft.Hi));
+      const double planeR =
+          static_cast<double>(grid.sumBox(planeRight.Lo, planeRight.Hi));
+      crossCutRatio = 0.5 * (planeL + planeR) / activeFacesD;
+    }
+
+    out.Valid = true;
+    out.Axis = axis;
+    out.Cut = c;
+    out.LeftParts = leftParts;
+    out.Score = w.ActiveBalance * activeTerm +
+                w.AllocatedBalance * allocatedRatio +
+                w.Overlap * overlapRatio + w.CrossRankCut * crossCutRatio;
+  };
 
   for (int axis = 0; axis < static_cast<int>(D); ++axis) {
     const int lo = box.Lo[axis];
     const int hi = box.Hi[axis];
     const int extent = hi - lo + 1;
     if (extent < 2) continue;
-    const int maxCandidates = 128;
     int stride = 1;
-    if (extent - 1 > maxCandidates) {
-      stride = (extent - 1 + maxCandidates - 1) / maxCandidates;
+    if (params.MaxCutCandidates > 0 && extent - 1 > params.MaxCutCandidates) {
+      stride = (extent - 1 + params.MaxCutCandidates - 1) /
+               params.MaxCutCandidates;
     }
-    for (int c = lo + 1; c <= hi; c += stride) {
-      PartitionBox<D> left = box;
-      left.Hi[axis] = c - 1;
-      PartitionBox<D> right = box;
-      right.Lo[axis] = c;
-      const std::size_t leftActive = grid.sumBox(left.Lo, left.Hi);
-      if (leftActive == 0 || leftActive >= total) continue;
-      const std::size_t rightActive = total - leftActive;
-      int leftParts = static_cast<int>(std::lround(
-          static_cast<double>(parts) * static_cast<double>(leftActive) /
-          static_cast<double>(total)));
-      if (leftParts < 1) leftParts = 1;
-      if (leftParts > parts - 1) leftParts = parts - 1;
-      const int rightParts = parts - leftParts;
-      const double balance =
-          std::abs(static_cast<double>(leftActive) * rightParts -
-                   static_cast<double>(rightActive) * leftParts) /
-          (static_cast<double>(total) * std::max(leftParts, rightParts));
 
-      PartitionBox<D> planeLeft = box;
-      planeLeft.Lo[axis] = c - 1;
-      planeLeft.Hi[axis] = c - 1;
-      PartitionBox<D> planeRight = box;
-      planeRight.Lo[axis] = c;
-      planeRight.Hi[axis] = c;
-      const std::size_t planeLeftActive =
-          grid.sumBox(planeLeft.Lo, planeLeft.Hi);
-      const std::size_t planeRightActive =
-          grid.sumBox(planeRight.Lo, planeRight.Hi);
-      const double cut =
-          0.5 * static_cast<double>(planeLeftActive + planeRightActive) /
-          static_cast<double>(total);
-      const double score = balance + params.CommWeight * cut;
+    std::vector<int> positions;
+    for (int c = lo + 1; c <= hi; c += stride) positions.push_back(c);
+    if (positions.back() != hi) positions.push_back(hi);
 
-      bool better = false;
-      if (!best.Valid || score < best.Score) {
-        better = true;
-      } else if (score == best.Score) {
-        // Prefer a balanced split of the part budget (for example 2+2 over
-        // 1+3 on a uniform domain), then the longest axis and the smaller
-        // coordinate so the result is deterministic.
-        const int partDiff = std::abs(leftParts - rightParts);
-        const int bestPartDiff =
-            std::abs(best.LeftParts - (parts - best.LeftParts));
-        const int bestExtent =
-            box.Hi[best.Axis] - box.Lo[best.Axis] + 1;
-        if (partDiff < bestPartDiff) better = true;
-        else if (partDiff == bestPartDiff) {
-          if (extent > bestExtent) better = true;
-          else if (extent == bestExtent) {
-            if (axis < best.Axis) better = true;
-            else if (axis == best.Axis && c < best.Cut) better = true;
-          }
-        }
-      }
-      if (better) {
-        best.Valid = true;
-        best.Axis = axis;
-        best.Cut = c;
-        best.LeftParts = leftParts;
-        best.Score = score;
+    std::vector<CutChoice<D>> coarse;
+    coarse.reserve(positions.size());
+    for (int c : positions) {
+      CutChoice<D> cand;
+      evalPos(axis, c, cand);
+      if (!cand.Valid) continue;
+      if (better(cand, best)) best = cand;
+      coarse.push_back(cand);
+    }
+
+    if (stride <= 1 || params.CutRefineTop <= 0 || coarse.empty()) continue;
+    std::sort(coarse.begin(), coarse.end(), better);
+    const std::size_t topCount =
+        std::min(static_cast<std::size_t>(params.CutRefineTop), coarse.size());
+    for (std::size_t i = 0; i < topCount; ++i) {
+      const int center = coarse[i].Cut;
+      const int rlo = std::max(lo + 1, center - stride + 1);
+      const int rhi = std::min(hi, center + stride - 1);
+      for (int c = rlo; c <= rhi; ++c) {
+        CutChoice<D> cand;
+        evalPos(axis, c, cand);
+        if (cand.Valid && better(cand, best)) best = cand;
       }
     }
   }
@@ -277,7 +365,7 @@ void SplitSameRank(const PartitionGrid<T, D>& grid,
     leaves.emplace_back(box, rank);
     return;
   }
-  const CutChoice<D> cut = ChooseCut(grid, box, parts, params);
+  const CutChoice<D> cut = ChooseCut(grid, box, parts, params, false);
   if (!cut.Valid) {
     leaves.emplace_back(box, rank);
     return;
@@ -301,7 +389,7 @@ void SplitRankRegion(const PartitionGrid<T, D>& grid,
     SplitSameRank(grid, params, box, r0, std::max(1, params.Threads), leaves);
     return;
   }
-  const CutChoice<D> cut = ChooseCut(grid, box, ranks, params);
+  const CutChoice<D> cut = ChooseCut(grid, box, ranks, params, true);
   if (!cut.Valid) {
     // A degenerate active set (for example a single active cell) cannot give
     // every rank a non-empty box; keep the active cell once rather than
@@ -341,7 +429,8 @@ template <typename T, unsigned int D>
 PartitionMetrics MeasurePartitionLayout(
     const BasicBlock<T, D>& base, const std::vector<std::uint8_t>& active,
     const std::vector<BasicBlock<T, D>>& blocks,
-    const std::vector<std::vector<int>>& rankBlocks, int overlap) {
+    const std::vector<std::vector<int>>& rankBlocks, int overlap,
+    const PartitionCostWeights& weights = {}) {
   PartitionMetrics m;
   const int nx = base.getNx();
   const int ny = base.getNy();
@@ -354,6 +443,7 @@ PartitionMetrics MeasurePartitionLayout(
   m.Blocks = static_cast<int>(blocks.size());
   m.RankActive.assign(static_cast<std::size_t>(ranks), 0);
   m.RankAllocated.assign(static_cast<std::size_t>(ranks), 0);
+  m.RankBase.assign(static_cast<std::size_t>(ranks), 0);
   m.RankBlockCount.assign(static_cast<std::size_t>(ranks), 0);
 
   // rankBlocks stores block ids; the vector index of a block is not
@@ -415,6 +505,7 @@ PartitionMetrics MeasurePartitionLayout(
     const BasicBlock<T, D>& b = blocks[bi];
     const int r = blockRank[bi];
     m.TotalBase += b.getN();
+    m.RankBase[static_cast<std::size_t>(r)] += b.getN();
     const std::size_t allocated =
         ov > 0 ? b.getExtBlock(ov).getN() : b.getN();
     m.TotalAllocated += allocated;
@@ -500,6 +591,7 @@ PartitionMetrics MeasurePartitionLayout(
         std::max(m.MaxRankAllocated, m.RankAllocated[idx]);
     m.MinRankAllocated =
         std::min(m.MinRankAllocated, m.RankAllocated[idx]);
+    m.MaxRankBase = std::max(m.MaxRankBase, m.RankBase[idx]);
     m.MaxBlocksPerRank =
         std::max(m.MaxBlocksPerRank, m.RankBlockCount[idx]);
   }
@@ -525,6 +617,10 @@ PartitionMetrics MeasurePartitionLayout(
                             ? static_cast<double>(m.MaxRankAllocated) /
                                   meanAlloc
                             : 0.;
+  const double meanBase =
+      static_cast<double>(m.TotalBase) / static_cast<double>(ranks);
+  m.MaxBaseRatio =
+      meanBase > 0 ? static_cast<double>(m.MaxRankBase) / meanBase : 0.;
   m.OverlapRatio = m.TotalBase > 0
                        ? static_cast<double>(m.TotalAllocated - m.TotalBase) /
                              static_cast<double>(m.TotalBase)
@@ -534,8 +630,55 @@ PartitionMetrics MeasurePartitionLayout(
           ? static_cast<double>(m.CrossRankFaces) /
                 static_cast<double>(m.TotalActiveFaces)
           : 0.;
-  m.Cost = ComputePartitionCost(m);
+  m.Cost = ComputePartitionCost(m, weights);
   return m;
+}
+
+// Checks that a plan can be installed on a helper running expectedRanks MPI
+// processes: one rank row per process, unique non-negative block ids and every
+// block assigned exactly once.  Pure so tests can exercise rejection without
+// terminating an MPI job.
+template <typename T, unsigned int D>
+bool ValidatePartitionPlanAssignment(const PartitionPlan<T, D>& plan,
+                                     int expectedRanks,
+                                     std::string* error = nullptr) {
+  auto fail = [&](const char* message) {
+    if (error != nullptr) *error = message;
+    return false;
+  };
+  if (expectedRanks < 1 ||
+      static_cast<int>(plan.RankBlocks.size()) != expectedRanks) {
+    return fail("RankBlocks row count does not match the process count");
+  }
+
+  std::unordered_map<int, std::size_t> indexOfId;
+  indexOfId.reserve(plan.Blocks.size());
+  for (std::size_t i = 0; i < plan.Blocks.size(); ++i) {
+    const int id = plan.Blocks[i].getBlockId();
+    if (id < 0 || !indexOfId.emplace(id, i).second) {
+      return fail("block ids must be non-negative and unique");
+    }
+  }
+
+  std::vector<std::uint8_t> seen(plan.Blocks.size(), 0);
+  std::size_t assigned = 0;
+  for (const std::vector<int>& row : plan.RankBlocks) {
+    for (int id : row) {
+      const auto it = indexOfId.find(id);
+      if (it == indexOfId.end()) {
+        return fail("rank table references an unknown block id");
+      }
+      if (seen[it->second] != 0) {
+        return fail("block id is assigned more than once");
+      }
+      seen[it->second] = 1;
+      ++assigned;
+    }
+  }
+  if (assigned != plan.Blocks.size()) {
+    return fail("some blocks are not assigned to any rank");
+  }
+  return true;
 }
 
 template <typename T, unsigned int D>

@@ -32,25 +32,40 @@
 
 namespace flbgeo {
 
-// Parameters of the rank-first partition planner.  Overlap < 0 means "use the
-// helper's overlap"; Threads is the target number of blocks per rank (the
-// default OpenMP loop parallelises over blocks, not cells).
-struct PartitionParams {
-  int Ranks = 1;
-  int Threads = 1;
-  int Overlap = -1;
-  double CommWeight = 0.5;
-  bool Verbose = false;
-};
-
-// Surrogate cost weights for comparing partition plans.  The planner keeps the
-// metrics explicit so callers can re-weight without changing the algorithm.
+// Canonical surrogate cost weights used by ComputePartitionCost() and
+// MeasurePartitionLayout().  PartitionParams::Weights reuses these fields for
+// local cut search without changing the reported Metrics.Cost yardstick.
 struct PartitionCostWeights {
   double ActiveBalance = 1.0;
   double AllocatedBalance = 0.25;
   double Overlap = 0.5;
   double CrossRankCut = 0.5;
   double BlockOverhead = 0.05;
+};
+
+// Parameters of the rank-first partition planner.  Overlap < 0 means "use the
+// helper's overlap" (standalone PlanPartition uses 1); Threads is the target
+// number of blocks per rank.  Ranks < 1 selects mpi().getSize() in the
+// BlockGeometryHelper entry points; standalone PlanPartition maps it to 1.
+struct PartitionParams {
+  int Ranks = 0;
+  int Threads = 1;
+  int Overlap = -1;
+  // Search weights of local cut estimates; Metrics.Cost always uses the
+  // canonical default weights so layouts remain directly comparable.
+  PartitionCostWeights Weights;
+  // Soft cap on rank-level active overload above the global per-rank mean and
+  // its quadratic penalty coefficient: linear ActiveBalance behaviour is
+  // unchanged up to (1 + ActiveBalanceCap).  Penalty 0 gives pure linear.
+  double ActiveBalanceCap = 0.03;
+  double ActiveBalancePenalty = 200.0;
+  // MaxCutCandidates < 1 evaluates every cut position along each axis; a larger
+  // value samples at most MaxCutCandidates coarse positions per axis.
+  int MaxCutCandidates = 128;
+  // Number of best coarse candidates per axis whose stride neighbourhood is
+  // searched exhaustively when the coarse stride is greater than 1.
+  int CutRefineTop = 4;
+  bool Verbose = false;
 };
 
 struct PartitionMetrics {
@@ -63,11 +78,13 @@ struct PartitionMetrics {
   std::size_t MinRankActive = 0;
   std::size_t MaxRankAllocated = 0;
   std::size_t MinRankAllocated = 0;
+  std::size_t MaxRankBase = 0;
   std::size_t CrossRankFaces = 0;
   std::size_t SameRankBlockFaces = 0;
   std::size_t TotalActiveFaces = 0;
   double MaxActiveRatio = 0;
   double MaxAllocatedRatio = 0;
+  double MaxBaseRatio = 0;
   double ActiveStdDev = 0;
   double OverlapRatio = 0;
   double CrossRankCutRatio = 0;
@@ -75,6 +92,7 @@ struct PartitionMetrics {
   double Cost = 0;
   std::vector<std::size_t> RankActive;
   std::vector<std::size_t> RankAllocated;
+  std::vector<std::size_t> RankBase;
   std::vector<int> RankBlockCount;
 };
 
@@ -106,6 +124,7 @@ inline void PrintPartitionMetrics(const PartitionMetrics& m,
             << "  Active max/mean: " << m.MaxActiveRatio
             << ", stddev: " << m.ActiveStdDev << "\n"
             << "  Allocated max/mean: " << m.MaxAllocatedRatio
+            << ", base max/mean: " << m.MaxBaseRatio
             << ", overlap: " << m.OverlapRatio << "\n"
             << "  Cross-rank cut faces: " << m.CrossRankFaces << "/"
             << m.TotalActiveFaces << " (" << m.CrossRankCutRatio << ")\n"

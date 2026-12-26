@@ -113,9 +113,9 @@ The basic-block pointer table and rank assignment are the same kind of derived s
 replacement must be followed by a call that rebuilds both (`LoadBalancing`, or
 `RankFirstDecomposition`/`ApplyPartitionPlan`) before `BlockGeometry3D` is constructed.
 `LoadBalancing(np)` is greedy by cell count; `LoadBalancing(np, true)` assigns existing blocks by
-RCB spatial bisection; `RankFirstDecomposition` replaces the table with rank-first active-cell
-boxes and installs the rank assignment and pointer table together. A rebuild never assumes old
-blocks are local or in the new order: old fields are read in the old full-block frame (base plus
+RCB spatial bisection; `RankFirstDecomposition`/`ApplyPartitionPlan` install rank-first boxes and the matching rank
+assignment, block pointers and MPI neighbour table together. A rebuild never assumes old blocks
+are local or in the new order: old fields are read in the old full-block frame (base plus
 overlap) and remote old blocks are gathered before the swap.
 
 **Voxel geometry** is an input to the flag field, sized by the domain rather than by the block
@@ -141,11 +141,14 @@ For the decomposition the record can also fill a `GeometryFlagField` directly
 The split is a helper method, not a storage policy: `FillAwareDecomposition` accepts a cut only
 when the whole split subtree lowers the dense footprint (base box plus overlap halo), so its
 block table is derived from the geometry and is the same for every rank count. The rank-first
-planner (`PlanPartition`/`RankFirstDecomposition`) instead cuts active-cell boxes recursively
-across `PartitionParams::Ranks` and then per-rank blocks (`Threads`), using an active-cell prefix
-sum and a balance/cut/overlap cost; its block table depends on the rank count. `MeasurePartition`
-reports the same active, overlap, cut and cost metrics for old and new block tables, and
-`ValidateActiveCoverage()` enforces one owner per active cell.
+planner (`flbgeo::PlanPartition`, helper `PlanPartition`/`RankFirstDecomposition`) instead cuts
+active-cell boxes recursively across ranks and then per-rank blocks (`Threads`), guiding cuts with
+active weight, trimmed-box halo/volume estimates and a global rank-load soft cap. Helper
+`PlanPartition` is offline (`Ranks < 1` resolves to `mpi().getSize()`) and never touches the helper;
+installing a plan (`ApplyPartitionPlan`/`RankFirstDecomposition`) requires `RankBlocks` to have one
+row per process, rebuilds pointers and MPI neighbours, and its block table depends on the rank
+count. `Metrics.Cost` and `MeasurePartition` use the same canonical `ComputePartitionCost` weights,
+and `ValidateActiveCoverage()` enforces one owner per active cell.
 
 **POP storage and policy**: `POP<T,q>` wraps `FREELB_POP_ARRAY<PopStorage<T>>`, where
 `PopStorage` is `__half` under FP16. The policies are `DirectPop` (recompute the address from
@@ -248,7 +251,7 @@ Outside `src/`:
 | --- | --- |
 | `examples/<name>/` | one case = `main.cpp/.cu` + `Makefile` + `.ini`; reference for assembly and loop |
 | `tests/<category>/<name>/` | self-contained test targets, built and run by `tests/run_tests.sh` |
-| `benchmarks/<name>/` | performance benchmarks; `hidden_comm`/`plain_comm` dispatch into `2d/`/`3d/`, `scaling` holds the full-loop engine (`3d/`), the rank-sweep driver and the result CSVs |
+| `benchmarks/<name>/` | performance benchmarks (`hidden_comm`/`plain_comm` dispatch into `2d/`/`3d/`; `scaling` holds the full-loop engine and rank-sweep driver); `partition_planner/` is an offline serial surrogate benchmark, no MLUPS |
 | `generated/lbm/` | csegen output, never edited by hand |
 | `third_party/cse/` | the CSE code generator (optional) |
 | `tools/cse/` | csegen integration and the numerical verification contract |
