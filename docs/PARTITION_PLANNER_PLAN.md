@@ -1,10 +1,9 @@
 # Rank-first block partition: current plan
 
-Status: planner, metrics and MPI-safe apply landed; old decomposition call sites remain default; MLUPS and default switch pending | Updated: 2026-12-26 | Target: choose the decomposition path and its acceptance gate
+Status: planner, metrics, MPI-safe apply and MLUPS evidence landed; old decomposition call sites remain default; default switch pending | Updated: 2026-12-26 | Target: choose the decomposition path and its acceptance gate
 
-Exit condition: a `benchmarks/scaling` MLUPS run and the default-switch decision replace this
-plan; until then this file is the reference for the planner and `tests/block/partition_planner`
-is its gate.
+Exit condition: the default-switch decision replaces this plan; the MLUPS baseline and
+`docs/PERF.md` §2 are the evidence, and `tests/block/partition_planner` is the gate.
 
 ## 0. Decision
 
@@ -17,7 +16,10 @@ is its gate.
   `ComputePartitionCost` weights (`PartitionCostWeights`). `PartitionParams::Weights`, candidate
   caps (`MaxCutCandidates`, `CutRefineTop`) and the load cap (`ActiveBalanceCap`,
   `ActiveBalancePenalty`) steer search only, so layouts from different settings stay comparable.
-  Tie-breaks form a total order, so results are deterministic and independent of candidate order.
+  Tie-breaks form a total order, so results are deterministic and independent of candidate order;
+  equal-score cuts prefer the higher axis index, leaving the contiguous x extent longest, and
+  trimmed-box volumes use integer products so axis permutations are bit-identical. Cross-rank cut
+  weights use the exact active-active face count across the cut plane.
 - **Offline preview vs MPI apply**: helper `PlanPartition` is offline and non-mutating (`Ranks < 1`
   resolves to `mpi().getSize()`). `ApplyPartitionPlan`/`RankFirstDecomposition` install into a live
   helper only when `RankBlocks` has one row per MPI process and every block id is assigned once;
@@ -43,11 +45,20 @@ G2 is a gate because a synchronous solver step runs at its slowest rank's speed 
 
 ## 2. Evidence
 
-`tests/block/partition_planner` (4-rank MPI): **160 checks, 0 failures**; also passes with 1, 3
-and 6 ranks. It covers real 2-D/3-D geometry and halo exchanges, coverage, exact
-small-instance gap `< 5%` and a 16-case corpus smoke subset. `make test-cpu`:
-`PASS: 52 FAIL: 0 SKIP: 9`. `tools/check_headers.sh`: only the recorded `src/utils/cuda_device.h`
-baseline fails.
+`tests/block/partition_planner` (4-rank MPI): **176 checks, 0 failures**; also passes with 1, 3
+and 6 ranks. It covers real 2-D/3-D geometry and halo exchanges, coverage, validation rejection,
+exact small-instance gap `< 5%`, exact cut-face counts and a 16-case corpus smoke subset.
+`make test-cpu`: `PASS: 52 FAIL: 0 SKIP: 9`. `tools/check_headers.sh`: only the recorded
+`src/utils/cuda_device.h` baseline fails.
+
+`benchmarks/scaling` full-loop comparison on fixed active work (np=4, 128^3, 40 timed steps,
+best of 4 runs; host and commands in `docs/PERF.md` §2): the planner matches RCB on uniform
+(~50 vs ~50 MLUPS) and `corner` (~60 vs ~59), and beats RCB on the non-cubic `slab` (~64.9 vs
+~57.1, +14%, cost 1.336 vs 1.355, overlap 0.164 vs 0.196). `AdaptiveOptimization` + greedy is
+3.5-4x slower on `corner`/`slab` (active ratio 4.0/2.0). Planner `Threads=1` beats `Threads=2`
+on `slab` (overlap 0.164 -> 0.199); a sweep of `Weights.CrossRankCut` in {0, 0.25, 0.5, 1} and
+`Weights.Overlap` in {0, 0.25, 0.5, 1} left the uniform/corner/slab layouts unchanged, so the
+default weights stay until a mask with a cut-vs-halo trade-off is measured.
 
 Uniform case is 60^3 and corner case is a 32^3 domain with active cells only in the 16^3 corner;
 default metrics match RCB on both (table from `MeasurePartition(1)`):
@@ -81,22 +92,27 @@ Other measured facts on the same corpus and `exact-small` (`./partition_planner_
 - Default coarse-to-fine search matches exhaustive all-cut search (`MaxCutCandidates=0`) within
   0.004% mean final Cost with 0 cases worse by >1%, and beats coarse-only (`CutRefineTop=0`) by >1%
   on 50 (`ov=1`) and 42 (`ov=2`) cases.
+- Full-corpus default rerun after the exact cut-plane and tie-break changes: 1200 cases,
+  `invalid=0 detFail=0 over1.05=0`, means `overlap=0.4071`, `cut=0.01018`, `cost=1.5680`,
+  planMsAvg `15.98`.
 - `exact-small` (30 exact guillotine optima on `10×8×8` masks): `GuardedCost` mean gap **0.307%**
   with **26/30** exact hits (baseline: 2.23% mean gap, 14/30 exact hits); canonical `Cost` mean gap
   **2.27%** (baseline 3.43%, tail cases differ intentionally under the load cap).
-- Serial planning time is ~19 ms vs ~17.5 ms baseline per ~2.4M-cell case: a one-time offline cost,
-  not a solver-step cost. Surrogate gains trade a small global cross-rank cut increase for lower
-  halo/volume overhead; `Weights.CrossRankCut` is exposed for tuning with real phase timers.
-- Layouts fail G1 nowhere and `default` fails G2 nowhere; MLUPS is still unmeasured.
+- Serial planning time is ~16 ms per ~2.4M-cell case on the test host (full-corpus
+  `planMsAvg=15.98`): a one-time offline cost, not a solver-step cost. Surrogate gains trade a
+  small global cross-rank cut increase for lower halo/volume overhead.
+- Layouts fail G1 nowhere and `default` fails G2 nowhere; the full-loop MLUPS check is in
+  `docs/PERF.md` §2.
 
 ## 3. Open work
 
-- **MLUPS on non-uniform workloads**: compare against `RCBOptimization` (power-of-two ranks) using
-  per-step wall time and collide/comm/shared timers on fixed active work. Do not compute throughput
-  from owned `Base CellNum` AABB cells: trimming changes that denominator independently of active
-  work. Calibrate `Weights.CrossRankCut` and `Overlap` weights and `Threads` there.
 - **Default switch**: author decision on examples/tests moving to `RankFirstDecomposition`, with
-  geometry goldens, numerics checksums and checkpoint guidance updated in the same change.
+  geometry goldens, numerics checksums and checkpoint guidance updated in the same change. The
+  uniform/corner/slab comparisons in `PERF.md` §2 are the evidence; `MeasurePartition` on a live
+  helper reports `max_active`, overlap and cut alongside MLUPS.
+- **Weight calibration on a trade-off mask**: uniform/corner/slab did not distinguish
+  `Weights.CrossRankCut` or `Weights.Overlap`; a mask where halo, volume and cut faces disagree
+  (for example a porous or shell-shaped active region) is still needed to validate the defaults.
 - **AMR and large `Overlap`**: refined levels and AMR footprint weights need a separate design.
   For `params.Overlap > 1` on sparse masks, audit halo links against existing `SetupMPINbrs()`
   neighbour enumeration (which pairs blocks via `getExtBlock(1)`).

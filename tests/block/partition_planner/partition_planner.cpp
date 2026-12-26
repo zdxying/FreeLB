@@ -40,7 +40,6 @@
 #include "../../test_util.h"
 
 using T = FLOAT;
-using LatSet = D3Q19<T>;
 
 int Thread_Num = 1;
 
@@ -777,6 +776,111 @@ int main(int argc, char* argv[]) {
         }
       }
       CHECK(trimOk);
+    }
+
+    // Exact cut-plane face counts match a brute-force scan over the plane.
+    {
+      std::mt19937 rng(999);
+      std::vector<std::uint8_t> am(24 * 16 * 12, 0);
+      for (auto& v : am) v = (rng() % 100 < 30) ? 1 : 0;
+      BasicBlock<T, 3> rb(T(1),
+                          AABB<T, 3>(Vector<T, 3>{0, 0, 0},
+                                     Vector<T, 3>{24, 16, 12}),
+                          AABB<int, 3>(Vector<int, 3>{0, 0, 0},
+                                       Vector<int, 3>{23, 15, 11}));
+      flbgeo::PartitionGrid<T, 3> g(rb, am);
+      flbgeo::PartitionBox<3> bx;
+      const int lo[3] = {2, 1, 1};
+      const int hi[3] = {20, 14, 10};
+      for (int d = 0; d < 3; ++d) { bx.Lo[d] = lo[d]; bx.Hi[d] = hi[d]; }
+      const auto faces = flbgeo::ComputeCutFaceCounts(g, bx);
+      auto idx = [&](int x, int y, int z) {
+        return static_cast<std::size_t>(x) +
+               (static_cast<std::size_t>(y) +
+                static_cast<std::size_t>(z) * 16) *
+                   24;
+      };
+      bool ok = true;
+      for (int axis = 0; axis < 3; ++axis) {
+        for (int c = lo[axis] + 1; c <= hi[axis]; ++c) {
+          std::size_t brute = 0;
+          const int xlo = (axis == 0) ? c - 1 : lo[0];
+          const int xhi = (axis == 0) ? c - 1 : hi[0];
+          const int ylo = (axis == 1) ? c - 1 : lo[1];
+          const int yhi = (axis == 1) ? c - 1 : hi[1];
+          const int zlo = (axis == 2) ? c - 1 : lo[2];
+          const int zhi = (axis == 2) ? c - 1 : hi[2];
+          for (int z = zlo; z <= zhi; ++z)
+            for (int y = ylo; y <= yhi; ++y)
+              for (int x = xlo; x <= xhi; ++x) {
+                int p1[3] = {x, y, z};
+                int p2[3] = {x, y, z};
+                p2[axis] += 1;
+                if (am[idx(p1[0], p1[1], p1[2])] &&
+                    am[idx(p2[0], p2[1], p2[2])]) {
+                  ++brute;
+                }
+              }
+          if (faces[axis][static_cast<std::size_t>(c - lo[axis])] != brute) {
+            ok = false;
+          }
+        }
+      }
+      CHECK(ok);
+    }
+
+    // Layout validation rejects invalid rank tables, overlapping blocks,
+    // out-of-base blocks and uncovered active cells.
+    {
+      constexpr int B = 8;
+      auto mk = [&](int x0, int x1, int y0, int y1, int z0, int z1, int id) {
+        return BasicBlock<T, 3>(
+            T(1),
+            AABB<T, 3>(Vector<T, 3>{T(x0), T(y0), T(z0)},
+                       Vector<T, 3>{T(x1 + 1), T(y1 + 1), T(z1 + 1)}),
+            AABB<int, 3>(Vector<int, 3>{x0, y0, z0},
+                         Vector<int, 3>{x1, y1, z1}),
+            id);
+      };
+      const BasicBlock<T, 3> base = mk(0, B - 1, 0, B - 1, 0, B - 1, -1);
+      const auto active = std::vector<std::uint8_t>(
+          static_cast<std::size_t>(B) * B * B, 1);
+      std::string err;
+      const std::vector<BasicBlock<T, 3>> good = {
+          mk(0, 3, 0, B - 1, 0, B - 1, 0),
+          mk(4, B - 1, 0, B - 1, 0, B - 1, 1)};
+      CHECK(flbgeo::ValidatePartitionLayout(good, {{0}, {1}}, &err));
+      CHECK(err.empty());
+      CHECK(!flbgeo::ValidatePartitionLayout(good, {}, &err));
+      CHECK(!err.empty());
+      auto dupId = good;
+      dupId[1].setBlockId(0);
+      CHECK(!flbgeo::ValidatePartitionLayout(dupId, {{0}, {1}}, &err));
+      CHECK(!flbgeo::ValidatePartitionLayout(good, {{0}}, &err));
+      CHECK(!flbgeo::ValidatePartitionLayout(good, {{0}, {1, 7}}, &err));
+      CHECK(!flbgeo::ValidatePartitionLayout(good, {{0}, {0, 1}}, &err));
+      CHECK(flbgeo::ValidatePartitionLayout(good, {{0}, {1}}, &err));
+      CHECK(err.empty());
+
+      const auto mGood = flbgeo::MeasurePartitionLayout(base, active, good,
+                                                        {{0}, {1}}, 1, {}, &err);
+      CHECK(err.empty());
+      CHECK_EQ(mGood.TotalActive, active.size());
+
+      const std::vector<BasicBlock<T, 3>> overlap = {
+          mk(0, 5, 0, B - 1, 0, B - 1, 0),
+          mk(4, B - 1, 0, B - 1, 0, B - 1, 1)};
+      flbgeo::MeasurePartitionLayout(base, active, overlap, {{0}, {1}}, 1, {},
+                                    &err);
+      CHECK(!err.empty());
+      const std::vector<BasicBlock<T, 3>> outside = {
+          mk(0, B, 0, B - 1, 0, B - 1, 0)};
+      flbgeo::MeasurePartitionLayout(base, active, outside, {{0}}, 1, {}, &err);
+      CHECK(!err.empty());
+      const std::vector<BasicBlock<T, 3>> partial = {
+          mk(0, 3, 0, B - 1, 0, B - 1, 0)};
+      flbgeo::MeasurePartitionLayout(base, active, partial, {{0}}, 1, {}, &err);
+      CHECK(!err.empty());
     }
 
     // Repeated planning with refinement and custom weights is deterministic.

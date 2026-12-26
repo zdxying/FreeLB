@@ -1708,9 +1708,11 @@ void BlockGeometryHelper3D<T>::ApplyPartitionPlan(
 template <typename T>
 flbgeo::PartitionMetrics BlockGeometryHelper3D<T>::RankFirstDecomposition(
     flbgeo::PartitionParams params, bool verbose) {
+  const bool print = verbose || params.Verbose;
+  params.Verbose = false;
   flbgeo::PartitionPlan<T, 3> plan = PlanPartition(params);
   ApplyPartitionPlan(plan);
-  if (verbose) {
+  if (print) {
     IF_MPI_RANK(0) {
       flbgeo::PrintPartitionMetrics(plan.Metrics, "RankFirstDecomposition");
     }

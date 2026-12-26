@@ -25,6 +25,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -100,9 +101,6 @@ class PartitionGrid {
     }
   }
 
-  int getNx() const { return _Nx; }
-  int getNy() const { return _Ny; }
-  int getNz() const { return _Nz; }
   std::size_t getActiveFaces() const { return _ActiveFaces; }
   std::size_t getTotalActive() const { return _TotalActive; }
 
@@ -186,6 +184,45 @@ bool TrimBoxToActive(const PartitionGrid<T, D>& grid, PartitionBox<D>& box) {
   return true;
 }
 
+// Exact number of active-active faces crossing each cut plane of a box along
+// each axis.  Result[d][c - box.Lo[d]] is the count of pairs
+// (c-1, c) along axis d summed over the other two axes inside the box.
+template <typename T, unsigned int D>
+std::array<std::vector<std::size_t>, D> ComputeCutFaceCounts(
+    const PartitionGrid<T, D>& grid, const PartitionBox<D>& box) {
+  std::array<std::vector<std::size_t>, D> faces;
+  for (unsigned int d = 0; d < D; ++d) {
+    faces[d].assign(static_cast<std::size_t>(box.Hi[d] - box.Lo[d] + 2), 0);
+  }
+  const int z0 = (D == 3) ? box.Lo[2] : 0;
+  const int z1 = (D == 3) ? box.Hi[2] : 0;
+  for (int z = z0; z <= z1; ++z) {
+    for (int y = box.Lo[1]; y <= box.Hi[1]; ++y) {
+      for (int x = box.Lo[0]; x <= box.Hi[0]; ++x) {
+        Vector<int, D> loc;
+        if constexpr (D == 2) {
+          loc[0] = x;
+          loc[1] = y;
+        } else {
+          loc[0] = x;
+          loc[1] = y;
+          loc[2] = z;
+        }
+        if (!grid.activeAt(loc)) continue;
+        for (unsigned int d = 0; d < D; ++d) {
+          if (loc[d] >= box.Hi[d]) continue;
+          Vector<int, D> nb = loc;
+          nb[d] += 1;
+          if (grid.activeAt(nb)) {
+            ++faces[d][static_cast<std::size_t>(loc[d] + 1 - box.Lo[d])];
+          }
+        }
+      }
+    }
+  }
+  return faces;
+}
+
 template <unsigned int D>
 struct CutChoice {
   bool Valid = false;
@@ -199,8 +236,9 @@ struct CutChoice {
 // params.Weights: worst per-part active and allocated ratios (active against
 // the global rank target for crossRank, local block target for same-rank cuts),
 // the halo volume of the two trimmed child boxes over their base volume, and
-// the cut's share of the fixed global active-face count.  For crossRank ==
-// false (a cut between blocks on the same rank) the cross-rank cut term is zero.
+// for crossRank cuts the exact number of active-active faces across the cut
+// plane over the fixed global active-face count.  For crossRank == false (a
+// cut between blocks on the same rank) the cross-rank cut term is zero.
 // BlockOverhead is constant per target part budget and omitted from the argmin.
 template <typename T, unsigned int D>
 CutChoice<D> ChooseCut(const PartitionGrid<T, D>& grid,
@@ -222,7 +260,10 @@ CutChoice<D> ChooseCut(const PartitionGrid<T, D>& grid,
     const int aExt = box.Hi[a.Axis] - box.Lo[a.Axis] + 1;
     const int bExt = box.Hi[b.Axis] - box.Lo[b.Axis] + 1;
     if (aExt != bExt) return aExt > bExt;
-    if (a.Axis != b.Axis) return a.Axis < b.Axis;
+    // Prefer splitting higher axes first so the x extent stays longest: x is
+    // the contiguous index in every block field, and this matches the RCB
+    // layout order on a cube.
+    if (a.Axis != b.Axis) return a.Axis > b.Axis;
     return a.Cut < b.Cut;
   };
 
@@ -231,6 +272,8 @@ CutChoice<D> ChooseCut(const PartitionGrid<T, D>& grid,
   const double partsD = static_cast<double>(parts);
   const double activeFacesD = std::max(1.0, static_cast<double>(grid.getActiveFaces()));
   const PartitionCostWeights& w = params.Weights;
+  std::array<std::vector<std::size_t>, D> cutFaces;
+  if (crossRank) cutFaces = ComputeCutFaceCounts(grid, box);
 
   auto evalPos = [&](int axis, int c, CutChoice<D>& out) {
     out = CutChoice<D>{};
@@ -275,32 +318,34 @@ CutChoice<D> ChooseCut(const PartitionGrid<T, D>& grid,
     PartitionBox<D> trimR = right;
     TrimBoxToActive(grid, trimL);
     TrimBoxToActive(grid, trimR);
-    double allocL = 1.0, allocR = 1.0, baseL = 1.0, baseR = 1.0;
+    // Integer products keep axis permutations of the same box bit-identical,
+    // so the axis tie-break below is not decided by floating-point rounding.
+    std::size_t allocL = 1, allocR = 1, baseL = 1, baseR = 1;
     for (unsigned int d = 0; d < D; ++d) {
       const int nL = trimL.Hi[d] - trimL.Lo[d] + 1;
       const int nR = trimR.Hi[d] - trimR.Lo[d] + 1;
-      baseL *= static_cast<double>(nL);
-      baseR *= static_cast<double>(nR);
-      allocL *= static_cast<double>(nL + 2 * ov);
-      allocR *= static_cast<double>(nR + 2 * ov);
+      baseL *= static_cast<std::size_t>(nL);
+      baseR *= static_cast<std::size_t>(nR);
+      allocL *= static_cast<std::size_t>(nL + 2 * ov);
+      allocR *= static_cast<std::size_t>(nR + 2 * ov);
     }
+    const double allocLD = static_cast<double>(allocL);
+    const double allocRD = static_cast<double>(allocR);
     const double allocatedRatio =
-        std::max(allocL / lpD, allocR / rpD) / ((allocL + allocR) / partsD);
-    const double baseSum = baseL + baseR;
+        std::max(allocLD / lpD, allocRD / rpD) /
+        ((allocLD + allocRD) / partsD);
+    const double baseSum = static_cast<double>(baseL + baseR);
     const double overlapRatio =
-        baseSum > 0 ? (allocL + allocR - baseSum) / baseSum : 0.0;
+        baseSum > 0
+            ? (allocLD + allocRD - baseSum) / baseSum
+            : 0.0;
 
     double crossCutRatio = 0.0;
     if (crossRank) {
-      PartitionBox<D> planeLeft = box;
-      planeLeft.Lo[axis] = planeLeft.Hi[axis] = c - 1;
-      PartitionBox<D> planeRight = box;
-      planeRight.Lo[axis] = planeRight.Hi[axis] = c;
-      const double planeL =
-          static_cast<double>(grid.sumBox(planeLeft.Lo, planeLeft.Hi));
-      const double planeR =
-          static_cast<double>(grid.sumBox(planeRight.Lo, planeRight.Hi));
-      crossCutRatio = 0.5 * (planeL + planeR) / activeFacesD;
+      crossCutRatio =
+          static_cast<double>(
+              cutFaces[axis][static_cast<std::size_t>(c - box.Lo[axis])]) /
+          activeFacesD;
     }
 
     out.Valid = true;
@@ -425,13 +470,76 @@ BasicBlock<T, D> MakeBlockFromBox(const BasicBlock<T, D>& base,
                           AABB<int, D>(idxMin, idxMax), blockId);
 }
 
+// Pure check of a block table and rank assignment: non-negative unique block
+// ids and every block assigned to exactly one rank row.
+template <typename T, unsigned int D>
+bool ValidatePartitionLayout(
+    const std::vector<BasicBlock<T, D>>& blocks,
+    const std::vector<std::vector<int>>& rankBlocks,
+    std::string* error = nullptr) {
+  if (error != nullptr) error->clear();
+  auto fail = [&](const char* message) {
+    if (error != nullptr) *error = message;
+    return false;
+  };
+  std::unordered_map<int, std::size_t> indexOfId;
+  indexOfId.reserve(blocks.size());
+  for (std::size_t i = 0; i < blocks.size(); ++i) {
+    const int id = blocks[i].getBlockId();
+    if (id < 0 || !indexOfId.emplace(id, i).second) {
+      return fail("block ids must be non-negative and unique");
+    }
+  }
+  if (!blocks.empty() && rankBlocks.empty()) {
+    return fail("rank table is empty for a non-empty block set");
+  }
+  std::vector<std::uint8_t> seen(blocks.size(), 0);
+  std::size_t assigned = 0;
+  for (const std::vector<int>& row : rankBlocks) {
+    for (int id : row) {
+      const auto it = indexOfId.find(id);
+      if (it == indexOfId.end()) {
+        return fail("rank table references an unknown block id");
+      }
+      if (seen[it->second] != 0) {
+        return fail("block id is assigned more than once");
+      }
+      seen[it->second] = 1;
+      ++assigned;
+    }
+  }
+  if (assigned != blocks.size()) {
+    return fail("some blocks are not assigned to any rank");
+  }
+  return true;
+}
+
+// Metrics of a block table and rank assignment.  Invalid layouts (incomplete
+// or duplicate rank rows, overlapping or out-of-base blocks, uncovered active
+// cells) fail loudly unless `error` is supplied, in which case the message is
+// returned with the partial metrics.
 template <typename T, unsigned int D>
 PartitionMetrics MeasurePartitionLayout(
     const BasicBlock<T, D>& base, const std::vector<std::uint8_t>& active,
     const std::vector<BasicBlock<T, D>>& blocks,
     const std::vector<std::vector<int>>& rankBlocks, int overlap,
-    const PartitionCostWeights& weights = {}) {
+    const PartitionCostWeights& weights = {},
+    std::string* error = nullptr) {
+  if (error != nullptr) error->clear();
   PartitionMetrics m;
+  auto fail = [&](const std::string& message) -> PartitionMetrics {
+    if (error != nullptr) {
+      *error = message;
+      return m;
+    }
+    std::cerr << "[MeasurePartitionLayout]: " << message << std::endl;
+    exit(1);
+  };
+  std::string assignmentError;
+  if (!ValidatePartitionLayout(blocks, rankBlocks, &assignmentError)) {
+    return fail(assignmentError);
+  }
+
   const int nx = base.getNx();
   const int ny = base.getNy();
   const int nz = (D == 3) ? base.getNz() : 1;
@@ -446,35 +554,23 @@ PartitionMetrics MeasurePartitionLayout(
   m.RankBase.assign(static_cast<std::size_t>(ranks), 0);
   m.RankBlockCount.assign(static_cast<std::size_t>(ranks), 0);
 
-  // rankBlocks stores block ids; the vector index of a block is not
-  // guaranteed to equal its id after every decomposition step.
-  std::vector<int> blockRank(blocks.size(), -1);
+  std::vector<int> blockRank(blocks.size(), 0);
   if (!rankBlocks.empty()) {
-    int maxId = -1;
-    for (const BasicBlock<T, D>& b : blocks) {
-      maxId = std::max(maxId, b.getBlockId());
-    }
-    std::vector<int> rankOfId(static_cast<std::size_t>(maxId + 1), -1);
+    std::unordered_map<int, int> rankOfId;
+    rankOfId.reserve(blocks.size());
     for (int r = 0; r < static_cast<int>(rankBlocks.size()); ++r) {
       for (int id : rankBlocks[static_cast<std::size_t>(r)]) {
-        if (id >= 0 && id <= maxId) {
-          rankOfId[static_cast<std::size_t>(id)] = r;
-        }
+        rankOfId.emplace(id, r);
       }
     }
     for (std::size_t bi = 0; bi < blocks.size(); ++bi) {
-      const int id = blocks[bi].getBlockId();
-      const int r = (id >= 0 && id <= maxId)
-                        ? rankOfId[static_cast<std::size_t>(id)]
-                        : -1;
-      blockRank[bi] = r >= 0 ? r : 0;
+      blockRank[bi] = rankOfId.at(blocks[bi].getBlockId());
     }
-  } else {
-    for (std::size_t i = 0; i < blocks.size(); ++i) blockRank[i] = 0;
   }
 
   const int ov = overlap < 0 ? 0 : overlap;
   const Vector<int, D> baseIdxMin = base.getIdxBlock().getMin();
+  const Vector<int, D> baseMesh = base.getMesh();
   std::vector<int> ownerRank(totalCells, -1);
   std::vector<int> ownerBlock(totalCells, -1);
 
@@ -493,17 +589,18 @@ PartitionMetrics MeasurePartitionLayout(
                  nx;
     }
   };
-  auto inBase = [&](const Vector<int, D>& loc) -> bool {
-    if (loc[0] < 0 || loc[0] >= nx || loc[1] < 0 || loc[1] >= ny) return false;
-    if constexpr (D == 3) {
-      if (loc[2] < 0 || loc[2] >= nz) return false;
-    }
-    return true;
-  };
 
   for (std::size_t bi = 0; bi < blocks.size(); ++bi) {
     const BasicBlock<T, D>& b = blocks[bi];
     const int r = blockRank[bi];
+    const Vector<int, D> bMin = b.getIdxBlock().getMin();
+    const Vector<int, D> mesh = b.getMesh();
+    for (unsigned int d = 0; d < D; ++d) {
+      if (bMin[d] < baseIdxMin[d] ||
+          bMin[d] + mesh[d] > baseIdxMin[d] + baseMesh[d]) {
+        return fail("block extends outside the base block");
+      }
+    }
     m.TotalBase += b.getN();
     m.RankBase[static_cast<std::size_t>(r)] += b.getN();
     const std::size_t allocated =
@@ -512,33 +609,27 @@ PartitionMetrics MeasurePartitionLayout(
     m.RankAllocated[static_cast<std::size_t>(r)] += allocated;
     m.RankBlockCount[static_cast<std::size_t>(r)] += 1;
 
-    const Vector<int, D> bMin = b.getIdxBlock().getMin();
-    const Vector<int, D> mesh = b.getMesh();
     const int bx0 = mesh[0];
     const int by0 = mesh[1];
     const int bz0 = (D == 3) ? mesh[2] : 1;
     for (int z = 0; z < bz0; ++z) {
       for (int y = 0; y < by0; ++y) {
         for (int x = 0; x < bx0; ++x) {
-          Vector<int, D> loc;
-          if constexpr (D == 2) {
-            loc[0] = x;
-            loc[1] = y;
-          } else {
-            loc[0] = x;
-            loc[1] = y;
-            loc[2] = z;
-          }
           Vector<int, D> g;
-          for (unsigned int d = 0; d < D; ++d) {
-            g[d] = bMin[d] - baseIdxMin[d] + loc[d];
+          if constexpr (D == 2) {
+            g[0] = bMin[0] - baseIdxMin[0] + x;
+            g[1] = bMin[1] - baseIdxMin[1] + y;
+          } else {
+            g[0] = bMin[0] - baseIdxMin[0] + x;
+            g[1] = bMin[1] - baseIdxMin[1] + y;
+            g[2] = bMin[2] - baseIdxMin[2] + z;
           }
-          if (!inBase(g)) continue;
           const std::size_t id = cellId(g);
-          if (isActiveCell(id)) {
-            ownerRank[id] = r;
-            ownerBlock[id] = static_cast<int>(bi);
+          if (ownerBlock[id] >= 0) {
+            return fail("blocks overlap inside the base block");
           }
+          ownerRank[id] = r;
+          ownerBlock[id] = static_cast<int>(bi);
         }
       }
     }
@@ -560,17 +651,26 @@ PartitionMetrics MeasurePartitionLayout(
         if (!isActiveCell(id)) continue;
         ++m.TotalActive;
         const int r = ownerRank[id];
-        if (r >= 0 && r < ranks) {
-          ++m.RankActive[static_cast<std::size_t>(r)];
+        if (r < 0 || r >= ranks) {
+          return fail("an active cell is not covered by any block");
         }
-        for (int d = 0; d < static_cast<int>(D); ++d) {
+        ++m.RankActive[static_cast<std::size_t>(r)];
+        for (unsigned int d = 0; d < D; ++d) {
           Vector<int, D> nb = loc;
           nb[d] += 1;
-          if (!inBase(nb)) continue;
+          bool inside = true;
+          for (unsigned int k = 0; k < D; ++k) {
+            const int lim = (k == 0) ? nx : (k == 1 ? ny : nz);
+            if (nb[k] < 0 || nb[k] >= lim) inside = false;
+          }
+          if (!inside) continue;
           const std::size_t nid = cellId(nb);
           if (!isActiveCell(nid)) continue;
           ++m.TotalActiveFaces;
           const int nr = ownerRank[nid];
+          if (nr < 0 || nr >= ranks) {
+            return fail("an active cell is not covered by any block");
+          }
           if (nr != r) {
             ++m.CrossRankFaces;
           } else if (ownerBlock[nid] != ownerBlock[id]) {

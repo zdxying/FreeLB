@@ -1,6 +1,6 @@
 # FreeLB architecture and module map
 
-Status: current (factual; no implementation phase) | Updated: 2026-12-25 | Target: let a change find its place before any code is written
+Status: current (factual; no implementation phase) | Updated: 2026-12-26 | Target: let a change find its place before any code is written
 
 > This file records the present: where things are, which way dependencies point, how data is
 > organised. It records no open work; a defect or todo belongs to the topic that owns it.
@@ -135,20 +135,22 @@ owned-interior phases. Full-block traversal stays explicit for communication, pe
 writes, checkpoints, and ghosts an exchange does not refresh.
 
 For the decomposition the record can also fill a `GeometryFlagField` directly
-(`GeometryFlagField::Init(VoxelGeometry)`), which is the input
-`BlockGeometryHelper3D::FillAwareDecomposition` and the active-cell mask
-(`BlockGeometryHelper3D::BuildActiveMask`) count; `writeVoxelFlags` remains the field-layer path.
+(`GeometryFlagField::Init(VoxelGeometry)`), which is the input of both
+`BlockGeometryHelper3D::FillAwareDecomposition` and the active-cell mask used by the planner
+(`BlockGeometryHelper3D::BuildActiveMask`; the 2-D helper has no flag field and treats every base
+cell as active). `writeVoxelFlags` remains the field-layer path.
 The split is a helper method, not a storage policy: `FillAwareDecomposition` accepts a cut only
 when the whole split subtree lowers the dense footprint (base box plus overlap halo), so its
 block table is derived from the geometry and is the same for every rank count. The rank-first
 planner (`flbgeo::PlanPartition`, helper `PlanPartition`/`RankFirstDecomposition`) instead cuts
 active-cell boxes recursively across ranks and then per-rank blocks (`Threads`), guiding cuts with
-active weight, trimmed-box halo/volume estimates and a global rank-load soft cap. Helper
-`PlanPartition` is offline (`Ranks < 1` resolves to `mpi().getSize()`) and never touches the helper;
-installing a plan (`ApplyPartitionPlan`/`RankFirstDecomposition`) requires `RankBlocks` to have one
-row per process, rebuilds pointers and MPI neighbours, and its block table depends on the rank
-count. `Metrics.Cost` and `MeasurePartition` use the same canonical `ComputePartitionCost` weights,
-and `ValidateActiveCoverage()` enforces one owner per active cell.
+active weight, trimmed-box halo/volume estimates, exact cut-plane faces and a global rank-load
+soft cap. Helper `PlanPartition` is offline (`Ranks < 1` resolves to `mpi().getSize()`) and never
+touches the helper; installing a plan (`ApplyPartitionPlan`/`RankFirstDecomposition`) requires
+`RankBlocks` to have one row per process, rebuilds pointers and MPI neighbours, and its block
+table depends on the rank count. `Metrics.Cost` and `MeasurePartition` use the same canonical
+`ComputePartitionCost` weights; `MeasurePartitionLayout` rejects incomplete or overlapping block
+tables instead of counting them, and `ValidateActiveCoverage()` enforces one owner per active cell.
 
 **POP storage and policy**: `POP<T,q>` wraps `FREELB_POP_ARRAY<PopStorage<T>>`, where
 `PopStorage` is `__half` under FP16. The policies are `DirectPop` (recompute the address from

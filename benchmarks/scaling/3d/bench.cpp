@@ -1,8 +1,15 @@
 // full-loop scaling benchmark, 3D
 //
-//   ./scaling_bench3d.exe [N] [blocksPerSide] [steps] [blocks|rcb] [threads] [full|hidden] [poison|poisonpost]
+//   ./scaling_bench3d.exe [N] [blocksPerSide] [steps] [blocks|rcb|planner|adaptive]
+//                         [threads] [full|hidden] [poison|poisonpost]
+//                         [uniform|corner|slab] [planBlocks] [cutW] [overlapW]
 //   ./scaling_bench3d.exe --describe          print sizeof(FLOAT) and the compiler, no MPI
 //   mpirun -np 8 ./scaling_bench3d.exe 128 4 50 blocks 1 full
+//   mpirun -np 4 ./scaling_bench3d.exe 128 4 50 planner 1 full none slab
+//
+// Non-uniform geometries (corner, slab) report MLUPS on owned non-void cells,
+// which is the same active workload for every decomposition; planBlocks is the
+// planner's blocks-per-rank target, cutW/overlapW override its search weights.
 //
 // One step is the whole solver loop:
 //
@@ -43,6 +50,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <string>
 
 #include "freelb.h"
 #include "freelb.hh"
@@ -56,6 +64,36 @@ static constexpr std::uint8_t VoidFlag = std::uint8_t(1);
 static constexpr std::uint8_t AABBFlag = std::uint8_t(2);
 static constexpr std::uint8_t BouncebackFlag = std::uint8_t(4);
 static constexpr std::uint8_t BBMovingWallFlag = std::uint8_t(8);
+
+enum class Decomp { Blocks, Rcb, Planner, Adaptive };
+
+flbgeo::VoxelGeometry<T> makeRecord(int N, const std::string& geom) {
+  const AABB<T, 3> domain(Vector<T, 3>{}, Vector<T, 3>{T(N), T(N), T(N)});
+  flbgeo::VoxelGeometryBuilder<T> builder(N, N, N, domain, T(1), T(1.5));
+  builder.addBox(domain, 1, 1, flbgeo::VoxelRole::Domain);
+  if (geom == "corner") {
+    const T h = T(N / 2);
+    builder.addBox(AABB<T, 3>(Vector<T, 3>{h, T(0), T(0)},
+                              Vector<T, 3>{T(N), T(N), T(N)}),
+                   2, 2, flbgeo::VoxelRole::Solid);
+    builder.addBox(AABB<T, 3>(Vector<T, 3>{T(0), h, T(0)},
+                              Vector<T, 3>{h, T(N), T(N)}),
+                   2, 2, flbgeo::VoxelRole::Solid);
+    builder.addBox(AABB<T, 3>(Vector<T, 3>{T(0), T(0), h},
+                              Vector<T, 3>{h, h, T(N)}),
+                   2, 2, flbgeo::VoxelRole::Solid);
+  } else if (geom == "slab") {
+    const T hx = T(N / 2);
+    const T hz = T(N / 4);
+    builder.addBox(AABB<T, 3>(Vector<T, 3>{hx, T(0), T(0)},
+                              Vector<T, 3>{T(N), T(N), T(N)}),
+                   2, 2, flbgeo::VoxelRole::Solid);
+    builder.addBox(AABB<T, 3>(Vector<T, 3>{T(0), T(0), hz},
+                              Vector<T, 3>{hx, T(N), T(N)}),
+                   2, 2, flbgeo::VoxelRole::Solid);
+  }
+  return builder.build();
+}
 
 using FIELDS = TypePack<RHO<T>, VELOCITY<T, LatSet::d>, POP<T, LatSet::q>>;
 using CELL = Cell<T, LatSet, FIELDS>;
@@ -81,6 +119,9 @@ struct Sim {
   BaseConverter<T> Conv;
   LatMgr* Lattice;
   std::size_t owned;
+  flbgeo::PartitionMetrics partitionMetrics;
+  Decomp decomp;
+  std::string geom;
   // halo-poison probe: per-block receive cells that no block reads as a send
   // source, built once from the communicators before the first step
   std::vector<std::vector<std::size_t>> poisonCells;
@@ -94,7 +135,9 @@ struct Sim {
   // also destroys the values the next collision consumes as input.
   bool poisonAfterCollide;
 
-  Sim(int N, int b, bool rcb)
+  Sim(int N, int b, Decomp decompIn, const std::string& geomIn,
+      int plannerThreads = 1, double crossWeight = 0.5,
+      double overlapWeight = 0.5)
       : cavity(Vector<T, 3>{}, Vector<T, 3>{T(N), T(N), T(N)}),
         toplid(Vector<T, 3>{T(1), T(1), T(N - 1)}, Vector<T, 3>{T(N - 1), T(N - 1), T(N)}),
         GeoHelper(N, N, N, cavity, T(1), 20),
@@ -103,35 +146,55 @@ struct Sim {
         Conv(LatSet::cs2),
         Lattice(nullptr),
         owned(0),
+        decomp(decompIn),
+        geom(geomIn),
         recvCellNum(0),
         excludedCellNum(0),
         allocatedCellNum(0),
         ownedCellNum(0),
         poisonAfterCollide(false) {
-    if (rcb) {
-      // cobisect splits the longest axis at the median cell count read from the
-      // helper's flag field, so the field must describe the domain first; an
-      // uninitialised field is all void and produces empty blocks.  Flag 1 is
-      // the void value RCBOptimization assumes.
-      flbgeo::VoxelGeometryBuilder<T> builder(N, N, N, cavity, T(1));
-      builder.addBox(cavity, 0, 0, flbgeo::VoxelRole::Domain);
-      flbgeo::VoxelGeometry<T> geo = builder.build();
-      GeoHelper.getFlagField().Init(geo, std::uint8_t{2}, VoidFlag);
+    // The active-cell flag field is the input of the active-aware
+    // decompositions (RCB median, planner, adaptive) and of the partition
+    // metrics; an uninitialised field is all void and would yield empty blocks.
+    const flbgeo::VoxelGeometry<T> record = makeRecord(N, geom);
+    GeoHelper.getFlagField().Init(record, AABBFlag, VoidFlag);
+    if (decomp == Decomp::Rcb) {
       GeoHelper.RCBOptimization(mpi().getSize());
+      GeoHelper.LoadBalancing(mpi().getSize());
+    } else if (decomp == Decomp::Planner) {
+      flbgeo::PartitionParams p;
+      p.Ranks = mpi().getSize();
+      p.Threads = plannerThreads;
+      p.Overlap = GeoHelper.getOverlap();
+      p.Weights.CrossRankCut = crossWeight;
+      p.Weights.Overlap = overlapWeight;
+      GeoHelper.RankFirstDecomposition(p, false);
+    } else if (decomp == Decomp::Adaptive) {
+      GeoHelper.CreateBlocks(1, 1, 1);
+      GeoHelper.AdaptiveOptimization(mpi().getSize());
+      GeoHelper.LoadBalancing(mpi().getSize());
     } else {
       GeoHelper.CreateBlocks(b, b, b);
+      GeoHelper.LoadBalancing(mpi().getSize());
     }
-    GeoHelper.LoadBalancing(mpi().getSize());
+    partitionMetrics = GeoHelper.MeasurePartition(GeoHelper.getOverlap());
 
     Geo = new BlockGeometry3D<T>(GeoHelper);
-    owned = Geo->getBaseCellNum();
     Conv.ConvertFromRT(T(1), T(0.56), T(0.001), T(N), T(0.1), T(0.02));
     FlagFM = new FlagMgr(*Geo, VoidFlag);
-    FlagFM->forEach(cavity, [&](FLAG& field, std::size_t id) { field.SetField(id, AABBFlag); });
-    FlagFM->template SetupBoundary<LatSet>(cavity, BouncebackFlag);
+    flbgeo::writeVoxelFlags(record, *FlagFM, AABBFlag, VoidFlag);
+    // Flag-domain walls: bulk cells adjacent to void become bounce-back, and
+    // void cells stay void for every decomposition shape.
+    FlagFM->template SetupBoundary<LatSet>(AABBFlag, VoidFlag, BouncebackFlag);
     FlagFM->forEach(toplid, [&](FLAG& field, std::size_t id) {
-      if (util::isFlag(field.get(id), BouncebackFlag)) field.SetField(id, BBMovingWallFlag);
+      if (util::isFlag(field.get(id), BouncebackFlag)) {
+        field.SetField(id, BBMovingWallFlag);
+      }
     });
+    // Fixed active workload: owned non-void cells, not the AABB base cells of
+    // the blocks, so trimmed decompositions share the same throughput
+    // denominator.
+    owned = Geo->getTotalOwnedCellNum(*FlagFM, VoidFlag);
 
     ValuePack<T, Vector<T, LatSet::d>, T> iv(Conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
     Lattice = new LatMgr(*Geo, iv, Conv);
@@ -262,17 +325,37 @@ int main(int argc, char** argv) {
   const int N = argc > 1 ? std::atoi(argv[1]) : 128;
   const int b = argc > 2 ? std::atoi(argv[2]) : 4;
   const int steps = argc > 3 ? std::atoi(argv[3]) : 50;
-  const bool rcb = argc > 4 && std::strcmp(argv[4], "rcb") == 0;
+  Decomp decomp = Decomp::Blocks;
+  if (argc > 4) {
+    if (std::strcmp(argv[4], "rcb") == 0) {
+      decomp = Decomp::Rcb;
+    } else if (std::strcmp(argv[4], "planner") == 0) {
+      decomp = Decomp::Planner;
+    } else if (std::strcmp(argv[4], "adaptive") == 0) {
+      decomp = Decomp::Adaptive;
+    } else if (std::strcmp(argv[4], "blocks") != 0) {
+      std::fprintf(stderr, "unknown decomposition: %s\n", argv[4]);
+      return 1;
+    }
+  }
   Thread_Num = argc > 5 ? std::atoi(argv[5]) : 1;
   const bool hidden = argc > 6 && std::strcmp(argv[6], "hidden") == 0;
   const bool poisonPost = argc > 7 && std::strcmp(argv[7], "poisonpost") == 0;
   const bool poison = (argc > 7 && std::strcmp(argv[7], "poison") == 0) || poisonPost;
+  const std::string geom = argc > 8 ? argv[8] : "uniform";
+  if (geom != "uniform" && geom != "corner" && geom != "slab") {
+    std::fprintf(stderr, "unknown geometry: %s\n", geom.c_str());
+    return 1;
+  }
+  const int plannerThreads = argc > 9 ? std::atoi(argv[9]) : 1;
+  const double crossWeight = argc > 10 ? std::atof(argv[10]) : 0.5;
+  const double overlapWeight = argc > 11 ? std::atof(argv[11]) : 0.5;
   if (poison && hidden) {
     std::fprintf(stderr, "[poison] only the full schedule has a halo to poison\n");
     return 1;
   }
 
-  Sim sim(N, b, rcb);
+  Sim sim(N, b, decomp, geom, plannerThreads, crossWeight, overlapWeight);
   sim.poisonAfterCollide = poisonPost;
 
   // Decomposition and message layout, so a row in the results file can be read
@@ -287,15 +370,27 @@ int main(int argc, char** argv) {
       perRank[comm.TargetRank] += comm.Cells.size();
     }
   }
+  const char* decompName = decomp == Decomp::Rcb       ? "rcb"
+                           : decomp == Decomp::Planner ? "planner"
+                           : decomp == Decomp::Adaptive ? "adaptive"
+                                                        : "blocks";
   if (mpi().getRank() == 0) {
     std::printf("[config] N=%d b=%d ranks=%d steps=%d threads=%d decomp=%s "
-                "schedule=%s\n",
-                N, b, mpi().getSize(), steps, Thread_Num, rcb ? "rcb" : "blocks",
-                hidden ? "hidden" : "full");
+                "schedule=%s geom=%s plan_threads=%d cut_w=%.3f ov_w=%.3f\n",
+                N, b, mpi().getSize(), steps, Thread_Num, decompName,
+                hidden ? "hidden" : "full", geom.c_str(), plannerThreads,
+                crossWeight, overlapWeight);
     std::printf("[layout] local blocks=%zu  communicators/step=%zu  cells/comm=%.1f\n", blocks,
                 entries, entries ? double(commCells) / entries : 0.0);
     std::printf("[layout] coalesced messages/step=%zu  cells/message=%.1f\n", perRank.size(),
                 perRank.empty() ? 0.0 : double(commCells) / perRank.size());
+    const auto& pm = sim.partitionMetrics;
+    std::printf("[partition] blocks=%d max_blocks/rank=%d active=%zu "
+                "max_active=%.4f overlap=%.4f max_alloc=%.4f max_base=%.4f "
+                "cut=%.5f cost=%.4f\n",
+                pm.Blocks, pm.MaxBlocksPerRank, pm.TotalActive, pm.MaxActiveRatio,
+                pm.OverlapRatio, pm.MaxAllocatedRatio, pm.MaxBaseRatio,
+                pm.CrossRankCutRatio, pm.Cost);
     std::printf("  Base CellNum: %zu\n", sim.owned);
   }
 

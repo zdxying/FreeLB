@@ -39,8 +39,12 @@
 # Environment:
 #   ENGINE      full|hidden (default full; full is 3d only)
 #   N B STEPS   domain edge, blocks per side, timed steps (default 128 4 50)
-#   DECOMP      blocks|rcb (default blocks; rcb is 3d only)
+#   DECOMP      blocks|rcb|planner|adaptive (default blocks; non-blocks 3d only)
 #   THREADS     OpenMP threads per rank, full engine only (default 1)
+#   GEOM        uniform|corner|slab (default uniform; 3d full engine only)
+#   PLAN_THREADS blocks per rank for DECOMP=planner (default 1)
+#   CUT_WEIGHT  planner CrossRankCut search weight (default 0.5)
+#   OVERLAP_WEIGHT planner Overlap search weight (default 0.5)
 #   SCHEDULE    full|hidden step schedule inside the full engine (default full)
 #   RANKS       rank list (default "1 2 4 8")
 #   BASE_RANKS  rank count used as the 100% efficiency point (default 1; it
@@ -67,6 +71,10 @@ ENGINE=${ENGINE:-full}
 DECOMP=${DECOMP:-blocks}
 THREADS=${THREADS:-1}
 SCHEDULE=${SCHEDULE:-full}
+GEOM=${GEOM:-uniform}
+PLAN_THREADS=${PLAN_THREADS:-1}
+CUT_WEIGHT=${CUT_WEIGHT:-0.5}
+OVERLAP_WEIGHT=${OVERLAP_WEIGHT:-0.5}
 
 if [ "$ENGINE" = "hidden" ]; then
   EXE=../hidden_comm/$SUB/$BENCH.exe
@@ -82,12 +90,28 @@ if [ "$DIM" = "2d" ] && [ "$ENGINE" = "full" ]; then
   echo "ENGINE=full is implemented for 3d only" >&2
   exit 2
 fi
-# The 2d benchmark ignores a fourth argument, so passing rcb there would silently
-# measure the fixed grid instead.
-if [ "$DIM" = "2d" ] && [ "$DECOMP" = "rcb" ]; then
-  echo "DECOMP=rcb is implemented for 3d only" >&2
+# The 2d benchmark ignores a fourth argument, so passing a non-blocks
+# decomposition there would silently measure the fixed grid instead.
+if [ "$DIM" = "2d" ] && [ "$DECOMP" != "blocks" ]; then
+  echo "DECOMP=$DECOMP is implemented for 3d only" >&2
   exit 2
 fi
+if [ "$ENGINE" = "hidden" ] && [ "$DECOMP" != "blocks" ]; then
+  echo "DECOMP=$DECOMP is implemented for the full engine only" >&2
+  exit 2
+fi
+case "$DECOMP" in
+  blocks|rcb|planner|adaptive) ;;
+  *) echo "unknown DECOMP=$DECOMP (expected blocks, rcb, planner or adaptive)" >&2; exit 2 ;;
+esac
+if [ "$ENGINE" = "hidden" ] && [ "$GEOM" != "uniform" ]; then
+  echo "GEOM=$GEOM is implemented for the full engine only" >&2
+  exit 2
+fi
+case "$GEOM" in
+  uniform|corner|slab) ;;
+  *) echo "unknown GEOM=$GEOM (expected uniform, corner or slab)" >&2; exit 2 ;;
+esac
 RANKS=${RANKS:-"1 2 4 8"}
 BASE_RANKS=${BASE_RANKS:-1}
 case " $RANKS " in
@@ -136,7 +160,8 @@ run_once() {  # np
     out=$("$MPIRUN" $(launcher_args "$np") -np "$np" "$EXE" "$N" "$B" "$STEPS" "$DECOMP" 2>"$err")
   else
     out=$("$MPIRUN" $(launcher_args "$np") -np "$np" "$EXE" "$N" "$B" "$STEPS" "$DECOMP" \
-      "$THREADS" "$SCHEDULE" 2>"$err")
+      "$THREADS" "$SCHEDULE" none "$GEOM" "$PLAN_THREADS" "$CUT_WEIGHT" "$OVERLAP_WEIGHT" \
+      2>"$err")
   fi
   if [ -z "$out" ]; then
     echo "  np=$np: no result; first lines of stderr:" >&2
@@ -193,11 +218,15 @@ measure() {  # np
 
 if [ "$DECOMP" = "rcb" ]; then
   echo "== strong scaling, $DIM, engine=$ENGINE, domain ${N}^${DIMN}, RCB: one compact block per rank, ${STEPS} steps"
+elif [ "$DECOMP" = "planner" ]; then
+  echo "== strong scaling, $DIM, engine=$ENGINE, domain ${N}^${DIMN}, rank-first planner: ${PLAN_THREADS} block(s)/rank, ${STEPS} steps"
+elif [ "$DECOMP" = "adaptive" ]; then
+  echo "== strong scaling, $DIM, engine=$ENGINE, domain ${N}^${DIMN}, AdaptiveOptimization + greedy, ${STEPS} steps"
 else
   echo "== strong scaling, $DIM, engine=$ENGINE, domain ${N}^${DIMN}, ${B}^${DIMN}=${BLOCKS} blocks of edge ${EDGE}, ${STEPS} steps"
 fi
 if [ "$ENGINE" = "full" ]; then
-  echo "== threads/rank=$THREADS  schedule=$SCHEDULE"
+  echo "== threads/rank=$THREADS  schedule=$SCHEDULE  geom=$GEOM  cut_w=$CUT_WEIGHT  ov_w=$OVERLAP_WEIGHT"
 fi
 echo "== host: $(lscpu | sed -n 's/^Model name: *//p' | head -1), ${SLOTS} slots, $($MPIRUN --version 2>/dev/null | head -1)"
 if [ "$ENGINE" = "hidden" ]; then
@@ -221,7 +250,7 @@ if [ "$ENGINE" = "full" ] && [ -x "$EXE" ]; then
 fi
 
 {
-  echo "# scaling $DIM engine=$ENGINE scalar=${SCALAR:--} cc=${CCVER:--} N=$N B=$B steps=$STEPS decomp=$DECOMP threads=$THREADS schedule=$SCHEDULE base_ranks=$BASE_RANKS ucx_dev=${UCX_NET_DEVICES:-default} host=$(lscpu | sed -n 's/^Model name: *//p' | head -1) slots=$SLOTS date=$STAMP"
+  echo "# scaling $DIM engine=$ENGINE scalar=${SCALAR:--} cc=${CCVER:--} N=$N B=$B steps=$STEPS decomp=$DECOMP threads=$THREADS schedule=$SCHEDULE geom=$GEOM plan_threads=$PLAN_THREADS cut_w=$CUT_WEIGHT ov_w=$OVERLAP_WEIGHT base_ranks=$BASE_RANKS ucx_dev=${UCX_NET_DEVICES:-default} host=$(lscpu | sed -n 's/^Model name: *//p' | head -1) slots=$SLOTS date=$STAMP"
   echo "ranks,blocks,edge,cells_owned_per_rank,best_s,mlups_owned_agg,efficiency,comm_pct,collide_pct,send_pct,recv_pct,waitall_pct,set_pct,shared_pct"
 } > "$OUT"
 
@@ -237,7 +266,13 @@ for np in $RANKS; do
   # count nor a single edge describes it.
   blk=$BLOCKS
   edg=$EDGE
-  if [ "$DECOMP" = "rcb" ]; then blk=$np; edg="-"; fi
+  if [ "$DECOMP" = "rcb" ]; then
+    blk=$np; edg="-"
+  elif [ "$DECOMP" = "planner" ]; then
+    blk=$(( np * PLAN_THREADS )); edg="-"
+  elif [ "$DECOMP" = "adaptive" ]; then
+    blk="?"; edg="-"
+  fi
   eff=$( [ "$BASE" != "0" ] && awk -v m="$mlups" -v n="$np" -v b="$BASE" -v br="$BASE_RANKS" 'BEGIN { printf "%.1f", 100*m*br/(n*b) }' || echo "-" )
   comm=$(awk -v a="$sd" -v b="$rc" -v c="$wt" -v d="$st" -v e="$sh" \
     'BEGIN { printf "%.1f", a+b+c+d+e }')
