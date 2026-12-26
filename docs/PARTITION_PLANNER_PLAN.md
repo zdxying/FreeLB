@@ -45,9 +45,10 @@ G2 is a gate because a synchronous solver step runs at its slowest rank's speed 
 
 ## 2. Evidence
 
-`tests/block/partition_planner` (4-rank MPI): **176 checks, 0 failures**; also passes with 1, 3
-and 6 ranks. It covers real 2-D/3-D geometry and halo exchanges, coverage, validation rejection,
-exact small-instance gap `< 5%`, exact cut-face counts and a 16-case corpus smoke subset.
+`tests/block/partition_planner` (4-rank MPI): **196 checks, 0 failures**; also passes with 1, 3
+and 6 ranks. It covers real 2-D/3-D geometry and halo exchanges (including a gap-slab
+`Overlap=1/2` cross-rank fixture), coverage, validation rejection, exact small-instance gap
+`< 5%`, exact cut-face counts and a 16-case corpus smoke subset.
 `make test-cpu`: `PASS: 52 FAIL: 0 SKIP: 9`. `tools/check_headers.sh`: only the recorded
 `src/utils/cuda_device.h` baseline fails.
 
@@ -56,9 +57,11 @@ best of 4 runs; host and commands in `docs/PERF.md` §2): the planner matches RC
 (~50 vs ~50 MLUPS) and `corner` (~60 vs ~59), and beats RCB on the non-cubic `slab` (~64.9 vs
 ~57.1, +14%, cost 1.336 vs 1.355, overlap 0.164 vs 0.196). `AdaptiveOptimization` + greedy is
 3.5-4x slower on `corner`/`slab` (active ratio 4.0/2.0). Planner `Threads=1` beats `Threads=2`
-on `slab` (overlap 0.164 -> 0.199); a sweep of `Weights.CrossRankCut` in {0, 0.25, 0.5, 1} and
-`Weights.Overlap` in {0, 0.25, 0.5, 1} left the uniform/corner/slab layouts unchanged, so the
-default weights stay until a mask with a cut-vs-halo trade-off is measured.
+on `slab` (overlap 0.164 -> 0.199). On the `shell` fixture with `planBlocks=2`,
+`Weights.Overlap=0` raises overlap `0.1995 -> 0.2161` and Cost `1.4216 -> 1.4334` while
+`0.25/0.5/1.0` keep the same layout; `Weights.CrossRankCut` in {0, 0.25, 0.5, 1} (also 2, 5, 20)
+left the tested layouts unchanged. Default weights stay; cross-rank cut calibration still needs
+a fixture where cut-face and halo terms disagree at rank cuts.
 
 Uniform case is 60^3 and corner case is a 32^3 domain with active cells only in the 16^3 corner;
 default metrics match RCB on both (table from `MeasurePartition(1)`):
@@ -110,9 +113,9 @@ Other measured facts on the same corpus and `exact-small` (`./partition_planner_
   geometry goldens, numerics checksums and checkpoint guidance updated in the same change. The
   uniform/corner/slab comparisons in `PERF.md` §2 are the evidence; `MeasurePartition` on a live
   helper reports `max_active`, overlap and cut alongside MLUPS.
-- **Weight calibration on a trade-off mask**: uniform/corner/slab did not distinguish
-  `Weights.CrossRankCut` or `Weights.Overlap`; a mask where halo, volume and cut faces disagree
-  (for example a porous or shell-shaped active region) is still needed to validate the defaults.
+- **Cross-rank cut weight calibration**: `Weights.Overlap` is validated on the `shell` fixture
+  (`Threads > 1`, see §2), but no fixture yet makes `Weights.CrossRankCut` change a rank-cut
+  layout; a mask where cut-face and halo terms disagree at rank cuts is still needed.
 - **AMR and large `Overlap`**: refined levels and AMR footprint weights need a separate design.
   For `params.Overlap > 1` on sparse masks, audit halo links against existing `SetupMPINbrs()`
   neighbour enumeration (which pairs blocks via `getExtBlock(1)`).

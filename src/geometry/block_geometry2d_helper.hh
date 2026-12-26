@@ -307,12 +307,16 @@ void BlockGeometryHelper2D<T>::SetupMPINbrs() {
   for (std::size_t iRank = 0; iRank < getAllBlockIndices().size(); ++iRank) {
     for (int blockid : getAllBlockIndices()[iRank]) {
       std::vector<std::pair<int, int>> &nbrsvec = _MPIBlockNbrs[blockid];
-      const BasicBlock<T, 2> block = getAllBasicBlock(static_cast<std::size_t>(blockid)).getExtBlock(1);
+      // A neighbor can lie beyond the first halo layer when overlap > 1:
+      // full-overlap (All) exchange needs every block that overlaps it.
+      const BasicBlock<T, 2> block =
+          getAllBasicBlock(static_cast<std::size_t>(blockid))
+              .getExtBlock(getOverlap());
       // for all blocks in all ranks except iRank
       for (std::size_t nRank = 0; nRank < getAllBlockIndices().size(); ++nRank) {
         if (nRank != iRank) {
           for (int nblockid : getAllBlockIndices()[nRank]) {
-            // like SetupNbrs() in BlockGeometry2D, we use baseblock here, NO need to use extblock
+            // The neighbor side is tested against its base block.
             const BasicBlock<T, 2> nbaseblock = getAllBasicBlock(static_cast<std::size_t>(nblockid));
             if (isOverlapped(block, nbaseblock))
               nbrsvec.push_back(std::make_pair(nRank, nblockid));

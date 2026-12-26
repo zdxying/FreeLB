@@ -41,7 +41,7 @@
 #   N B STEPS   domain edge, blocks per side, timed steps (default 128 4 50)
 #   DECOMP      blocks|rcb|planner|adaptive (default blocks; non-blocks 3d only)
 #   THREADS     OpenMP threads per rank, full engine only (default 1)
-#   GEOM        uniform|corner|slab (default uniform; 3d full engine only)
+#   GEOM        uniform|corner|slab|shell (default uniform; 3d full engine only)
 #   PLAN_THREADS blocks per rank for DECOMP=planner (default 1)
 #   CUT_WEIGHT  planner CrossRankCut search weight (default 0.5)
 #   OVERLAP_WEIGHT planner Overlap search weight (default 0.5)
@@ -109,8 +109,8 @@ if [ "$ENGINE" = "hidden" ] && [ "$GEOM" != "uniform" ]; then
   exit 2
 fi
 case "$GEOM" in
-  uniform|corner|slab) ;;
-  *) echo "unknown GEOM=$GEOM (expected uniform, corner or slab)" >&2; exit 2 ;;
+  uniform|corner|slab|shell) ;;
+  *) echo "unknown GEOM=$GEOM (expected uniform, corner, slab or shell)" >&2; exit 2 ;;
 esac
 RANKS=${RANKS:-"1 2 4 8"}
 BASE_RANKS=${BASE_RANKS:-1}

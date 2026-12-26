@@ -2,14 +2,15 @@
 //
 //   ./scaling_bench3d.exe [N] [blocksPerSide] [steps] [blocks|rcb|planner|adaptive]
 //                         [threads] [full|hidden] [poison|poisonpost]
-//                         [uniform|corner|slab] [planBlocks] [cutW] [overlapW]
+//                         [uniform|corner|slab|shell] [planBlocks] [cutW] [overlapW]
 //   ./scaling_bench3d.exe --describe          print sizeof(FLOAT) and the compiler, no MPI
 //   mpirun -np 8 ./scaling_bench3d.exe 128 4 50 blocks 1 full
 //   mpirun -np 4 ./scaling_bench3d.exe 128 4 50 planner 1 full none slab
 //
-// Non-uniform geometries (corner, slab) report MLUPS on owned non-void cells,
-// which is the same active workload for every decomposition; planBlocks is the
-// planner's blocks-per-rank target, cutW/overlapW override its search weights.
+// Non-uniform geometries (corner, slab, shell) report MLUPS on owned non-void
+// cells, which is the same active workload for every decomposition;
+// planBlocks is the planner's blocks-per-rank target, cutW/overlapW override
+// its search weights.
 //
 // One step is the whole solver loop:
 //
@@ -90,6 +91,23 @@ flbgeo::VoxelGeometry<T> makeRecord(int N, const std::string& geom) {
                    2, 2, flbgeo::VoxelRole::Solid);
     builder.addBox(AABB<T, 3>(Vector<T, 3>{T(0), T(0), hz},
                               Vector<T, 3>{hx, T(N), T(N)}),
+                   2, 2, flbgeo::VoxelRole::Solid);
+  } else if (geom == "shell") {
+    const T h = T(N / 2);
+    builder.addBox(AABB<T, 3>(Vector<T, 3>{h, T(0), T(0)},
+                              Vector<T, 3>{T(N), T(N), T(N)}),
+                   2, 2, flbgeo::VoxelRole::Solid);
+    builder.addBox(AABB<T, 3>(Vector<T, 3>{T(0), h, T(0)},
+                              Vector<T, 3>{h, T(N), T(N)}),
+                   2, 2, flbgeo::VoxelRole::Solid);
+    builder.addBox(AABB<T, 3>(Vector<T, 3>{T(0), T(0), h},
+                              Vector<T, 3>{h, h, T(N)}),
+                   2, 2, flbgeo::VoxelRole::Solid);
+    // Off-centre, anisotropic cavity: axes trade cut-face area against
+    // trimmed-box halo, which makes the planner weights observable.
+    builder.addBox(AABB<T, 3>(Vector<T, 3>{T(N / 8), T(N / 8), T(N / 8)},
+                              Vector<T, 3>{T(7 * N / 16), T(N / 4),
+                                           T(3 * N / 8)}),
                    2, 2, flbgeo::VoxelRole::Solid);
   }
   return builder.build();
@@ -343,7 +361,8 @@ int main(int argc, char** argv) {
   const bool poisonPost = argc > 7 && std::strcmp(argv[7], "poisonpost") == 0;
   const bool poison = (argc > 7 && std::strcmp(argv[7], "poison") == 0) || poisonPost;
   const std::string geom = argc > 8 ? argv[8] : "uniform";
-  if (geom != "uniform" && geom != "corner" && geom != "slab") {
+  if (geom != "uniform" && geom != "corner" && geom != "slab" &&
+      geom != "shell") {
     std::fprintf(stderr, "unknown geometry: %s\n", geom.c_str());
     return 1;
   }

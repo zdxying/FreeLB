@@ -213,30 +213,34 @@ for (Block3D<T> &block : _Blocks) {
       if (nbaseblock.getLevel() == blocklevel) {
         BasicBlock<T, 3> nbaseblock_ext1 = nbaseblock.getExtBlock(1);
         BasicBlock<T, 3> nbaseblock_exto = nbaseblock.getExtBlock(block.getOverlap());
-        // ------ add to Comms
-        // init receiver
-        MPIComm.Recvs.emplace_back(nbr.first, nbaseblock.getBlockId());
-        DistributedComm& mpirecv = MPIComm.Recvs.back();
-        // get overlapped recv/send cells
-        block.getCellIdx(baseblock_ext1, nbaseblock, mpirecv.Cells);
-
-        // init sender
-        MPIComm.Sends.emplace_back(nbr.first, nbaseblock.getBlockId());
-        DistributedComm& mpisend = MPIComm.Sends.back();
-        // get overlapped recv/send cells
-        block.getCellIdx(baseblock, nbaseblock_ext1, mpisend.Cells);
+        // A block within the full overlap can still miss the first halo
+        // layer; skip empty normal links so the plans stay paired.
+        std::vector<std::size_t> cells;
+        block.getCellIdx(baseblock_ext1, nbaseblock, cells);
+        if (!cells.empty()) {
+          MPIComm.Recvs.emplace_back(nbr.first, nbaseblock.getBlockId());
+          MPIComm.Recvs.back().Cells = std::move(cells);
+        }
+        cells.clear();
+        block.getCellIdx(baseblock, nbaseblock_ext1, cells);
+        if (!cells.empty()) {
+          MPIComm.Sends.emplace_back(nbr.first, nbaseblock.getBlockId());
+          MPIComm.Sends.back().Cells = std::move(cells);
+        }
 
         // ------ add to AllComms
-        // init receiver
-        AllMPIComm.Recvs.emplace_back(nbr.first, nbaseblock.getBlockId());
-        DistributedComm& allmpirecv = AllMPIComm.Recvs.back();
-        // get overlapped recv/send cells
-        block.getCellIdx(baseblock_exto, nbaseblock, allmpirecv.Cells);
-        // init sender
-        AllMPIComm.Sends.emplace_back(nbr.first, nbaseblock.getBlockId());
-        DistributedComm& allmpisend = AllMPIComm.Sends.back();
-        // get overlapped recv/send cells
-        block.getCellIdx(baseblock, nbaseblock_exto, allmpisend.Cells);
+        cells.clear();
+        block.getCellIdx(baseblock_exto, nbaseblock, cells);
+        if (!cells.empty()) {
+          AllMPIComm.Recvs.emplace_back(nbr.first, nbaseblock.getBlockId());
+          AllMPIComm.Recvs.back().Cells = std::move(cells);
+        }
+        cells.clear();
+        block.getCellIdx(baseblock, nbaseblock_exto, cells);
+        if (!cells.empty()) {
+          AllMPIComm.Sends.emplace_back(nbr.first, nbaseblock.getBlockId());
+          AllMPIComm.Sends.back().Cells = std::move(cells);
+        }
 
       }
     }

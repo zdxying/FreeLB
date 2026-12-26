@@ -93,7 +93,7 @@ the flag field must be initialised first and `LoadBalancing(n)` still runs after
 separate `mpirun` runs on the host above; `-O3 -march=native -fopenmp -DFLOAT_TYPE=double
 -DMPI_ENABLED`; `mpirun -np 4 benchmarks/scaling/3d/scaling_bench3d.exe 128 4 40
 <decomp> 1 full none <geom>` with `decomp` in `rcb|planner|adaptive` and `geom` in
-`uniform|corner|slab`). MLUPS uses fixed owned non-void cells, not AABB base cells. Metrics are
+`uniform|corner|slab|shell`). MLUPS uses fixed owned non-void cells, not AABB base cells. Metrics are
 `MeasurePartition` on the helper (`max active` is per-rank max/mean, `overlap` and `cut` are
 ratios, `Cost` is canonical):
 
@@ -113,8 +113,13 @@ ratios, `Cost` is canonical):
 greedy. Planner and RCB share the uniform and corner layout; on the non-cubic slab the planner
 trims to active boxes and wins ~14% MLUPS with lower overlap and cut. `Threads=2` (planner blocks
 per rank) raises overlap `0.1642 -> 0.1995` and lowers slab MLUPS; planner `CrossRankCut` and
-`Overlap` weight sweeps in `{0, 0.25, 0.5, 1}` produced identical layouts on these geometries, so
-the defaults stay until a cut-vs-halo trade-off mask is measured. Run-to-run noise on this host
+`Overlap` weight sweeps in `{0, 0.25, 0.5, 1}` produced identical layouts on uniform, corner and
+slab; `shell` is the weight-calibration fixture (off-centre anisotropic cavity in `[0,N/2)^3`).
+With `planBlocks=2`, `Overlap=0` raises shell overlap `0.1995 -> 0.2161` and Cost
+`1.4216 -> 1.4334`, while `0.25/0.5/1.0` keep the lower-halo layout, so default `0.5` stays on
+the plateau. `CrossRankCut` in `{0, 0.25, 0.5, 1}` (also 2, 5, 20) left the tested layouts
+unchanged; cross-rank weight calibration still lacks a fixture where cut-face and halo terms
+disagree at rank cuts. Run-to-run noise on this host
 is 15-25%: treat the slab gap and the adaptive factor (3.5-4x) as the effects, and planner/RCB
 parity on uniform/corner as the expected control. Keeping the x extent longest in the planner
 tie-break (`64x32x32` instead of `32x32x64`) moved np=4 uniform planner from ~36 to ~50 MLUPS.

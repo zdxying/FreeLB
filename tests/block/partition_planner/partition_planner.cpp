@@ -104,12 +104,19 @@ T probeValue(const Vector<T, D>& pos, const Vector<T, D>& origin, T vox) {
 
 // Scramble halo cells, run both plain exchange tables and verify every halo
 // position owned by an active cell against its physical-position value.
+// NormalCommunicate refreshes the first halo layer, AllNormalCommunicate every
+// overlap layer; returns the number of checked second-or-deeper ghost cells.
 template <unsigned int D, typename GeoT>
-void checkHaloExchange(GeoT& geo,
-                       const std::vector<std::uint8_t>& active,
-                       const Vector<int, D>& baseMesh,
-                       const Vector<T, D>& origin, T vox) {
+std::size_t checkHaloExchange(GeoT& geo,
+                              const std::vector<std::uint8_t>& active,
+                              const Vector<int, D>& baseMesh,
+                              const Vector<T, D>& origin, T vox) {
   BlockFieldManager<RHO<T>, T, D> field(geo, T(0));
+  int maxOverlap = 0;
+  for (const auto& bf : field.getBlockFields()) {
+    maxOverlap = std::max(maxOverlap, bf.getBlock().getOverlap());
+  }
+  std::size_t deepTotal = 0;
   for (int pass = 0; pass < 2; ++pass) {
     for (auto& bf : field.getBlockFields()) {
       auto& block = bf.getBlock();
@@ -132,6 +139,7 @@ void checkHaloExchange(GeoT& geo,
 
     std::size_t localBad = 0;
     std::size_t localChecked = 0;
+    std::size_t localDeep = 0;
     for (auto& bf : field.getBlockFields()) {
       auto& block = bf.getBlock();
       auto& arr = bf.getField(0);
@@ -140,10 +148,16 @@ void checkHaloExchange(GeoT& geo,
       for (std::size_t id = 0; id < arr.size(); ++id) {
         const Vector<int, D> loc = block.getLoc(id);
         bool owned = true;
+        int layer = 0;
         for (unsigned int d = 0; d < D; ++d) {
           if (loc[d] < ov || loc[d] >= ov + bmesh[d]) owned = false;
+          int out = 0;
+          if (loc[d] < ov) out = ov - loc[d];
+          else if (loc[d] >= ov + bmesh[d]) out = loc[d] - (ov + bmesh[d] - 1);
+          layer = std::max(layer, out);
         }
         if (owned) continue;
+        if (pass == 0 && layer > 1) continue;
         const Vector<T, D> pos = block.getVoxel(loc);
         Vector<int, D> g;
         bool inside = true;
@@ -159,28 +173,39 @@ void checkHaloExchange(GeoT& geo,
         }
         if (gid >= active.size() || active[gid] == 0) continue;
         ++localChecked;
+        if (layer > 1) ++localDeep;
         const T expected = probeValue(pos, origin, vox);
         if (std::abs(arr[id] - expected) > T(1e-12)) ++localBad;
       }
     }
 #ifdef MPI_ENABLED
-    unsigned long long badSum = 0, checkedSum = 0, blockSum = 0;
+    unsigned long long badSum = 0, checkedSum = 0, blockSum = 0, deepSum = 0;
     const unsigned long long localBadULL = localBad;
     const unsigned long long localCheckedULL = localChecked;
     const unsigned long long localBlockULL = geo.getBlocks().size();
+    const unsigned long long localDeepULL = localDeep;
     MPI_Allreduce(&localBadULL, &badSum, 1, MPI_UNSIGNED_LONG_LONG, MPI_SUM,
                   MPI_COMM_WORLD);
     MPI_Allreduce(&localCheckedULL, &checkedSum, 1, MPI_UNSIGNED_LONG_LONG,
                   MPI_SUM, MPI_COMM_WORLD);
-    MPI_Allreduce(&localBlockULL, &blockSum, 1, MPI_UNSIGNED_LONG_LONG,
-                  MPI_SUM, MPI_COMM_WORLD);
+    MPI_Allreduce(&localBlockULL, &blockSum, 1, MPI_UNSIGNED_LONG_LONG, MPI_SUM,
+                  MPI_COMM_WORLD);
+    MPI_Allreduce(&localDeepULL, &deepSum, 1, MPI_UNSIGNED_LONG_LONG, MPI_SUM,
+                  MPI_COMM_WORLD);
     CHECK_EQ(badSum, 0ULL);
-    if (blockSum > 1) CHECK(checkedSum > 0);
+    if (blockSum > 1 && (pass == 1 || maxOverlap == 1)) {
+      CHECK(checkedSum > 0);
+    }
+    deepTotal = static_cast<std::size_t>(deepSum);
 #else
     CHECK_EQ(localBad, std::size_t(0));
-    if (geo.getBlocks().size() > 1) CHECK(localChecked > 0);
+    if (geo.getBlocks().size() > 1 && (pass == 1 || maxOverlap == 1)) {
+      CHECK(localChecked > 0);
+    }
+    deepTotal = localDeep;
 #endif
   }
+  return deepTotal;
 }
 
 template <typename GeoT>
@@ -405,11 +430,87 @@ bool samePlanLayout(const flbgeo::PartitionPlan<T, 3>& a,
   return true;
 }
 
+// One block per rank as single-cell slabs; for overlap 2 the slabs are
+// separated by one cell, so the only cross-rank link is a second halo layer
+// and needs a neighbor table extended by the actual overlap.
+void checkOverlapFixture3D(int P, int ov) {
+  const int pitch = ov > 1 ? 2 : 1;
+  const int nx = pitch * P;
+  const int ny = 4;
+  const int nz = 4;
+  const AABB<T, 3> domain(Vector<T, 3>{},
+                          Vector<T, 3>{T(nx), T(ny), T(nz)});
+  BlockGeometryHelper3D<T> helper(nx, ny, nz, domain, T(1), 8, ov, 0, false);
+  const BasicBlock<T, 3> base = helper.getBaseBlock();
+  flbgeo::PartitionPlan<T, 3> plan;
+  plan.RankBlocks.resize(static_cast<std::size_t>(P));
+  for (int r = 0; r < P; ++r) {
+    flbgeo::PartitionBox<3> box;
+    box.Lo[0] = box.Hi[0] = pitch * r;
+    box.Lo[1] = 0;
+    box.Hi[1] = ny - 1;
+    box.Lo[2] = 0;
+    box.Hi[2] = nz - 1;
+    plan.Blocks.push_back(flbgeo::MakeBlockFromBox(base, box, r));
+    plan.RankBlocks[static_cast<std::size_t>(r)].push_back(r);
+  }
+  helper.ApplyPartitionPlan(plan);
+  BlockGeometry3D<T> geo(helper);
+  std::vector<std::uint8_t> active(static_cast<std::size_t>(nx) * ny * nz, 0);
+  for (int z = 0; z < nz; ++z)
+    for (int y = 0; y < ny; ++y)
+      for (int x = 0; x < nx; x += pitch) {
+        active[static_cast<std::size_t>(x) +
+               (static_cast<std::size_t>(y) +
+                static_cast<std::size_t>(z) * ny) * nx] = 1;
+      }
+  const std::size_t deep = checkHaloExchange<3>(
+      geo, active, base.getMesh(), base.getMinCenter(), base.getVoxelSize());
+  if (P > 1 && ov > 1) CHECK(deep > 0);
+  checkCrossRankLinks(geo, P);
+}
+
+void checkOverlapFixture2D(int P, int ov) {
+  const int pitch = ov > 1 ? 2 : 1;
+  const int nx = pitch * P;
+  const int ny = 4;
+  const AABB<T, 2> domain(Vector<T, 2>{}, Vector<T, 2>{T(nx), T(ny)});
+  BlockGeometryHelper2D<T> helper(nx, ny, domain, T(1), 8, 2, ov);
+  const BasicBlock<T, 2> base = helper.getBaseBlock();
+  flbgeo::PartitionPlan<T, 2> plan;
+  plan.RankBlocks.resize(static_cast<std::size_t>(P));
+  for (int r = 0; r < P; ++r) {
+    flbgeo::PartitionBox<2> box;
+    box.Lo[0] = box.Hi[0] = pitch * r;
+    box.Lo[1] = 0;
+    box.Hi[1] = ny - 1;
+    plan.Blocks.push_back(flbgeo::MakeBlockFromBox(base, box, r));
+    plan.RankBlocks[static_cast<std::size_t>(r)].push_back(r);
+  }
+  helper.ApplyPartitionPlan(plan);
+  BlockGeometry2D<T> geo(helper);
+  std::vector<std::uint8_t> active(static_cast<std::size_t>(nx) * ny, 0);
+  for (int y = 0; y < ny; ++y)
+    for (int x = 0; x < nx; x += pitch) {
+      active[static_cast<std::size_t>(x) +
+             static_cast<std::size_t>(y) * nx] = 1;
+    }
+  const std::size_t deep = checkHaloExchange<2>(
+      geo, active, base.getMesh(), base.getMinCenter(), base.getVoxelSize());
+  if (P > 1 && ov > 1) CHECK(deep > 0);
+  checkCrossRankLinks(geo, P);
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
   mpi().init(&argc, &argv);
   const int P = mpi().getSize();
+
+  for (int ov : {1, 2}) {
+    checkOverlapFixture3D(P, ov);
+    checkOverlapFixture2D(P, ov);
+  }
 
   // --- uniform domain: planner must match RCB, support P/T, be deterministic
   constexpr int N = 60;
