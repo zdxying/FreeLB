@@ -178,6 +178,18 @@ int main() {
   CHECK(flbbc::hasCapability(fixedManager.capabilities,
                              flbbc::BoundaryCapabilities::Overlap));
 
+  using PressureManager = BBLikeFixedBlockBdManager<
+    bounceback::fixed_pressure<CELL>, LatticeManager, FlagManager>;
+  constexpr flbbc::BoundaryDescriptor pressure =
+    flbbc::describeBoundary<PressureManager>();
+  CHECK(pressure.kind == flbbc::BoundaryKind::Open);
+  CHECK(pressure.locality == flbbc::BoundaryLocality::Cell);
+  CHECK(pressure.phase == flbbc::BoundaryPhase::PostStream);
+  CHECK(flbbc::hasCapability(pressure.capabilities,
+                             flbbc::BoundaryCapabilities::HostOnly));
+  CHECK(flbbc::hasCapability(pressure.capabilities,
+                             flbbc::BoundaryCapabilities::Overlap));
+
   using PeriodicManager = FixedPeriodicBoundaryManager<LatticeManager, FlagManager>;
   constexpr flbbc::BoundaryDescriptor periodic =
     flbbc::describeBoundary<PeriodicManager>();

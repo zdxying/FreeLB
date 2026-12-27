@@ -238,6 +238,28 @@ struct anti_pressure {
 };
 
 template <typename CELL>
+struct fixed_pressure {
+  using T = typename CELL::FloatType;
+  using LatSet = typename CELL::LatticeSet;
+
+  static inline void apply(CELL &cell, unsigned int k) {
+    // Fixed lattice reference density (rho = 1) with the boundary velocity
+    // extrapolated from the interior neighbour k.  Unlike anti_pressure, the
+    // ghost-side neighbour opp(k) is never read, so its stale VELOCITY cannot
+    // contaminate the outlet.
+    const T rho = T(1);
+    const auto &ucell = cell.template get<VELOCITY<T, LatSet::d>>();
+    const auto &unbr = cell.getNeighbor(k).template get<VELOCITY<T, LatSet::d>>();
+    const auto u = ucell + T{0.5} * (ucell - unbr);
+    const T uc = u * latset::c<LatSet>(k);
+    cell[k] = 2 * rho * latset::w<LatSet>(k) *
+                (T{1} + uc * uc * T{0.5} * LatSet::InvCs4 -
+                 u.getnorm2() * T{0.5} * LatSet::InvCs2) -
+              cell.getPrevious(latset::opp<LatSet>(k));
+  }
+};
+
+template <typename CELL>
 struct movingwall {
   using T = typename CELL::FloatType;
   using LatSet = typename CELL::LatticeSet;

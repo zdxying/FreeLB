@@ -42,30 +42,6 @@
 
 namespace flbdemo {
 
-// Fixed-pressure outlet with linear velocity extrapolation from the interior
-// neighbour.  bounceback::anti_pressure reads the ghost neighbour's VELOCITY
-// (never updated) and uses the local density without a pressure anchor, which
-// drifts near the outlet and damps periodic shedding.  A plain zero-gradient
-// copy is stable far from the outlet but destabilises once the wake reaches
-// it; fixing rho = 1 and extrapolating velocity from the interior keeps the
-// outlet absorbing over the whole drag range.
-template <typename CELL>
-struct outlet_fixed_pressure {
-  using T = typename CELL::FloatType;
-  using LatSet = typename CELL::LatticeSet;
-  static inline void apply(CELL& cell, unsigned int k) {
-    const T rho = T(1);
-    const auto& ucell = cell.template get<VELOCITY<T, LatSet::d>>();
-    const auto& unbr = cell.getNeighbor(k).template get<VELOCITY<T, LatSet::d>>();
-    const auto u = ucell + T{0.5} * (ucell - unbr);
-    const T uc = u * latset::c<LatSet>(k);
-    cell[k] = 2 * rho * latset::w<LatSet>(k) *
-                (T{1} + uc * uc * T{0.5} * LatSet::InvCs4 -
-                 u.getnorm2() * T{0.5} * LatSet::InvCs2) -
-              cell.getPrevious(latset::opp<LatSet>(k));
-  }
-};
-
 template <typename T>
 struct Cylinder2DParams {
   int nx = 320;
@@ -246,7 +222,7 @@ class Cylinder2DSim {
   BBLikeFixedBlockBdManager<bounceback::movingwall<CELL>, LATTICE,
                             BlockFieldManager<FLAG, T, 2>>
     _nsInlet;
-  BBLikeFixedBlockBdManager<outlet_fixed_pressure<CELL>, LATTICE,
+  BBLikeFixedBlockBdManager<bounceback::fixed_pressure<CELL>, LATTICE,
                             BlockFieldManager<FLAG, T, 2>>
     _nsOutlet;
   FixedPeriodicBoundaryManager<LATTICE, BlockFieldManager<FLAG, T, 2>>

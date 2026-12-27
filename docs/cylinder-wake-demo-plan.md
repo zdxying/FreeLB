@@ -31,9 +31,10 @@ Boundary choices:
 
 - Inlet (left): moving-wall bounce-back with a 5% `sin(2*pi*y/ny)` transverse perturbation
   (zero net flux) to seed the antisymmetric Karman mode within the preheat window.
-- Outlet (right): fixed-pressure (`rho=1`) bounce-back with velocity extrapolated from the
-  interior neighbour. Zero-gradient was rejected because it destabilises when the wake reaches
-  the outlet; `bounceback::anti_pressure` drifts because its ghost velocity is never updated.
+- Outlet (right): `bounceback::fixed_pressure` (fixed lattice density `rho=1`, velocity
+  extrapolated from the interior neighbour). Zero-gradient was rejected because it destabilises
+  when the wake reaches the outlet; `bounceback::anti_pressure` drifts because its ghost
+  velocity is never updated.
 - Top/bottom: periodic, implemented with `FixedPeriodicBoundaryManager`; halo rows carry a
   non-void `HaloFlag` so `SetupBoundary` does not turn the periodic rows into walls.
 - Cylinder: `VoidFlag` cells plus bounce-back on adjacent fluid cells; those surface cells

@@ -51,6 +51,11 @@ struct BoundaryDynamicsKind<bounceback::anti_pressure<CELL>> {
   static constexpr BoundaryKind value = BoundaryKind::Open;
 };
 
+template <typename CELL>
+struct BoundaryDynamicsKind<bounceback::fixed_pressure<CELL>> {
+  static constexpr BoundaryKind value = BoundaryKind::Open;
+};
+
 }  // namespace detail
 
 // ---------------------------------------------------------------------------
@@ -130,6 +135,15 @@ template <typename CELL>
 struct BoundaryTraits<bounceback::anti_pressure<CELL>> {
   static constexpr BoundaryDescriptor descriptor() noexcept {
     return {"bounceback_anti_pressure", BoundaryKind::Open,
+            BoundaryLocality::Cell, BoundaryPhase::PostStream,
+            BoundaryCapabilities::HostOnly | BoundaryCapabilities::Overlap};
+  }
+};
+
+template <typename CELL>
+struct BoundaryTraits<bounceback::fixed_pressure<CELL>> {
+  static constexpr BoundaryDescriptor descriptor() noexcept {
+    return {"bounceback_fixed_pressure", BoundaryKind::Open,
             BoundaryLocality::Cell, BoundaryPhase::PostStream,
             BoundaryCapabilities::HostOnly | BoundaryCapabilities::Overlap};
   }
