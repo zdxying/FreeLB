@@ -152,9 +152,10 @@ struct rhoImpl {
   using GenericRho = typename CELL::GenericRho;
 
   __any__ static inline void apply(CELL& cell, T& rho_value) {
-    rho_value = T{};
-    for (unsigned int i = 0; i < LatSet::q; ++i) rho_value += cell[i];
-    if constexpr (WriteToField) cell.template get<GenericRho>() = rho_value;
+    T rho{};
+    for (unsigned int i = 0; i < LatSet::q; ++i) rho += cell[i];
+    rho_value = rho;
+    if constexpr (WriteToField) cell.template get<GenericRho>() = rho;
   }
 };
 
@@ -194,11 +195,12 @@ struct sourcerhoImpl {
   using GenericRho = typename CELL::GenericRho;
 
   __any__ static inline void apply(CELL& cell, const T source, T& rho_value) {
-    rho_value = T{};
-    for (unsigned int i = 0; i < LatSet::q; ++i) rho_value += cell[i];
+    T rho{};
+    for (unsigned int i = 0; i < LatSet::q; ++i) rho += cell[i];
     // fOmega: avoid lattice artifact
-    rho_value += source * T{0.5};
-    if constexpr (WriteToField) cell.template get<GenericRho>() = rho_value;
+    rho += source * T{0.5};
+    rho_value = rho;
+    if constexpr (WriteToField) cell.template get<GenericRho>() = rho;
   }
 };
 
@@ -246,14 +248,16 @@ struct UImpl {
   using GenericRho = typename CELL::GenericRho;
 
   __any__ static inline void apply(CELL& cell, Vector<T, LatSet::d>& u_value) {
-    u_value.clear();
-    T rho_value{};
+    T rho{};
+    Vector<T, LatSet::d> u{};
     for (unsigned int i = 0; i < LatSet::q; ++i) {
-      rho_value += cell[i];
-      u_value += latset::c<LatSet>(i) * cell[i];
+      const T fk = cell[i];
+      rho += fk;
+      u += latset::c<LatSet>(i) * fk;
     }
-    u_value /= rho_value;
-    if constexpr (WriteToField) cell.template get<VELOCITY<T, LatSet::d>>() = u_value;
+    u /= rho;
+    u_value = u;
+    if constexpr (WriteToField) cell.template get<VELOCITY<T, LatSet::d>>() = u;
   }
 };
 
@@ -289,27 +293,31 @@ struct forceUImpl {
   using LatSet = typename CELL::LatticeSet;
 
   __any__ static inline void apply(CELL& cell, const Vector<T, LatSet::d>& f_alpha, Vector<T, LatSet::d>& u_value) {
-    u_value.clear();
-    T rho_value{};
+    T rho{};
+    Vector<T, LatSet::d> u{};
     for (unsigned int i = 0; i < LatSet::q; ++i) {
-      rho_value += cell[i];
-      u_value += latset::c<LatSet>(i) * cell[i];
+      const T fk = cell[i];
+      rho += fk;
+      u += latset::c<LatSet>(i) * fk;
     }
-    u_value += f_alpha * T{0.5};
-    u_value /= rho_value;
-    if constexpr (WriteToField) cell.template get<VELOCITY<T, LatSet::d>>() = u_value;
+    u += f_alpha * T{0.5};
+    u /= rho;
+    u_value = u;
+    if constexpr (WriteToField) cell.template get<VELOCITY<T, LatSet::d>>() = u;
   }
   // for scalar force
   __any__ static inline void apply(CELL& cell, const T f, Vector<T, LatSet::d>& u_value) {
-    u_value.clear();
-    T rho_value{};
+    T rho{};
+    Vector<T, LatSet::d> u{};
     for (unsigned int i = 0; i < LatSet::q; ++i) {
-      rho_value += cell[i];
-      u_value += latset::c<LatSet>(i) * cell[i];
+      const T fk = cell[i];
+      rho += fk;
+      u += latset::c<LatSet>(i) * fk;
     }
-    u_value[ForceScheme::scalardir] += f * T{0.5};
-    u_value /= rho_value;
-    if constexpr (WriteToField) cell.template get<VELOCITY<T, LatSet::d>>() = u_value;
+    u[ForceScheme::scalardir] += f * T{0.5};
+    u /= rho;
+    u_value = u;
+    if constexpr (WriteToField) cell.template get<VELOCITY<T, LatSet::d>>() = u;
   }
 };
 
@@ -371,16 +379,22 @@ struct rhoUImpl {
   using GenericRho = typename CELL::GenericRho;
 
   __any__ static void apply(CELL& cell, T& rho_value, Vector<T, LatSet::d>& u_value) {
-    rho_value = T{};
-    u_value.clear();
+    // Accumulate locally: when WriteToField passes field references, updating
+    // them inside the loop keeps the accumulator in memory and serialises the
+    // pop reads through aliasing.
+    T rho{};
+    Vector<T, LatSet::d> u{};
     for (unsigned int i = 0; i < LatSet::q; ++i) {
-      rho_value += cell[i];
-      u_value += latset::c<LatSet>(i) * cell[i];
+      const T fk = cell[i];
+      rho += fk;
+      u += latset::c<LatSet>(i) * fk;
     }
-    u_value /= rho_value;
+    u /= rho;
+    rho_value = rho;
+    u_value = u;
     if constexpr (WriteToField) {
-      cell.template get<GenericRho>() = rho_value;
-      cell.template get<VELOCITY<T, LatSet::d>>() = u_value;
+      cell.template get<GenericRho>() = rho;
+      cell.template get<VELOCITY<T, LatSet::d>>() = u;
     }
   }
 };
@@ -415,32 +429,38 @@ struct forcerhoUImpl {
 
   __any__ static inline void apply(CELL& cell, const Vector<T, LatSet::d>& f_alpha, T& rho_value,
                            Vector<T, LatSet::d>& u_value) {
-    rho_value = T{};
-    u_value.clear();
+    T rho{};
+    Vector<T, LatSet::d> u{};
     for (unsigned int i = 0; i < LatSet::q; ++i) {
-      rho_value += cell[i];
-      u_value += latset::c<LatSet>(i) * cell[i];
+      const T fk = cell[i];
+      rho += fk;
+      u += latset::c<LatSet>(i) * fk;
     }
-    u_value += f_alpha * T{0.5};
-    u_value /= rho_value;
+    u += f_alpha * T{0.5};
+    u /= rho;
+    rho_value = rho;
+    u_value = u;
     if constexpr (WriteToField) {
-      cell.template get<GenericRho>() = rho_value;
-      cell.template get<VELOCITY<T, LatSet::d>>() = u_value;
+      cell.template get<GenericRho>() = rho;
+      cell.template get<VELOCITY<T, LatSet::d>>() = u;
     }
   }
   // for scalar force
   __any__ static inline void apply(CELL& cell, const T f, T& rho_value, Vector<T, LatSet::d>& u_value) {
-    rho_value = T{};
-    u_value.clear();
+    T rho{};
+    Vector<T, LatSet::d> u{};
     for (unsigned int i = 0; i < LatSet::q; ++i) {
-      rho_value += cell[i];
-      u_value += latset::c<LatSet>(i) * cell[i];
+      const T fk = cell[i];
+      rho += fk;
+      u += latset::c<LatSet>(i) * fk;
     }
-    u_value[ForceScheme::scalardir] += f * T{0.5};
-    u_value /= rho_value;
+    u[ForceScheme::scalardir] += f * T{0.5};
+    u /= rho;
+    rho_value = rho;
+    u_value = u;
     if constexpr (WriteToField) {
-      cell.template get<GenericRho>() = rho_value;
-      cell.template get<VELOCITY<T, LatSet::d>>() = u_value;
+      cell.template get<GenericRho>() = rho;
+      cell.template get<VELOCITY<T, LatSet::d>>() = u;
     }
   }
 };
