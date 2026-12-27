@@ -480,48 +480,157 @@ class FlatOutputSink {
     if (!_maskSource.empty() && maskView == nullptr) {
       fail("FlatOutputSink: mask field not found");
     }
-    _views.resize(_fields.size());
-    for (std::size_t i = 0; i < _fields.size(); ++i) {
-      const FieldView* view = findField(piece, _fields[i].source.c_str());
+    _prepared.resize(_fields.size());
+    for (std::size_t b = 0; b < _fields.size(); ++b) {
+      const FieldBinding& binding = _fields[b];
+      const FieldView* view = findField(piece, binding.source.c_str());
       if (view == nullptr) fail("FlatOutputSink: source field not found");
-      if (view->components != _fields[i].components) {
+      if (view->components != binding.components) {
         fail("FlatOutputSink: component count mismatch");
       }
-      _views[i] = view;
+      PreparedField& p = _prepared[b];
+      const std::size_t element = dtypeSize(binding.dtype);
+      p.view = view;
+      p.dest = static_cast<char*>(binding.dest);
+      p.dtype = binding.dtype;
+      p.element = element;
+      p.totalBytes = binding.components * element;
+      p.components = binding.components;
+      p.zeroWhenMasked = binding.zeroWhenMasked;
+      p.componentStride = view->componentStrideBytes;
+      p.cellStride = view->cellStrideBytes;
+      // Same-dtype interleaved components need no scalar cast; copy them as
+      // one block per cell or row.
+      p.fast = view->dtype == binding.dtype && view->interleaved &&
+        (binding.components == 1 ||
+         view->componentStrideBytes == static_cast<std::ptrdiff_t>(element));
     }
+    const bool hasMask = maskView != nullptr;
+    const bool maskIsU8 = hasMask && maskView->dtype == DType::U8;
+    const char* maskBase = hasMask ? static_cast<const char*>(maskView->data) : nullptr;
+    const std::ptrdiff_t maskSx = hasMask ? maskView->cellStrideBytes[0] : 0;
+    const std::ptrdiff_t maskSy = hasMask ? maskView->cellStrideBytes[1] : 0;
+    const std::ptrdiff_t maskSz = hasMask ? maskView->cellStrideBytes[2] : 0;
     const int nx = piece.meta.extent[0];
     const int ny = piece.meta.extent[1];
     const int nz = piece.meta.extent[2];
-    for (int k = 0; k < nz; ++k) {
-      for (int j = 0; j < ny; ++j) {
-        for (int i = 0; i < nx; ++i) {
-          const std::size_t cell = _cellCursor++;
-          bool masked = false;
-          if (maskView != nullptr) {
-            const double flagValue =
-              readAsDouble(maskView->dtype, cellPointer(*maskView, i, j, k));
-            const std::uint8_t flagValueByte = static_cast<std::uint8_t>(flagValue);
-            masked = (flagValueByte & _maskFlag) != 0;
-            if (_maskDest != nullptr) _maskDest[cell] = masked ? 1 : 0;
+    const std::size_t cellStart = _cellCursor;
+    const std::size_t cellCount =
+      static_cast<std::size_t>(nx) * ny * nz;
+    _cellCursor += cellCount;
+
+    const std::uint8_t* maskOut = nullptr;
+    if (hasMask) {
+      std::uint8_t* maskWrite = nullptr;
+      if (_maskDest != nullptr) {
+        maskWrite = _maskDest + cellStart;
+      } else {
+        _pieceMask.resize(cellCount);
+        maskWrite = _pieceMask.data();
+      }
+      std::uint8_t* outRow = maskWrite;
+      for (int k = 0; k < nz; ++k) {
+        const char* maskK = maskBase +
+          static_cast<std::ptrdiff_t>(k) * maskSz;
+        for (int j = 0; j < ny; ++j) {
+          const char* maskPtr = maskK +
+            static_cast<std::ptrdiff_t>(j) * maskSy;
+          for (int i = 0; i < nx; ++i) {
+            std::uint8_t flagValueByte = 0;
+            if (maskIsU8) {
+              std::memcpy(&flagValueByte, maskPtr, sizeof(flagValueByte));
+            } else {
+              flagValueByte = static_cast<std::uint8_t>(
+                readAsDouble(maskView->dtype, maskPtr));
+            }
+            *outRow++ = (flagValueByte & _maskFlag) != 0 ? 1 : 0;
+            maskPtr += maskSx;
           }
-          for (std::size_t b = 0; b < _fields.size(); ++b) {
-            const FieldBinding& binding = _fields[b];
-            const FieldView& view = *_views[b];
-            const std::size_t element = dtypeSize(binding.dtype);
-            char* dst = static_cast<char*>(binding.dest) +
-              cell * binding.components * element;
-            if (masked && binding.zeroWhenMasked) {
-              std::memset(dst, 0, binding.components * element);
+        }
+      }
+      maskOut = maskWrite;
+    }
+
+    for (std::size_t b = 0; b < _prepared.size(); ++b) {
+      const PreparedField& p = _prepared[b];
+      char* dst = p.dest + cellStart * p.totalBytes;
+      const char* base = static_cast<const char*>(p.view->data);
+      const bool maskedZero = maskOut != nullptr && p.zeroWhenMasked;
+      const std::uint8_t* maskRow = maskOut;
+      // When cells are packed along x, copy whole unmasked runs per row.
+      if (p.fast && p.cellStride[0] ==
+                     static_cast<std::ptrdiff_t>(p.totalBytes)) {
+        const std::size_t rowBytes =
+          static_cast<std::size_t>(nx) * p.totalBytes;
+        for (int k = 0; k < nz; ++k) {
+          const char* srcK = base +
+            static_cast<std::ptrdiff_t>(k) * p.cellStride[2];
+          for (int j = 0; j < ny; ++j) {
+            const char* srcRow = srcK +
+              static_cast<std::ptrdiff_t>(j) * p.cellStride[1];
+            if (!maskedZero) {
+              std::memcpy(dst, srcRow, rowBytes);
+              dst += rowBytes;
               continue;
             }
-            const char* src = cellPointer(view, i, j, k);
-            for (unsigned c = 0; c < binding.components; ++c) {
-              const double value = readAsDouble(
-                view.dtype,
-                src + static_cast<std::ptrdiff_t>(c) * view.componentStrideBytes);
-              writeFromDouble(binding.dtype, value,
-                              dst + static_cast<std::size_t>(c) * element);
+            bool anyMasked = false;
+            for (int i = 0; i < nx; ++i) {
+              if (maskRow[i] != 0) {
+                anyMasked = true;
+                break;
+              }
             }
+            if (!anyMasked) {
+              std::memcpy(dst, srcRow, rowBytes);
+              dst += rowBytes;
+            } else {
+              int runStart = 0;
+              for (int i = 0; i <= nx; ++i) {
+                if (i < nx && maskRow[i] == 0) continue;
+                if (i > runStart) {
+                  std::memcpy(dst + static_cast<std::size_t>(runStart) * p.totalBytes,
+                              srcRow + static_cast<std::size_t>(runStart) * p.totalBytes,
+                              static_cast<std::size_t>(i - runStart) * p.totalBytes);
+                }
+                if (i < nx) {
+                  std::memset(dst + static_cast<std::size_t>(i) * p.totalBytes,
+                              0, p.totalBytes);
+                }
+                runStart = i + 1;
+              }
+              dst += rowBytes;
+            }
+            maskRow += nx;
+          }
+        }
+        continue;
+      }
+
+      std::size_t localCell = 0;
+      for (int k = 0; k < nz; ++k) {
+        const char* srcK = base +
+          static_cast<std::ptrdiff_t>(k) * p.cellStride[2];
+        for (int j = 0; j < ny; ++j) {
+          const char* srcCell = srcK +
+            static_cast<std::ptrdiff_t>(j) * p.cellStride[1];
+          for (int i = 0; i < nx; ++i) {
+            const bool masked = maskOut != nullptr && maskOut[localCell] != 0;
+            ++localCell;
+            if (masked && p.zeroWhenMasked) {
+              std::memset(dst, 0, p.totalBytes);
+            } else if (p.fast) {
+              std::memcpy(dst, srcCell, p.totalBytes);
+            } else {
+              for (unsigned c = 0; c < p.components; ++c) {
+                const double value = readAsDouble(
+                  p.view->dtype,
+                  srcCell + static_cast<std::ptrdiff_t>(c) * p.componentStride);
+                writeFromDouble(p.dtype, value,
+                                dst + static_cast<std::size_t>(c) * p.element);
+              }
+            }
+            dst += p.totalBytes;
+            srcCell += p.cellStride[0];
           }
         }
       }
@@ -539,6 +648,19 @@ class FlatOutputSink {
     bool zeroWhenMasked = true;
   };
 
+  struct PreparedField {
+    const FieldView* view = nullptr;
+    char* dest = nullptr;
+    DType dtype = DType::Unknown;
+    std::size_t element = 0;
+    std::size_t totalBytes = 0;
+    unsigned components = 0;
+    bool zeroWhenMasked = true;
+    bool fast = false;
+    std::ptrdiff_t componentStride = 0;
+    std::array<std::ptrdiff_t, 3> cellStride{0, 0, 0};
+  };
+
   static void fail(const char* message) {
     std::cerr << "[flbsnap] " << message << std::endl;
     std::exit(1);
@@ -552,13 +674,6 @@ class FlatOutputSink {
       }
     }
     return nullptr;
-  }
-
-  static const char* cellPointer(const FieldView& view, int i, int j, int k) {
-    return static_cast<const char*>(view.data) +
-      static_cast<std::ptrdiff_t>(i) * view.cellStrideBytes[0] +
-      static_cast<std::ptrdiff_t>(j) * view.cellStrideBytes[1] +
-      static_cast<std::ptrdiff_t>(k) * view.cellStrideBytes[2];
   }
 
   static double readAsDouble(DType dtype, const char* ptr) {
@@ -645,7 +760,8 @@ class FlatOutputSink {
   }
 
   std::vector<FieldBinding> _fields;
-  std::vector<const FieldView*> _views;
+  std::vector<PreparedField> _prepared;
+  std::vector<std::uint8_t> _pieceMask;
   std::string _maskSource;
   std::uint8_t _maskFlag = 0;
   std::uint8_t* _maskDest = nullptr;

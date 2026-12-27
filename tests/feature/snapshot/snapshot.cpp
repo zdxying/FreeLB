@@ -329,6 +329,172 @@ void test2D() {
   CHECK_EQ(none.pieces, 0);
 }
 
+void testFlatOutput() {
+  // Same-type packed output: row-contiguous fast path, masked cells, a field
+  // that ignores the mask, and direct U8 mask reads.
+  const int nx = 4, ny = 3, nz = 1;
+  const int rowStride = 6;  // padding after each row exercises cellStrideBytes[1]
+  std::vector<float> srcVel(static_cast<std::size_t>(rowStride) * ny * 2, -9.0f);
+  std::vector<float> srcRho(static_cast<std::size_t>(rowStride) * ny, -9.0f);
+  std::vector<std::uint8_t> srcFlag(static_cast<std::size_t>(rowStride) * ny, 0);
+  for (int j = 0; j < ny; ++j) {
+    for (int i = 0; i < nx; ++i) {
+      const std::size_t p =
+        static_cast<std::size_t>(j) * rowStride + i;
+      srcVel[2 * p] = static_cast<float>(i) + 10.0f * j;
+      srcVel[2 * p + 1] = static_cast<float>(i) - 0.5f * j;
+      srcRho[p] = 100.0f + static_cast<float>(i + 10 * j);
+      srcFlag[p] = static_cast<std::uint8_t>(
+        (j == 2 || (i + j) % 2 == 0) ? 0 : 2);
+    }
+  }
+  flbsnap::FieldView velView;
+  velView.name = "velocity";
+  velView.data = srcVel.data();
+  velView.dtype = flbsnap::DType::F32;
+  velView.components = 2;
+  velView.interleaved = true;
+  velView.cellStrideBytes = {static_cast<std::ptrdiff_t>(2 * sizeof(float)),
+                             static_cast<std::ptrdiff_t>(rowStride) * 2 * sizeof(float),
+                             0};
+  velView.componentStrideBytes = static_cast<std::ptrdiff_t>(sizeof(float));
+  velView.extent = {nx, ny, nz};
+  flbsnap::FieldView rhoView = velView;
+  rhoView.name = "rho";
+  rhoView.data = srcRho.data();
+  rhoView.components = 1;
+  rhoView.cellStrideBytes = {static_cast<std::ptrdiff_t>(sizeof(float)),
+                             static_cast<std::ptrdiff_t>(rowStride) * sizeof(float),
+                             0};
+  flbsnap::FieldView flagView = rhoView;
+  flagView.name = "flag";
+  flagView.data = srcFlag.data();
+  flagView.dtype = flbsnap::DType::U8;
+  flagView.cellStrideBytes = {1, rowStride, 0};
+  flagView.componentStrideBytes = 1;
+  flbsnap::FieldView fields[3] = {velView, rhoView, flagView};
+  flbsnap::PieceView piece;
+  piece.meta.extent = {nx, ny, nz};
+  piece.fields = fields;
+  piece.fieldCount = 3;
+
+  std::vector<float> outVel(static_cast<std::size_t>(nx) * ny * 2, -1.0f);
+  std::vector<float> outRho(static_cast<std::size_t>(nx) * ny, -1.0f);
+  std::vector<float> outKeep(static_cast<std::size_t>(nx) * ny, -1.0f);
+  std::vector<std::uint8_t> outMask(static_cast<std::size_t>(nx) * ny, 99);
+  flbsnap::FlatOutputSink flat;
+  flat.addField("velocity", outVel.data(), flbsnap::DType::F32, 2);
+  flat.addField("rho", outRho.data(), flbsnap::DType::F32, 1);
+  flat.addField("rho", outKeep.data(), flbsnap::DType::F32, 1, false);
+  flat.setMask("flag", std::uint8_t(2), outMask.data());
+  flat.begin(flbsnap::FrameInfo{}, 1);
+  flat.piece(piece);
+  flat.end();
+  for (int j = 0; j < ny; ++j) {
+    for (int i = 0; i < nx; ++i) {
+      const std::size_t src = static_cast<std::size_t>(j) * rowStride + i;
+      const std::size_t idx = static_cast<std::size_t>(j) * nx + i;
+      const bool masked = (j != 2 && (i + j) % 2 != 0);
+      CHECK_EQ(outMask[idx], masked ? std::uint8_t(1) : std::uint8_t(0));
+      CHECK_NEAR(outKeep[idx], srcRho[src], 0.0);
+      if (masked) {
+        CHECK_NEAR(outVel[2 * idx], 0.0f, 0.0);
+        CHECK_NEAR(outVel[2 * idx + 1], 0.0f, 0.0);
+        CHECK_NEAR(outRho[idx], 0.0f, 0.0);
+      } else {
+        CHECK_NEAR(outVel[2 * idx], srcVel[2 * src], 0.0);
+        CHECK_NEAR(outVel[2 * idx + 1], srcVel[2 * src + 1], 0.0);
+        CHECK_NEAR(outRho[idx], srcRho[src], 0.0);
+      }
+    }
+  }
+
+  // Same-type per-cell fast path when cells are not contiguous in x
+  // (cellStrideBytes[0] > components * element).
+  std::vector<float> padded(4 * 4, 0.0f);  // 2x2 cells, 16-byte cell stride
+  for (int j = 0; j < 2; ++j)
+    for (int i = 0; i < 2; ++i) {
+      float* cell = padded.data() + (j * 2 + i) * 4;
+      cell[0] = 1.0f + i;
+      cell[1] = 2.0f + j;
+    }
+  flbsnap::FieldView paddedView = velView;
+  paddedView.data = padded.data();
+  paddedView.cellStrideBytes = {16, 32, 0};
+  paddedView.extent = {2, 2, 1};
+  std::vector<float> outPadded(2 * 2 * 2, -1.0f);
+  flbsnap::FlatOutputSink paddedSink;
+  paddedSink.addField("velocity", outPadded.data(), flbsnap::DType::F32, 2);
+  flbsnap::PieceView paddedPiece;
+  paddedPiece.meta.extent = {2, 2, 1};
+  paddedPiece.fields = &paddedView;
+  paddedPiece.fieldCount = 1;
+  paddedSink.begin(flbsnap::FrameInfo{}, 1);
+  paddedSink.piece(paddedPiece);
+  paddedSink.end();
+  for (int j = 0; j < 2; ++j)
+    for (int i = 0; i < 2; ++i) {
+      const std::size_t idx = static_cast<std::size_t>(j) * 2 + i;
+      CHECK_NEAR(outPadded[2 * idx], 1.0f + i, 0.0);
+      CHECK_NEAR(outPadded[2 * idx + 1], 2.0f + j, 0.0);
+    }
+
+  // Non-interleaved components and a non-U8 mask use the generic conversion
+  // paths; pieces append at the running cell cursor.
+  std::vector<float> planar(2 * 4, 0.0f);  // 2x2 cells, two planes
+  for (std::size_t cell = 0; cell < 4; ++cell) {
+    planar[cell] = 10.0f + static_cast<float>(cell);
+    planar[4 + cell] = 20.0f + static_cast<float>(cell);
+  }
+  flbsnap::FieldView planarView = paddedView;
+  planarView.data = planar.data();
+  planarView.interleaved = false;
+  planarView.cellStrideBytes = {sizeof(float), 2 * sizeof(float), 0};
+  planarView.componentStrideBytes = 4 * sizeof(float);
+  planarView.dtype = flbsnap::DType::F32;
+  std::vector<double> maskD(2 * 2, 0.0);
+  maskD[1] = 1.0;
+  maskD[2] = 1.0;
+  flbsnap::FieldView maskView = planarView;
+  maskView.name = "maskF64";
+  maskView.data = maskD.data();
+  maskView.dtype = flbsnap::DType::F64;
+  maskView.components = 1;
+  maskView.cellStrideBytes = {sizeof(double), 2 * sizeof(double), 0};
+  maskView.componentStrideBytes = sizeof(double);
+  flbsnap::FieldView twoFields[2] = {planarView, maskView};
+  flbsnap::PieceView planarPiece;
+  planarPiece.meta.extent = {2, 2, 1};
+  planarPiece.fields = twoFields;
+  planarPiece.fieldCount = 2;
+  std::vector<double> outPlanar(2 * 4 * 2, -1.0);
+  std::vector<std::uint8_t> outPlanarMask(2 * 4, 99);
+  flbsnap::FlatOutputSink planarSink;
+  planarSink.addField("velocity", outPlanar.data(), flbsnap::DType::F64, 2);
+  planarSink.setMask("maskF64", std::uint8_t(1), outPlanarMask.data());
+  // Two identical pieces append into the same output arrays.
+  planarSink.begin(flbsnap::FrameInfo{}, 2);
+  planarSink.piece(planarPiece);
+  planarSink.piece(planarPiece);
+  planarSink.end();
+  for (std::size_t pieceIdx = 0; pieceIdx < 2; ++pieceIdx) {
+    for (std::size_t cell = 0; cell < 4; ++cell) {
+      const std::size_t outCell = pieceIdx * 4 + cell;
+      const bool masked = cell == 1 || cell == 2;
+      CHECK_EQ(outPlanarMask[outCell], masked ? std::uint8_t(1) : std::uint8_t(0));
+      if (masked) {
+        CHECK_NEAR(outPlanar[2 * outCell], 0.0, 0.0);
+        CHECK_NEAR(outPlanar[2 * outCell + 1], 0.0, 0.0);
+      } else {
+        CHECK_NEAR(outPlanar[2 * outCell],
+                   static_cast<double>(10.0f + static_cast<float>(cell)), 0.0);
+        CHECK_NEAR(outPlanar[2 * outCell + 1],
+                   static_cast<double>(20.0f + static_cast<float>(cell)), 0.0);
+      }
+    }
+  }
+}
+
 void test3D() {
   AABB<T, 3> domain(Vector<T, 3>{T(0), T(0), T(0)},
                     Vector<T, 3>{T(4), T(3), T(2)});
@@ -414,6 +580,7 @@ void test3D() {
 
 int main() {
   test2D();
+  testFlatOutput();
   test3D();
   return flbtest::summary("snapshot");
 }
