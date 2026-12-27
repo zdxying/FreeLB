@@ -40,7 +40,7 @@ BlockLatticeManager<T, LatSet, TypePack>::BlockLatticeManager(
   FIELDPTRTYPES*... fieldptrs)
     : BlockLatticeManagerBase<T, LatSet, TypePack>(blockgeo, fieldptrs...), Conv(conv) {
   // init rho and pop
-  if constexpr (this->template hasField<GenericRho>()) {
+  if constexpr (BlockLatticeManagerBase<T, LatSet, TypePack>::template hasField<GenericRho>()) {
     this->template getField<GenericRho>().Init(Conv.getLatRhoInit());
   }
 
@@ -52,7 +52,7 @@ BlockLatticeManager<T, LatSet, TypePack>::BlockLatticeManager(
                            ExtractFieldPtrs<T, LatSet, TypePack>::getFieldPtrTuple(
                              i, this->Fields, this->FieldPtrs));
   }
-  if constexpr (this->template hasField<POP<T, LatSet::q>>()) {
+  if constexpr (BlockLatticeManagerBase<T, LatSet, TypePack>::template hasField<POP<T, LatSet::q>>()) {
     ForEachBlockLattice([&](auto& blocklat) {
       auto& field = blocklat.template getField<POP<T, LatSet::q>>();
       for (unsigned int i = 0; i < LatSet::q; ++i) {
@@ -78,7 +78,7 @@ BlockLatticeManager<T, LatSet, TypePack>::BlockLatticeManager(
                            ExtractFieldPtrs<T, LatSet, TypePack>::getFieldPtrTuple(
                              i, this->Fields, this->FieldPtrs));
   }
-  if constexpr (this->template hasField<POP<T, LatSet::q>>()) {
+  if constexpr (BlockLatticeManagerBase<T, LatSet, TypePack>::template hasField<POP<T, LatSet::q>>()) {
     ForEachBlockLattice([&](auto& blocklat) {
       auto& field = blocklat.template getField<POP<T, LatSet::q>>();
       for (unsigned int i = 0; i < LatSet::q; ++i) {
@@ -112,7 +112,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::Init() {
                            ExtractFieldPtrs<T, LatSet, TypePack>::getFieldPtrTuple(
                              i, this->Fields, this->FieldPtrs));
   }
-  if constexpr (this->template hasField<POP<T, LatSet::q>>()) {
+  if constexpr (BlockLatticeManagerBase<T, LatSet, TypePack>::template hasField<POP<T, LatSet::q>>()) {
     ForEachBlockLattice([&](auto& blocklat) {
       auto& field = blocklat.template getField<POP<T, LatSet::q>>();
       for (unsigned int i = 0; i < LatSet::q; ++i) {
@@ -158,7 +158,7 @@ void BlockLatticeManager<T, LatSet, TypePack>::Init(
                            ExtractFieldPtrs<T, LatSet, TypePack>::getFieldPtrTuple(
                              i, this->Fields, this->FieldPtrs));
   }
-  if constexpr (this->template hasField<POP<T, LatSet::q>>()) {
+  if constexpr (BlockLatticeManagerBase<T, LatSet, TypePack>::template hasField<POP<T, LatSet::q>>()) {
     ForEachBlockLattice([&](auto& blocklat) {
       auto& field = blocklat.template getField<POP<T, LatSet::q>>();
       for (unsigned int i = 0; i < LatSet::q; ++i) {
