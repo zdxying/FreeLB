@@ -104,7 +104,7 @@ class PopCell final : public BasicPopCell<T, LatSet> {
 };
 
 // cell interface for block lattice
-template <typename T, typename LatSet, typename TypePack>
+template <typename T, typename LatSet, typename TypePack, typename POPPOLICY>
 class Cell {
  protected:
   // global cell index to access field data and distribution functions

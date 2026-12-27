@@ -62,3 +62,9 @@ template <typename T, typename LatSet, typename TypePack,
 class Cell;
 
 }  // namespace cudev
+
+// Host cell: unused POPPOLICY keeps the four-parameter shape CSE specialises on;
+// the default lives here so the definition in cell.h does not repeat it.
+template <typename T, typename LatSet, typename TypePack,
+          typename POPPOLICY = cudev::DirectPop>
+class Cell;
