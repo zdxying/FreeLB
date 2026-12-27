@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<!-- Browser smoke/benchmark page for examples/cylinder2d.
+     Serve this directory over HTTP, e.g.:
+       python3 -m http.server 8000
+       open http://localhost:8000/browser_test.html
+     It loads build/cylinder2d.js (ES module), checks the fixed 100-step
+     checksum, measures 320x128 stepping / setCylinder cost and draws the
+     velocity magnitude field. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>FreeLB cylinder2d browser test</title>
+  <style>
+    body { background: #0a0d14; color: #e6edf3; font-family: ui-monospace, monospace; margin: 24px; }
+    pre { background: #131826; border: 1px solid #30363d; border-radius: 8px; padding: 12px; white-space: pre-wrap; }
+    canvas { image-rendering: pixelated; border: 1px solid #30363d; border-radius: 8px; width: 640px; height: 256px; }
+    .hint { color: #8b949e; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1>FreeLB cylinder2d browser test</h1>
+  <p class="hint">This page must be served over HTTP (file:// cannot fetch the .wasm module).</p>
+  <pre id="out">loading...</pre>
+  <canvas id="view" width="320" height="128"></canvas>
+  <script type="module">
+    const out = document.getElementById('out');
+    const lines = [];
+    function log(s) {
+      lines.push(String(s));
+      out.textContent = lines.join('\n');
+    }
+    function fail(e) {
+      log('FAIL: ' + (e && e.stack ? e.stack : e));
+      console.error(e);
+    }
+    window.addEventListener('error', e => log('ERROR: ' + (e.message || e.error || e)));
+    window.addEventListener('unhandledrejection', e => log('REJECTION: ' + (e.reason && e.reason.stack || e.reason)));
+
+    async function main() {
+      log('importing ./build/cylinder2d.js ...');
+      // Dynamic import keeps load/parse/CORS/MIME failures visible in the page.
+      const mod = await import('./build/cylinder2d.js');
+      const createCylinder2DSim = mod.default;
+      if (typeof createCylinder2DSim !== 'function') {
+        throw new Error('module did not export createCylinder2DSim');
+      }
+      log('module imported; instantiating WASM ...');
+      const Module = await createCylinder2DSim({
+        print: s => console.log('[wasm]', s),
+        printErr: s => { console.error('[wasm]', s); log('[wasm] ' + s); },
+        onAbort: what => log('WASM abort: ' + what),
+      });
+      log('WASM ready');
+      const nx = 320;
+      const ny = 128;
+      const owned = nx * ny;
+      const handle = Module._sim_create(nx, ny, 0.06, 0.56, 80, 64, 10);
+      if (!handle) throw new Error('sim_create failed');
+
+      // Recreate views each time: ALLOW_MEMORY_GROWTH can replace the buffer.
+      function velocityView() {
+        const ptr = Module._sim_get_velocity_ptr(handle);
+        return new Float32Array(Module.HEAPF32.buffer, ptr, 2 * owned);
+      }
+      function checksum() {
+        let sum = 0;
+        for (const v of velocityView()) sum += v;
+        return sum;
+      }
+
+      Module._sim_step(handle, 100);
+      const shortChecksum = checksum();
+      log(`[browser] 100-step checksum=${shortChecksum.toFixed(9)}`);
+      if (Math.abs(shortChecksum - 379.688460098) > 1e-3) {
+        throw new Error(`100-step checksum mismatch: ${shortChecksum}`);
+      }
+      if (Module._sim_get_step_count(handle) !== 100) {
+        throw new Error('unexpected step count after 100 steps');
+      }
+
+      Module._sim_reset(handle);
+      Module._sim_step(handle, 200);
+      await new Promise(r => setTimeout(r, 0));
+
+      let t0 = performance.now();
+      Module._sim_step(handle, 2000);
+      let dt = (performance.now() - t0) / 1000;
+      const mlups = (2000 * owned) / dt / 1e6;
+      log(`[browser] ${nx}x${ny} steps=2000 time=${dt.toFixed(3)}s MLUPs=${mlups.toFixed(2)}`);
+
+      const moves = 100;
+      t0 = performance.now();
+      for (let i = 0; i < moves; ++i) {
+        Module._sim_set_cylinder(handle, 60 + (i % 20) * 5, 50 + (i % 10) * 3, 10);
+      }
+      dt = (performance.now() - t0) / 1000;
+      log(`[browser] setCylinder: ${(dt * 1000 / moves).toFixed(3)} ms/call`);
+
+      Module._sim_set_cylinder(handle, -100, -100, 100);
+      const cx = Module._sim_get_center_x(handle);
+      const cy = Module._sim_get_center_y(handle);
+      const radius = Module._sim_get_radius(handle);
+      log(`[browser] clamped cylinder: centre=(${cx.toFixed(2)}, ${cy.toFixed(2)}) r=${radius.toFixed(2)}`);
+      if (!(radius > 0 && radius <= Math.min(nx, ny) * 0.25 + 1e-4)) {
+        throw new Error(`clamped radius out of range: ${radius}`);
+      }
+      if (cx < radius || cy < radius || cx > nx - radius || cy > ny - radius) {
+        throw new Error(`clamped cylinder out of bounds: (${cx}, ${cy}) r=${radius}`);
+      }
+
+      Module._sim_step(handle, 200);
+      const postMove = checksum();
+      if (!Number.isFinite(postMove)) throw new Error('non-finite checksum after moving cylinder');
+      log(`[browser] post-move checksum=${postMove.toFixed(6)}`);
+
+      // Draw speed magnitude (velocity is interleaved u,v per owned cell).
+      const vel = velocityView();
+      const maskPtr = Module._sim_get_mask_ptr(handle);
+      const mask = new Uint8Array(Module.HEAPF32.buffer, maskPtr, owned);
+      const ctx = document.getElementById('view').getContext('2d');
+      const img = ctx.createImageData(nx, ny);
+      const vmax = 0.12;
+      for (let j = 0; j < ny; ++j) {
+        for (let i = 0; i < nx; ++i) {
+          const idx = j * nx + i;
+          const dst = ((ny - 1 - j) * nx + i) * 4;
+          if (mask[idx]) {
+            img.data[dst] = 24;
+            img.data[dst + 1] = 30;
+            img.data[dst + 2] = 44;
+            img.data[dst + 3] = 255;
+            continue;
+          }
+          const speed = Math.hypot(vel[2 * idx], vel[2 * idx + 1]);
+          const t = Math.max(0, Math.min(1, speed / vmax));
+          img.data[dst] = Math.round(20 + 220 * t);
+          img.data[dst + 1] = Math.round(40 + 150 * (1 - Math.abs(t - 0.5) * 2));
+          img.data[dst + 2] = Math.round(180 + 70 * (1 - t));
+          img.data[dst + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+
+      // Flow parameter getters, limits and reset_with_params.
+      if (Math.abs(Module._sim_get_u_inlet(handle) - 0.06) > 1e-5 ||
+          Math.abs(Module._sim_get_tau(handle) - 0.56) > 1e-5) {
+        throw new Error('unexpected initial flow parameters');
+      }
+      const minU = Module._sim_get_min_u_inlet();
+      const maxU = Module._sim_get_max_u_inlet();
+      const minTau = Module._sim_get_min_tau();
+      const maxTau = Module._sim_get_max_tau();
+      const maxRe = Module._sim_get_max_re();
+      log(`[browser] limits U=[${minU}, ${maxU}] tau=[${minTau}, ${maxTau}] Re<=${maxRe}`);
+
+      const prevCx = Module._sim_get_center_x(handle);
+      const prevCy = Module._sim_get_center_y(handle);
+      const prevR = Module._sim_get_radius(handle);
+      Module._sim_reset_with_params(handle, 0.08, 0.50);
+      const u1 = Module._sim_get_u_inlet(handle);
+      const tau1 = Module._sim_get_tau(handle);
+      const re1 = Module._sim_get_re(handle);
+      log(`[browser] reset_with_params -> U=${u1.toFixed(4)} tau=${tau1.toFixed(4)} nu=${Module._sim_get_viscosity(handle).toFixed(5)} Re=${re1.toFixed(2)}`);
+      if (Module._sim_get_step_count(handle) !== 0) throw new Error('reset_with_params did not reset steps');
+      if (Math.abs(u1 - 0.08) > 1e-5) throw new Error(`reset_with_params u mismatch: ${u1}`);
+      if (tau1 < 0.58 - 1e-4) throw new Error(`reset_with_params tau not clamped: ${tau1}`);
+      if (re1 > maxRe + 1e-2) throw new Error(`reset_with_params Re too high: ${re1}`);
+      if (Math.abs(Module._sim_get_center_x(handle) - prevCx) > 1e-4 ||
+          Math.abs(Module._sim_get_center_y(handle) - prevCy) > 1e-4 ||
+          Math.abs(Module._sim_get_radius(handle) - prevR) > 1e-4) {
+        throw new Error('reset_with_params changed the cylinder');
+      }
+      Module._sim_step(handle, 100);
+      if (!Number.isFinite(checksum())) throw new Error('non-finite after reset_with_params');
+
+      Module._sim_destroy(handle);
+      log('PASS');
+    }
+
+    main().catch(fail);
+  </script>
+</body>
+</html>

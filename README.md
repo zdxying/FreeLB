@@ -140,6 +140,19 @@ is no `.vti` export and no minimum wall-thickness validation; casegen records ST
 `.geo` recipe and does not parse STL/CSG itself; the 2-D path is unchanged, the CUDA mirror is
 not done, and only `examples/cavity3d` and `examples/couette3d` consume a geometry file.
 
+## 2D cylinder channel / WASM demo
+
+`examples/cylinder2d` is a single-block D2Q9 channel with a circular obstacle and a reusable
+`flbdemo::Cylinder2DSim` (`cylinder2d_sim.h/.hh`); `tests/feature/cylinder2d_core` pins its
+checksum, reset and cylinder hot-start behaviour. See `docs/cylinder-wake-demo-plan.md` for the
+stable envelope and boundary choices; `wasm_api.cpp` defines the C ABI.
+
+```bash
+cd examples/cylinder2d && make && ./cylinder2d.exe
+./build_wasm.sh && node bench_wasm.mjs   # optional (Emscripten)
+python3 -m http.server 8000               # open http://localhost:8000/browser_test.html
+```
+
 ## MPI communication
 
 Halo exchanges coalesce all links to one peer into one message per peer rank per exchange, so the
