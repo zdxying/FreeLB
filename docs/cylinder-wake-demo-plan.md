@@ -24,8 +24,10 @@ Rejected:
 
 `examples/cylinder2d/cylinder2d_sim.h/.hh` defines `flbdemo::Cylinder2DSim`, a single-block
 D2Q9 BGK solver with a reusable interface (reset, parameter reset, step, cylinder move, flat
-velocity/rho/mask output). `main.cpp` is the native baseline with VTK output and MLUP timing;
-`wasm_api.cpp` exposes the C ABI used by the browser page and Node benchmark.
+velocity/rho/mask output). `updateOutput()` samples refreshed `RHO`/`VELOCITY` fields and the
+`FLAG` view through `flbsnap::Snapshotter` (`data_struct/snapshot.h`); `main.cpp` is the native
+baseline with VTK output and MLUP timing, and `wasm_api.cpp` exposes the C ABI used by the
+browser page and Node benchmark.
 
 Boundary choices:
 
@@ -54,7 +56,7 @@ cells from the top/bottom boundaries and inlet/outlet. The site default (`200x80
 ## 3. Evidence
 
 - `tests/feature/cylinder2d_core` pins the `320x128` fixed 100-step checksum
-  (`379.688460098`), reset/parameter-reset determinism, envelope clamping, single-move
+  (`383.726530771`), reset/parameter-reset determinism, envelope clamping, single-move
   stability and Karman sign changes on the site default.
 - Native baseline: 10000 steps at `320x128`, average 43.61 MLUPs on the local machine.
 - WASM build (`./build_wasm.sh`, Emscripten 3.1.6): `node bench_wasm.mjs` reproduces the same

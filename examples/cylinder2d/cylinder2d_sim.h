@@ -38,6 +38,7 @@
 #include "lbm/lbm.h"
 #include "data_struct/field_struct.h"
 #include "data_struct/block_lattice.h"
+#include "data_struct/snapshot.h"
 #include "lbm/unit_converter.h"
 
 namespace flbdemo {
@@ -114,7 +115,8 @@ class Cylinder2DSim {
   // Refresh the macroscopic RHO/VELOCITY fields from the populations for IO.
   void refreshMacroscopic();
 
-  // Refresh the contiguous output arrays from the current populations.
+  // Refresh the contiguous output arrays from the current macro fields
+  // through the field snapshotter.
   void updateOutput();
 
   const std::vector<float>& velocity() const { return _velocity; }
@@ -217,6 +219,7 @@ class Cylinder2DSim {
   BlockFieldManager<FLAG, T, 2> _flagFM;
   ValuePack<T, Vector<T, 2>, T> _initValues;
   LATTICE _lattice;
+  flbsnap::Snapshotter<T, 2> _snapshot;
   BBLikeFixedBlockBdManager<bounceback::normal<CELL>, LATTICE, BlockFieldManager<FLAG, T, 2>>
     _nsBB;
   BBLikeFixedBlockBdManager<bounceback::movingwall<CELL>, LATTICE,

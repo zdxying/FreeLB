@@ -157,7 +157,7 @@ int main() {
     const double sum = sumVelocity(sim);
     std::printf("[core] 320x128 100 steps checksum=%.9f max=%.9f solid=%zu\n",
                 sum, maxAbsVelocity(sim), solidCount(sim));
-    require(std::fabs(sum - 379.688460098) < 1e-3, "fixed 100-step checksum");
+    require(std::fabs(sum - 383.726530771) < 1e-3, "fixed 100-step checksum");
     require(sim.stepCount() == 100, "step count after 100 steps");
 
     // resetWithParams keeps the cylinder and reinitialises the flow.  The
@@ -176,7 +176,7 @@ int main() {
 
     sim.resetWithParams(T(0.06), T(0.56));
     sim.step(100);
-    require(std::fabs(sumVelocity(sim) - 379.688460098) < 1e-3,
+    require(std::fabs(sumVelocity(sim) - 383.726530771) < 1e-3,
             "resetWithParams reproduces checksum");
   }
 

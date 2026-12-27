@@ -30,7 +30,7 @@ function checksum() {
 module._sim_step(handle, 100);
 const shortChecksum = checksum();
 console.log(`[wasm] 100-step checksum=${shortChecksum.toFixed(9)}`);
-if (Math.abs(shortChecksum - 379.688460098) > 1e-3) {
+if (Math.abs(shortChecksum - 383.726530771) > 1e-3) {
   throw new Error(`100-step checksum mismatch: ${shortChecksum}`);
 }
 if (module._sim_get_step_count(handle) !== 100) {

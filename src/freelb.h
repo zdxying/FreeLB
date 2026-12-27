@@ -52,6 +52,8 @@
 #include "lbm/lattice_set.h"
 // block-field statistics (FieldStatistics; used by examples/dambreak*)
 #include "data_struct/field_statistics.h"
+// read-only field snapshots (Snapshotter / PackedSink)
+#include "data_struct/snapshot.h"
 // lbm dynamics
 #include "lbm/lbm.h"
 // metadata adapters for the boundary tasks and managers

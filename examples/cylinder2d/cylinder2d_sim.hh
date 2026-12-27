@@ -40,6 +40,7 @@ Cylinder2DSim<T>::Cylinder2DSim(const Params& params)
       _flagFM(_geo, VoidFlag),
       _initValues(_conv.getLatRhoInit(), Vector<T, 2>{}, T{}),
       _lattice(_geo, _initValues, _conv),
+      _snapshot(_geo),
       _nsBB("NS_BB", _lattice, _flagFM, BouncebackFlag, VoidFlag),
       _nsInlet("NS_Inlet", _lattice, _flagFM, InletFlag, VoidFlag),
       _nsOutlet("NS_Outlet", _lattice, _flagFM, OutletFlag, VoidFlag),
@@ -50,6 +51,10 @@ Cylinder2DSim<T>::Cylinder2DSim(const Params& params)
   _velocity.assign(owned * 2, 0.0f);
   _rho.assign(owned, 0.0f);
   _mask.assign(owned, 0);
+  _snapshot.template registerField<VELOCITY<T, LatSet::d>>(
+    "velocity", _lattice.template getField<VELOCITY<T, LatSet::d>>());
+  _snapshot.template registerField<RHO<T>>("rho", _lattice.template getField<RHO<T>>());
+  _snapshot.template registerField<FLAG>("flag", _flagFM);
   paintFlags();
   {
     const AABB<T, 2> bottom(Vector<T, 2>{T(0), T(0)},
@@ -278,40 +283,12 @@ void Cylinder2DSim<T>::step(int n) {
 
 template <typename T>
 void Cylinder2DSim<T>::updateOutput() {
-  BLOCKLATTICE& blat = _lattice.getBlockLat(0);
-  const auto& flags = _flagFM.getBlockField(0).getField(0);
-  CELLTYPE cell(0, blat);
-  for (int j = 0; j < _params.ny; ++j) {
-    for (int i = 0; i < _params.nx; ++i) {
-      const std::size_t idx = static_cast<std::size_t>(j) * _params.nx + i;
-      const std::size_t id = ownedId(i, j);
-      if (util::isFlag(flags[id], VoidFlag)) {
-        _mask[idx] = 1;
-        _velocity[2 * idx] = 0.0f;
-        _velocity[2 * idx + 1] = 0.0f;
-        _rho[idx] = 0.0f;
-        continue;
-      }
-      _mask[idx] = 0;
-      cell.setId(id);
-      T rho = T{};
-      Vector<T, 2> u{};
-      for (unsigned int k = 0; k < LatSet::q; ++k) {
-        const T fk = cell[k];
-        rho += fk;
-        u += latset::c<LatSet>(k) * fk;
-      }
-      if (rho > T(0) && std::isfinite(static_cast<double>(rho))) {
-        u /= rho;
-      } else {
-        rho = T{};
-        u = Vector<T, 2>{};
-      }
-      _velocity[2 * idx] = static_cast<float>(u[0]);
-      _velocity[2 * idx + 1] = static_cast<float>(u[1]);
-      _rho[idx] = static_cast<float>(rho);
-    }
-  }
+  refreshMacroscopic();
+  flbsnap::FlatOutputSink sink;
+  sink.addField("velocity", _velocity.data(), flbsnap::DType::F32, 2);
+  sink.addField("rho", _rho.data(), flbsnap::DType::F32, 1);
+  sink.setMask("flag", VoidFlag, _mask.data());
+  _snapshot.capture(_steps, 0.0, sink);
 }
 
 }  // namespace flbdemo

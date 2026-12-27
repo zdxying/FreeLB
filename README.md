@@ -153,6 +153,12 @@ cd examples/cylinder2d && make && ./cylinder2d.exe
 python3 -m http.server 8000               # open http://localhost:8000/browser_test.html
 ```
 
+## Field snapshots / output
+
+`src/data_struct/snapshot.h` provides host-side, quiescent-point field snapshots
+(`Snapshotter`, `FieldView`, `PackedSink`, `FlatOutputSink`); `POP` stays behind a provider and
+views are valid only during a sink callback. `Cylinder2DSim::updateOutput()` uses this path.
+
 ## MPI communication
 
 Halo exchanges coalesce all links to one peer into one message per peer rank per exchange, so the

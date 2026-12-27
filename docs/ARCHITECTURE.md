@@ -1,6 +1,6 @@
 # FreeLB architecture and module map
 
-Status: current (factual; no implementation phase) | Updated: 2026-12-26 | Target: let a change find its place before any code is written
+Status: current (factual; no implementation phase) | Updated: 2026-12-27 | Target: let a change find its place before any code is written
 
 > This file records the present: where things are, which way dependencies point, how data is
 > organised. It records no open work; a defect or todo belongs to the topic that owns it.
@@ -118,6 +118,11 @@ the matching rank assignment, block pointers and MPI neighbour table together. A
 assumes old blocks are local or in the new order: old fields are read in the old full-block frame
 (base plus overlap) and remote old blocks are gathered before the swap.
 
+**Field snapshots** (`data_struct/snapshot.h`: `Snapshotter`, `FieldView`, `PackedSink`,
+`FlatOutputSink`) are host-side, quiescent-point read-only views of owned fields for output
+consumers. Capture never communicates or enters the step loop; views are non-owning and valid
+only during a sink callback. `POP` is not a raw view (use a provider or refreshed macro fields).
+
 **Voxel geometry** is an input to the flag field, sized by the domain rather than by the block
 decomposition:
 
@@ -232,6 +237,7 @@ Paths are relative to `src/`.
 | free surface, non-Newtonian | `lbm/freeSurface.h`, `lbm/nonNewtonian.h` |
 | units <-> lattice | `lbm/unit_converter.h` |
 | Cell, fields, POP policy | `data_struct/cell.h`, `data_struct/field.h`, `data_struct/interpolation.h`, `data_struct/pop_policy.h` |
+| field snapshots (`Snapshotter`, sinks) | `data_struct/snapshot.h` |
 | 2D/3D finite difference helpers | `data_struct/fdm_solver.h` |
 | block manager, field manager, comm plan | `data_struct/block_lattice.h`, `data_struct/field_struct.h`, `parallel/comm_plan.h` |
 | owned-cell traversal, voxel ownership map | `data_struct/owned_cells.h`, `data_struct/voxel_map.h` |
