@@ -144,8 +144,8 @@ not done, and only `examples/cavity3d` and `examples/couette3d` consume a geomet
 
 `examples/cylinder2d` is a single-block D2Q9 channel with a circular obstacle and a reusable
 `flbdemo::Cylinder2DSim` (`cylinder2d_sim.h/.hh`); `tests/feature/cylinder2d_core` pins its
-checksum, reset and cylinder hot-start behaviour. See `docs/cylinder-wake-demo-plan.md` for the
-stable envelope and boundary choices; `wasm_api.cpp` defines the C ABI.
+checksum, reset, stable envelope and cylinder hot-start behaviour; `wasm_api.cpp` defines the
+C ABI.
 
 ```bash
 cd examples/cylinder2d && make && ./cylinder2d.exe
