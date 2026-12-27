@@ -24,9 +24,9 @@ jobs:
 
   unrollfor:
     # `-D_UNROLLFOR` is the only path that consumes the generated headers, and
-    # make.mk:84 falls back to the loop-based schemes *silently* when csegen is
-    # missing. A successful build therefore proves nothing on its own; the
-    # dry-run assertion below is what makes this gate real.
+    # make.mk falls back to the loop-based schemes with only a warning when
+    # csegen is missing.  A successful build therefore proves nothing on its
+    # own; the dry-run assertion below is what makes this gate real.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,7 +40,7 @@ jobs:
         run: |
           make -C examples/cavity3d clean
           make -C examples/cavity3d -n > /tmp/dry.txt
-          grep -q -- '-D_FLB_UR_CSE' /tmp/dry.txt
+          grep -q -- '-D_UNROLLFOR' /tmp/dry.txt
           grep -q -- '-I../../generated' /tmp/dry.txt
       - name: Build an example with -D_UNROLLFOR and xcore
         run: make -C examples/cavity3d

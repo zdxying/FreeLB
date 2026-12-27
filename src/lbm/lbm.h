@@ -31,13 +31,11 @@
 #include "lbm/collisionMRT.h"
 #include "lbm/nonNewtonian.h"
 
-// _FLB_UR_CSE is defined by make.mk iff -D_UNROLLFOR is given AND the csegen
-// tool exists; the includes below then resolve to the cse-generated output in
-// generated/lbm/.  In every other case (macro absent, or csegen missing) the
-// base schemes above are used as-is: the hand-written copies under
-// src/ur_fallback/lbm/ are a frozen comparison reference and are NEVER on the
-// include path.
-#ifdef _FLB_UR_CSE
+// _UNROLLFOR is dropped by make.mk when csegen is missing; when set, the
+// includes below resolve to generated/lbm/ (via -I$(GEN_DIR)).  The
+// hand-written copies under src/ur_fallback/lbm/ are a frozen comparison
+// reference and are NEVER on the include path.
+#ifdef _UNROLLFOR
 // cse-generated unrolled specializations
 #include "lbm/moment.ur.h"
 #include "lbm/equilibrium.ur.h"

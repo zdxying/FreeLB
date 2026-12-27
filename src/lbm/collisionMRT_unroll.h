@@ -21,7 +21,7 @@
 // collisionMRT_unroll.h
 //
 // Hand-written unrolled MRT specialization (no cse-generated counterpart
-// exists); compiled only under -D_UNROLLFOR via lbm.h (_FLB_UR_CSE).
+// exists); compiled only under -D_UNROLLFOR via lbm.h.
 
 #pragma once
 

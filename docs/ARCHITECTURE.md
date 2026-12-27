@@ -316,7 +316,8 @@ that line without expanding variables. Silent-failure traps:
 
 - Any directory a target writes goes in `OUTPUT += <dir>`, so `make clean` removes it.
 - `-D_UNROLLFOR` is the cse switch: csegen uses `generated/lbm/*.ur.h`; without it the plain
-  loop compiles with a warning (`src/ur_fallback/` is comparison-only, `make.mk:61-93`).
+  loop compiles. When `csegen` is missing, `make.mk` drops the flag with a warning
+  (`src/ur_fallback/` is comparison-only, `make.mk:60-79`).
 - xcore is optional: no target may require `libxcore.a` to exist; without it the build falls
   back to `std::allocator` with a warning.
 - `make omp` / `make mpi` / `make info` / `make time` exist. Compiler flags are not tracked

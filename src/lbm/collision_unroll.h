@@ -22,8 +22,8 @@
 //
 // Hand-written unrolled specializations of the bounce-back style collision
 // schemes (no cse-generated counterpart exists).  Compiled only under
-// -D_UNROLLFOR (via lbm.h, gated by _FLB_UR_CSE); without it the loop-based
-// primary templates from lbm/collision.h are used.
+// -D_UNROLLFOR; without it the loop-based primary templates from
+// lbm/collision.h are used.
 
 #pragma once
 

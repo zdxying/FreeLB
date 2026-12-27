@@ -42,7 +42,7 @@ branch on `Thread_Num`). Comments explain *why*; new modules get their own names
 **Build**
 - `TARGET = name.exe` must be its own literal line; `tests/run_tests.sh` parses it.
 - `-D_UNROLLFOR` is probed with `findstring` in `FLAGS` only; in `CXXFLAGS` the
-  codegen silently disappears (`make.mk:84`).
+  codegen silently disappears (`make.mk:67`).
 - `make mpi` sets both `CXXC := mpic++` and `-DMPI_ENABLED`; never set one alone.
 - CUDA arch: the `-gencode` form, why `-rdc=true` is wrong and the unchecked-launch
   trap are at the top of `examples/cavity2d_cu/Makefile`.

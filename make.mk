@@ -58,44 +58,21 @@ endif
 all: $(TARGET)
 
 # ------------cse code generation----------------
-# Examples built with -D_UNROLLFOR use the unrolled specializations.  Headers
-# listed in UR_CSE_BASES carry `// @cse` markers and are generated into
-# $(GEN_DIR) by the tools/cse/csegen source-to-source translator.
-#
-# lbm/lbm.h is the ONLY place that includes "lbm/*.ur.h", and only under
-# _FLB_UR_CSE -- which this file defines iff -D_UNROLLFOR is given AND the
-# csegen binary exists.  Therefore:
-#   * -D_UNROLLFOR + csegen   -> -D_FLB_UR_CSE -I$(GEN_DIR): the .ur.h
-#     includes in lbm.h resolve to the generated files in generated/lbm/
-#   * -D_UNROLLFOR, no csegen -> no _FLB_UR_CSE: lbm.h compiles the plain
-#     loop-based schemes (warned below)
-#   * no -D_UNROLLFOR         -> no ur path is touched at all
-# src/ur_fallback/lbm/*.ur.h (moment/equilibrium/force) are the frozen
-# hand-written comparison reference used by `tools/cse` (gen-refs / verify):
-# they are NEVER on the include path and are never overwritten.
-#
-# Key points for GEN_DIR handling:
-# - GEN_DIR is only used when csegen binary EXISTS (wildcard check)
-# - If csegen exists: pattern rule generates on-demand
-#   * Directory is auto-created by @mkdir -p in pattern rule
-#   * Timestamp-based regeneration if source header changes
-# - If csegen missing: NO -I$(GEN_DIR), NO pattern rule, NO _FLB_UR_CSE
-# - The existence of generated/ directory itself is irrelevant; it's created lazily
+# -D_UNROLLFOR in FLAGS enables the unrolled specializations: make.mk adds
+# $(GEN_DIR) to the include path and lbm/lbm.h includes the generated .ur.h
+# files, built on demand from their //@cse source headers.
+# Without csegen the flag is dropped with a warning and the plain loop
+# schemes compile.  src/ur_fallback/lbm/ is comparison-only, never on the
+# include path.
 ifneq (,$(findstring -D_UNROLLFOR,$(FLAGS)))
 CSEGEN := $(ROOT)/tools/cse/csegen
 ifneq (,$(wildcard $(CSEGEN)))
-# csegen found — enable code generation
 UR_CSE_BASES ?= lbm/moment lbm/equilibrium lbm/force
 GEN_DIR ?= $(ROOT)/generated
 UR_GEN_FILES := $(addprefix $(GEN_DIR)/,$(UR_CSE_BASES:%=%.ur.h))
-FLAGS += -D_FLB_UR_CSE -I$(GEN_DIR)
+FLAGS += -I$(GEN_DIR)
 else
-# csegen missing: -D_UNROLLFOR builds compile the plain loop-based schemes in
-# src/lbm (lbm.h skips the .ur.h includes when _FLB_UR_CSE is not defined).
-# src/ur_fallback/lbm/ holds the frozen hand-written reference copies of the
-# cse-covered headers (moment/equilibrium/force) and is NEVER on the include
-# path; the bounce-back / MRT unrolled specializations live in src/lbm as
-# regular headers (collision_unroll.h, collisionMRT_unroll.h).
+FLAGS := $(filter-out -D_UNROLLFOR,$(FLAGS))
 $(warning [FreeLB] csegen not found at $(CSEGEN) -- compiling without unrolled specializations)
 $(warning [FreeLB] Build csegen with: make -C $(ROOT)/tools/cse)
 endif

@@ -29,7 +29,7 @@
 # covers D2Q9 only, while BounceBack is a pure swap (0 FLOP) that -O3 already
 # handles.  Their hand-written unrolled forms therefore stay as ordinary
 # headers (src/lbm/collision_unroll.h, collisionMRT_unroll.h), gated by
-# _FLB_UR_CSE.
+# _UNROLLFOR like the generated headers.
 #
 # If coverage is ever wanted, the engine gaps are: C array declarations and
 # initialisers, IR modelling of local arrays, 2-D counter_prop expansion,
@@ -54,10 +54,10 @@ LATTICES ?= D2Q9 D3Q19
 # Canonical output location (shared with make.mk build system)
 GEN_DIR := ../../generated/lbm
 
-# Always let the engine's own make decide what to rebuild, then refresh the
-# driver binary (a plain file dependency would go stale after engine updates).
+# Let the engine's own make decide what to rebuild; copy only when the binary
+# changed so csegen's mtime does not invalidate generated headers.
 $(CSEGEN): engine
-	cp $(ENGINE_BIN) $@
+	@cmp -s $(ENGINE_BIN) $@ || cp $(ENGINE_BIN) $@
 
 engine:
 	$(MAKE) -C $(CSE_ROOT)
