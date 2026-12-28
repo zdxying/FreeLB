@@ -36,6 +36,11 @@ jobs:
         run: make
       - name: Verify the generated specializations numerically
         run: make -C tools/cse verify
+      - name: Assert the generated specializations match the Cell pattern
+        run: |
+          make -C tests/feature/cse_probe clean
+          make -C tests/feature/cse_probe
+          ./tests/feature/cse_probe/cse_probe.exe
       - name: Assert the generated headers are on the include path
         run: |
           make -C examples/cavity3d clean

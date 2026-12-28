@@ -74,7 +74,8 @@ trap 'rm -rf "$WORK"' EXIT
 mapfile -t DIRS < <(find . -mindepth 3 -maxdepth 3 -name Makefile -printf '%h\n' \
                       | sed 's|^\./||' | sort)
 
-# Per-target metadata.  KIND is one of: skipcuda, skipmpi, bad, nompi, mpi.
+# Per-target metadata.  KIND is one of: skipcuda, skipmpi, skipcsegen, bad,
+# nompi, mpi.
 KIND=()
 TARGETS=()
 RANKS=()
@@ -84,12 +85,15 @@ for i in "${!DIRS[@]}"; do
   RANKS[$i]="$(sed -n 's/^MPI_RANKS[[:space:]]*=[[:space:]]*//p' "$d/Makefile" | head -1 | tr -d '[:space:]')"
   is_cuda=0; grep -qE '^CXXC[[:space:]]*:?=[[:space:]]*nvcc' "$d/Makefile" && is_cuda=1
   is_mpi=0;  grep -qE '^CXXC[[:space:]]*:?=[[:space:]]*mpic\+\+' "$d/Makefile" && is_mpi=1
+  is_cse=0;  grep -qE '^REQUIRES_CSE[[:space:]]*=[[:space:]]*1' "$d/Makefile" && is_cse=1
   # A CUDA target may get MPI flags from mpic++; detect the switch too.
   if [ "$is_mpi" = 0 ] && grep -qE '^[[:space:]]*FLAGS[[:space:]]*\+?=.*-DMPI_ENABLED' "$d/Makefile"; then
     is_mpi=1
   fi
   if [ -z "${TARGETS[$i]}" ]; then
     KIND[$i]=bad
+  elif [ "$is_cse" = 1 ] && [ ! -f ../tools/cse/csegen ]; then
+    KIND[$i]=skipcsegen
   elif [ "$is_cuda" = 1 ] && { [ "$NO_CUDA" = 1 ] || ! have nvcc; }; then
     KIND[$i]=skipcuda
   elif [ "$is_mpi" = 1 ] && { [ "$NO_MPI" = 1 ] || ! have mpic++; }; then
@@ -126,9 +130,10 @@ fi
 build_one() {
   local i="$1" d="${DIRS[$1]}" st="$WORK/$1.build.status"
   case "${KIND[$i]}" in
-    skipcuda) echo "SKIP  $d (cuda)"; echo SKIP >"$st"; return ;;
-    skipmpi)  echo "SKIP  $d (mpi)";  echo SKIP >"$st"; return ;;
-    bad)      echo "FAIL  $d (no TARGET in Makefile)"; echo "FAIL:no-target" >"$st"; return ;;
+    skipcuda)   echo "SKIP  $d (cuda)"; echo SKIP >"$st"; return ;;
+    skipmpi)    echo "SKIP  $d (mpi)";  echo SKIP >"$st"; return ;;
+    skipcsegen) echo "SKIP  $d (csegen)"; echo SKIP >"$st"; return ;;
+    bad)        echo "FAIL  $d (no TARGET in Makefile)"; echo "FAIL:no-target" >"$st"; return ;;
   esac
   echo "=== $d"
   make -C "$d" clean >/dev/null 2>&1 || true
