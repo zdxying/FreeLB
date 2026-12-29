@@ -15,6 +15,7 @@ ROOT := ../../..
 FLOAT_TYPE ?= double
 
 FLAGS += -O3 -march=native -mtune=native
+FLAGS += -D_UNROLLFOR
 FLAGS += -fopenmp
 FLAGS += -DFLOAT_TYPE=$(FLOAT_TYPE)
 FLAGS += -DMPI_ENABLED

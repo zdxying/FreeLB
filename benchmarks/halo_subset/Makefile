@@ -3,6 +3,7 @@ TARGET = halo_subset.exe
 ROOT := ../..
 
 FLAGS += -O2
+FLAGS += -D_UNROLLFOR
 FLAGS += -DFLOAT_TYPE=double
 FLAGS += -DThread_Num=1
 

@@ -1,6 +1,6 @@
-# scaling 3d engine=full N=128 B=2 steps=50 decomp=blocks threads=1 schedule=full host=11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz slots=16 date=20261114-095215
+# scaling 3d engine=full scalar=8 cc=13.3.0 N=128 B=2 steps=50 decomp=blocks threads=1 schedule=full geom=uniform plan_threads=1 cut_w=0.5 ov_w=0.5 base_ranks=1 ucx_dev=default host=11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz slots=16 date=20261229-131715
 ranks,blocks,edge,cells_owned_per_rank,best_s,mlups_owned_agg,efficiency,comm_pct,collide_pct,send_pct,recv_pct,waitall_pct,set_pct,shared_pct
-1,8,64,2097152,5.025,20.868,100.0,14.9,85.1,-,-,-,-,-
-2,8,64,1048576,3.002,34.923,83.7,25.1,74.9,-,-,-,-,-
-4,8,64,524288,2.590,40.489,48.5,35.3,64.7,-,-,-,-,-
-8,8,64,262144,2.548,41.151,24.6,37.1,62.9,-,-,-,-,-
+1,8,64,2097152,5.106,20.538,100.0,13.2,86.8,-,-,-,-,-
+2,8,64,1048576,2.973,35.266,85.9,20.9,79.1,-,-,-,-,-
+4,8,64,524288,2.577,40.691,49.5,34.6,65.4,-,-,-,-,-
+8,8,64,262144,2.588,40.515,24.7,34.2,65.8,-,-,-,-,-

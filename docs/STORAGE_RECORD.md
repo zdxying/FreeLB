@@ -1,6 +1,6 @@
 # POP and geometry storage: decision record
 
-Status: dense SoA + rotation kept; active-slot and brick-sparse deferred | Updated: 2026-12-11 | Target: record why the population layout and the dense geometry storage stay
+Status: dense SoA + rotation kept; active-slot and brick-sparse deferred | Updated: 2026-12-29 | Target: record why the population layout and the dense geometry storage stay
 
 > Exit condition: a layout or streaming change improves total MLUPS at P1 or P8 with an unchanged
 > checksum (or an author-approved numerical change), or a measurement invalidates the
@@ -46,7 +46,8 @@ boundary patch costs 2.5/4.9/9.6% of the field at E=64/32/16. Its advantage is a
 standalone-benchmark upper bound: no boundary tasks, flag dispatch, MPI or CSE build.
 
 The current layout is at the L1 compulsory floor: 2.51 misses/cell for the CSE build at 100³
-(floor 19/8 = 2.375) and 2.96 at 128³ RCB np=1; LLC demand misses are 0.72–0.74/cell. The
+(floor 19/8 = 2.375) and 2.96 at 128³ RCB np=1; LLC demand misses are 0.72–0.74/cell. **These
+figures predate the 2026-12-27 CSE host fix; `perf` was unavailable for a 2026-12-29 retest.** The
 standalone SoA probe's 29.6 misses/cell came from page-congruent arrays without `rotate()`; with
 the solver's rotation the view is staggered.
 

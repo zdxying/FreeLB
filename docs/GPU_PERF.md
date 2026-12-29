@@ -1,6 +1,6 @@
 # GPU same-rank multi-block performance
 
-Status: measured 2026-12-08 (2-D) and 2026-12-10 (3-D block-count curve) | Updated: 2026-12-11 | Target: the fused same-rank halo through `BlockLatticeManager::CuDevMultiBlockStep`
+Status: 2-D re-measured 2026-12-29 with CSE; 3-D block-count curve measured 2026-12-10 | Updated: 2026-12-29 | Target: the fused same-rank halo through `BlockLatticeManager::CuDevMultiBlockStep`
 
 Exit condition: a change to that step or to block ownership makes a table wrong.
 
@@ -13,7 +13,7 @@ Exit condition: a change to that step or to block ownership makes a table wrong.
   621.24, CUDA 12.5.
 - 2-D: D2Q9, FP32, one process, 128 x 128 with a 2 x 2 block grid and 512 x 256 with 2 x 1 / 2 x 2 /
   4 x 1. 3-D: D3Q19, FP32, 128^3 owned, `block_num = 1/2/4/8`.
-- Build: `nvcc -O2 -arch=native -DFLOAT_TYPE=float` (2-D) or
+- Build: `nvcc -O2 -arch=native -DFLOAT_TYPE=float -D_UNROLLFOR` (2-D) or
   `nvcc -O3 -arch=native -DFLOAT_TYPE=float -D_UNROLLFOR` (3-D); no MPI.
 - Timing: 10 warm-up steps, 100 timed steps (3-D uses 6700–10000 steps for a ~10 s run), one
   `cudaDeviceSynchronize` before and after the timed loop, no per-step host copy. MLUPS = owned
@@ -26,37 +26,37 @@ Exit condition: a change to that step or to block ownership makes a table wrong.
 
 ## 1. Results
 
-One session:
+FP32, 2026-12-29 with CSE (median of 3 runs, 30 s cooldown, GPU 58–60 °C):
 
 | grid | blocks | no-comm | device-local | ratio |
 | --- | --- | ---: | ---: | ---: |
-| 128 x 128 | 4, 2 x 2 | 246.4 | 314.5 | 128% |
-| 512 x 256 | 2, 2 x 1 | 1946.1 | 1864.3 | 96% |
-| 512 x 256 | 4, 2 x 2 | 1295.1 | 1408.8 | 109% |
-| 512 x 256 | 4, 4 x 1 | 1325.4 | 1402.8 | 106% |
+| 128 x 128 | 4, 2 x 2 | 243.2 | 330.5 | 136% |
+| 512 x 256 | 2, 2 x 1 | 2028.3 | 1955.8 | 96% |
+| 512 x 256 | 4, 2 x 2 | 1366.3 | 1478.7 | 108% |
+| 512 x 256 | 4, 4 x 1 | 1377.2 | 1488.9 | 108% |
 
 All values are MLUPS. The ratio is not a halo-cost measure: `no-comm` rotates block by block (two
 launches per block), while `device-local` rotates every block in one launch and adds one halo
 launch. At 2 blocks both patterns are four launches and the halo shows (96%); at 4 blocks
 `device-local` is two launches ahead and wins outright.
 
-- 2 blocks is faster than 4 (1864 vs 1403–1409): fewer/larger blocks. Prefer 2 blocks for
+- 2 blocks is faster than 4 (1956 vs 1479–1489): fewer/larger blocks. Prefer 2 blocks for
   throughput when the decomposition allows it.
-- For 4 blocks, 4 x 1 and 2 x 2 are within 1%; the decomposition choice is free once the halo is
-  fused.
+- For 4 blocks, 4 x 1 and 2 x 2 are within 1% (1489 vs 1479); the decomposition choice is free once
+  the halo is fused.
 
-FP16 (`make FP16=1`, `RegPop`, separate session):
+FP16 (`make FP16=1`, `RegPop`, separate session, 2026-12-29 with CSE; 30 s cooldown):
 
 | grid | blocks | no-comm | device-local | ratio |
 | --- | --- | ---: | ---: | ---: |
-| 128 x 128 | 4, 2 x 2 | 310.2 | 398.9 | 129% |
-| 512 x 256 | 2, 2 x 1 | 4017.2 | 3430.4 | 85% |
-| 512 x 256 | 4, 2 x 2 | 2040.7 | 2553.4 | 125% |
-| 512 x 256 | 4, 4 x 1 | 2041.5 | 2669.9 | 131% |
+| 128 x 128 | 4, 2 x 2 | 301.4 | 391.7 | 130% |
+| 512 x 256 | 2, 2 x 1 | 3708.5 | 3289.2 | 89% |
+| 512 x 256 | 4, 2 x 2 | 1980.8 | 2559.3 | 129% |
+| 512 x 256 | 4, 4 x 1 | 1981.1 | 2532.1 | 128% |
 
 FP16 is not a pure precision A/B against the FP32 rows: FP16 uses `RegPop`, FP32 uses `DirectPop`.
 The 2-block row is the only one where the halo is not hidden by the launch saving, and it is also
-the noisiest point (three runs spanned 3285–3430 MLUPS).
+the noisiest point (3-run median; the startup-clock run was discarded).
 
 ### 1.1 3-D block-count curve (128^3)
 

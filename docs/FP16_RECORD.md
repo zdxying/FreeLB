@@ -1,6 +1,6 @@
 # FP16 POP storage: decision record
 
-Status: implemented; FP16 off by default, `RegPop` is the default of `benchmarks/cavity3d_cu` (`--lazy` selects `LazyRegPop`) | Updated: 2026-12-17 | Target: record the storage-only FP16 decision and its limits
+Status: implemented; FP16 off by default, `RegPop` is the default of `benchmarks/cavity3d_cu` (`--lazy` selects `LazyRegPop`) | Updated: 2026-12-29 | Target: record the storage-only FP16 decision and its limits
 
 > Exit condition: FP16C (half2 packing) lands and is re-measured, FP16 becomes the default, or
 > the POP storage format changes.
@@ -23,17 +23,18 @@ Status: implemented; FP16 off by default, `RegPop` is the default of `benchmarks
 ## Performance
 
 D3Q19 / `CyclicArray` / RTX 3060 Laptop (sm_86) / 100³ lid-driven cavity / 1000 steps, 3 runs per
-cell. Unit MLUPS.
+cell, re-measured 2026-12-29 with CSE (`-D_UNROLLFOR`; 58–61 °C, 30 s cooldown). Unit MLUPS.
 
 | | RegPop (register-resident) | DirectPop (streaming) |
 | --- | --- | --- |
-| **FP32** | 2179 / 2179 / 2175 | 1396 / 1338 / 1364 |
-| **FP16** | 4162 / 4113 / 3960 | 1444 / 1413 / 1348 |
+| **FP32** | 2049 / 2049 / 2049 | 1393 / 1387 / 1389 |
+| **FP16** | 3937 / 3937 / 3937 | 1449 / 1453 / 1451 |
 
-RegPop + FP16 is the fastest combination: +87% over FP32 + RegPop and 2.9× FP16 + DirectPop.
+RegPop + FP16 is the fastest combination: +92% over FP32 + RegPop and 2.7× FP16 + DirectPop.
 On FP32 the CSE arithmetic gain does not show (the path is memory-bound); FP16 halves the traffic,
-so its gain depends on RegPop. Effective FP32 bandwidth is ~336 GB/s, already at the card's
+so its gain depends on RegPop. Effective FP32 bandwidth is ~311 GB/s, already at the card's
 nominal peak; the minimum traffic is 152 B/cell/step (19 reads + 19 writes × 4 B).
+Absolute MLUPS are ~5% below the 2026-12-17 session (GPU clock/temperature); policy ratios held.
 
 ## Precision and verification
 

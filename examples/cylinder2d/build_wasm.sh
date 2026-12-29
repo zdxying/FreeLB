@@ -7,7 +7,15 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 mkdir -p build
 
-COMMON=(-std=c++17 -O3 -DFLOAT_TYPE=float -I../../src -Iwasm_compat
+GEN=../../generated
+for h in moment equilibrium force; do
+  if [ ! -f "$GEN/lbm/$h.ur.h" ]; then
+    echo "[build_wasm] missing $GEN/lbm/$h.ur.h; run: make -C ../../tools/cse gen" >&2
+    exit 1
+  fi
+done
+
+COMMON=(-std=c++17 -O3 -DFLOAT_TYPE=float -D_UNROLLFOR -I"$GEN" -I../../src -Iwasm_compat
         -sWASM=1 -sMODULARIZE=1 -sEXPORT_NAME=createCylinder2DSim
         -sALLOW_MEMORY_GROWTH=1)
 

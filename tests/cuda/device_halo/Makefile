@@ -7,6 +7,7 @@ CXXC := nvcc
 ARCH ?= native
 
 FLAGS += -O2
+FLAGS += -D_UNROLLFOR
 FLAGS += -DFLOAT_TYPE=float
 FLAGS += -DThread_Num=1
 FLAGS += -arch=$(ARCH)
