@@ -1,10 +1,7 @@
 
 TARGET = mc.exe
 
-# FLAGS += -O3 -march=native -fopenmp
-
-FLAGS        += -g 
-# FLAGS        += -D_FLB_DEBUG
+FLAGS        += -g
 
 OUTPUT += vtkoutput STLoutput
 

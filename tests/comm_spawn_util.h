@@ -21,12 +21,13 @@
 // comm_spawn_util.h
 //
 // Shared fixture for the tests that compare a single-rank reference against a
-// child process launched with MPI_Comm_spawn: per-block checksum dumps, and the
-// spawn/disconnect sequence itself.
+// child process launched with MPI_Comm_spawn: per-block checksum dumps, the
+// spawn/disconnect sequence and the global sum.
 
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
@@ -109,6 +110,31 @@ inline bool spawnChildren(const char* exe, int nranks,
   (void)nranks;
   (void)args;
   return false;
+#endif
+}
+
+// Child side of MPI_Comm_spawn: release the parent intercomm without
+// finalising; MpiManager's destructor owns MPI_Finalize.
+inline void disconnectParent() {
+#ifdef MPI_ENABLED
+  MPI_Comm parent = MPI_COMM_NULL;
+  MPI_Comm_get_parent(&parent);
+  if (parent != MPI_COMM_NULL) {
+    MPI_Barrier(parent);
+    MPI_Comm_disconnect(&parent);
+  }
+#endif
+}
+
+inline std::size_t globalSum(std::size_t local) {
+#ifdef MPI_ENABLED
+  unsigned long long value = local;
+  unsigned long long sum = 0;
+  MPI_Allreduce(&value, &sum, 1, MPI_UNSIGNED_LONG_LONG, MPI_SUM,
+                MPI_COMM_WORLD);
+  return static_cast<std::size_t>(sum);
+#else
+  return local;
 #endif
 }
 

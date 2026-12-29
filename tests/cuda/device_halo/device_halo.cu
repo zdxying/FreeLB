@@ -94,9 +94,8 @@ struct Sim {
     Geo = new BlockGeometry2D<T>(GeoHelper);
     FlagFM = new BlockFieldManager<FLAG, T, LatSet::d>(*Geo, VoidFlag);
     initCavityFlags<LatSet>(*FlagFM, cavity, toplid);
-    ValuePack<T, Vector<T, LatSet::d>, T> initValues(T(1), Vector<T, LatSet::d>{}, T{});
-    initValues =
-      ValuePack<T, Vector<T, LatSet::d>, T>(Conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
+    ValuePack<T, Vector<T, LatSet::d>, T> initValues(
+      Conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
     Lattice = new BlockLatticeManager<T, LatSet, FIELDS>(*Geo, initValues, Conv);
     applyTopLid();
   }

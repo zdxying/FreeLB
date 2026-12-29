@@ -45,8 +45,8 @@ static constexpr int kRun = kPre + kPost;
 // One lid-driven cavity.  The geometry is built with the MANUAL CreateBlocks:
 // AdaptiveOptimization(np) re-splits the domain for a given process count, so
 // the block set would become rank-count dependent and no block-by-block match
-// would be possible.  DivideBlock2D(Nx, Ny) is rank independent; LoadBalancing(np)
-// then only decides who owns which block.
+// would be possible.  CreateBlocks(blockXNum, blockYNum) is rank independent;
+// LoadBalancing(np) then only decides who owns which block.
 struct Sim {
   AABB<T, 2> cavity;
   AABB<T, 2> toplid;
@@ -77,9 +77,8 @@ struct Sim {
     Geo = new BlockGeometry2D<T>(GeoHelper);
     FlagFM = new BlockFieldManager<FLAG, T, LatSet::d>(*Geo, VoidFlag);
     initCavityFlags<LatSet>(*FlagFM, cavity, toplid);
-    ValuePack<T, Vector<T, LatSet::d>, T> initValues(T(1), Vector<T, LatSet::d>{}, T{});
-    initValues =
-      ValuePack<T, Vector<T, LatSet::d>, T>(Conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
+    ValuePack<T, Vector<T, LatSet::d>, T> initValues(
+      Conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
     Lattice = new BlockLatticeManager<T, LatSet, FIELDS>(*Geo, initValues, Conv);
     setLidVelocity<LatSet>(*Lattice, *FlagFM, toplid, Conv);
   }
@@ -125,11 +124,6 @@ struct Sim {
          << "\n";
     }
   }
-
-  // pop checksum over every block this rank owns (halo cells included)
-  std::array<double, 3> popChecksum() {
-    return flbtest::popChecksum<T, LatSet>(*Lattice);
-  }
 };
 
 int main(int argc, char* argv[]) {
@@ -147,12 +141,7 @@ int main(int argc, char* argv[]) {
     // Spawned child: leave the MPI world.  Do NOT call MPI_Finalize() here:
     // MpiManager's destructor does it (mpi_manager.h:136), calling it twice is
     // what produced "MPI_Finalize() was called after MPI_FINALIZE".
-    MPI_Comm parent = MPI_COMM_NULL;
-    MPI_Comm_get_parent(&parent);
-    if (parent != MPI_COMM_NULL) {
-      MPI_Barrier(parent);
-      MPI_Comm_disconnect(&parent);
-    }
+    disconnectParent();
     return 0;
   }
 
@@ -189,7 +178,7 @@ int main(int argc, char* argv[]) {
     for (int i = 0; i < kPre; ++i) sim.step();
     sim.dumpBlockChecksums("ref_blocks.txt");
     for (int i = kPre; i < kRun; ++i) sim.step();
-    cRefPost = sim.popChecksum();
+    cRefPost = flbtest::popChecksum<T, LatSet>(*sim.Lattice);
   }
 
   // The two-rank run must have produced exactly the same physics as the
@@ -238,7 +227,7 @@ int main(int argc, char* argv[]) {
     const std::int64_t restored = flbckpt::read(dir, -1, *sim.Lattice, *sim.FlagFM);
     CHECK_EQ(restored, (std::int64_t)kPre);
     for (int i = kPre; i < kRun; ++i) sim.step();
-    cResPost = sim.popChecksum();
+    cResPost = flbtest::popChecksum<T, LatSet>(*sim.Lattice);
   }
   // both sides run with the same layout, so this one is exact
   CHECK(cResPost[0] == cRefPost[0]);

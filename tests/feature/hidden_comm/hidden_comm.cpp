@@ -21,21 +21,15 @@
 // The test builds a 2x2 block grid, so every block has neighbours in more than
 // one direction, and compares the two schemes cell by cell.
 
-#include <sys/wait.h>
-
-#include <array>
-#include <cstdio>
 #include <cstdlib>
-#include <fstream>
 #include <iostream>
-#include <sstream>
 #include <string>
-#include <vector>
 
 #include "freelb.h"
 #include "freelb.hh"
 #include "../../test_sim.h"
 #include "../../test_util.h"
+#include "../../comm_spawn_util.h"
 
 using namespace flbtest;
 
@@ -100,9 +94,8 @@ struct Sim {
     Geo = new BlockGeometry2D<T>(GeoHelper);
     FlagFM = new BlockFieldManager<FLAG, T, LatSet::d>(*Geo, VoidFlag);
     initCavityFlags<LatSet>(*FlagFM, cavity, toplid);
-    ValuePack<T, Vector<T, LatSet::d>, T> iv(T(1), Vector<T, LatSet::d>{}, T{});
-    iv = ValuePack<T, Vector<T, LatSet::d>, T>(Conv.getLatRhoInit(),
-                                               Vector<T, LatSet::d>{}, T{});
+    ValuePack<T, Vector<T, LatSet::d>, T> iv(Conv.getLatRhoInit(),
+                                             Vector<T, LatSet::d>{}, T{});
     Lattice = new BlockLatticeManager<T, LatSet, FIELDS>(*Geo, iv, Conv);
     setLidVelocity<LatSet>(*Lattice, *FlagFM, toplid, Conv);
 
@@ -190,87 +183,55 @@ struct Sim {
     }
   }
 
-  // Full-field checksum of every local block: "blockid sum sumsq maxabs"
-  void dumpBlockChecksums(const std::string& path) const {
-    std::ofstream os(path, std::ios::trunc);
-    os << std::setprecision(17);
-    for (auto& bl : Lattice->getBlockLats()) {
-      auto& popf = bl.template getField<POP<T, LatSet::q>>();
-      const std::size_t n = bl.getN();
-      double sum = 0, sumsq = 0, mx = 0;
-      for (std::size_t id = 0; id < n; ++id)
-        for (unsigned int d = 0; d < LatSet::q; ++d) {
-          const double v = static_cast<double>(popf.getField(d)[id]);
-          sum += v;
-          sumsq += v * v;
-          const double a = v < 0 ? -v : v;
-          if (a > mx) mx = a;
+  // Per-block checksum: block id -> (sum, sumsq, maxabs).  The field
+  // checksum sums every velocity component.
+  BlockMap checksum(Mode m) const {
+    BlockMap out;
+    if (m == Mode::Field) {
+      for (const auto& bf : VelFM->getBlockFields()) {
+        const auto& arr = bf.getField(0);
+        double sum = 0, sumsq = 0, mx = 0;
+        for (std::size_t id = 0; id < arr.size(); ++id) {
+          for (unsigned int d = 0; d < LatSet::d; ++d) {
+            const double v = static_cast<double>(arr[id][d]);
+            sum += v;
+            sumsq += v * v;
+            const double a = v < 0 ? -v : v;
+            if (a > mx) mx = a;
+          }
         }
-      os << bl.getBlock().getBlockId() << " " << sum << " " << sumsq << " " << mx << "\n";
-    }
-  }
-
-  void dumpFieldChecksums(const std::string& path) const {
-    std::ofstream os(path, std::ios::trunc);
-    os << std::setprecision(17);
-    for (const auto& bf : VelFM->getBlockFields()) {
-      const auto& arr = bf.getField(0);
-      double sum = 0, sumsq = 0, mx = 0;
-      for (std::size_t id = 0; id < arr.size(); ++id) {
-        for (unsigned int d = 0; d < LatSet::d; ++d) {
-          const double v = static_cast<double>(arr[id][d]);
-          sum += v;
-          sumsq += v * v;
-          const double a = v < 0 ? -v : v;
-          if (a > mx) mx = a;
-        }
+        out[bf.getBlock().getBlockId()] = {sum, sumsq, mx};
       }
-      os << bf.getBlock().getBlockId() << " " << sum << " " << sumsq << " " << mx << "\n";
+    } else {
+      for (auto& bl : Lattice->getBlockLats()) {
+        auto& popf = bl.template getField<POP<T, LatSet::q>>();
+        const std::size_t n = bl.getN();
+        double sum = 0, sumsq = 0, mx = 0;
+        for (std::size_t id = 0; id < n; ++id)
+          for (unsigned int d = 0; d < LatSet::q; ++d) {
+            const double v = static_cast<double>(popf.getField(d)[id]);
+            sum += v;
+            sumsq += v * v;
+            const double a = v < 0 ? -v : v;
+            if (a > mx) mx = a;
+          }
+        out[bl.getBlock().getBlockId()] = {sum, sumsq, mx};
+      }
     }
-  }
-
-  void dump(Mode m, const std::string& path) const {
-    if (m == Mode::Field)
-      dumpFieldChecksums(path);
-    else
-      dumpBlockChecksums(path);
+    return out;
   }
 };
 
-// Spawn `count` copies of this binary in "write" mode.  system("mpirun ...")
-// cannot be used from inside an MPI process; MPI_Comm_spawn is the standard
-// nesting mechanism and gives the children a normal MPI_COMM_WORLD.
-static void spawnWriters(int count, const std::string& mode, int overlap = 1) {
-  char* cmd = (char*)"./hidden_comm.exe";
-  // MPI_Comm_spawn expects a NULL-terminated argv (like execv), otherwise it
-  // reads past the end -- which segfaults intermittently under mpirun.
-  std::string ov = std::to_string(overlap);
-  char* argv[] = {(char*)"write", (char*)mode.c_str(), (char*)ov.c_str(), nullptr};
-  MPI_Comm inter;
-  std::vector<int> errcodes(static_cast<std::size_t>(count), 0);
-  const int rc = MPI_Comm_spawn(cmd, argv, count, MPI_INFO_NULL, 0, MPI_COMM_SELF,
-                                &inter, errcodes.data());
-  if (rc != MPI_SUCCESS) {
-    IF_MPI_RANK(0) { std::cerr << "[hidden_comm] MPI_Comm_spawn failed" << std::endl; }
-    CHECK(false);
-    return;
+static void checkSame(const BlockMap& a, const BlockMap& b) {
+  CHECK_EQ(a.size(), b.size());
+  for (const auto& kv : a) {
+    const auto it = b.find(kv.first);
+    CHECK(it != b.end());
+    if (it == b.end()) continue;
+    CHECK_EQ(it->second[0], kv.second[0]);
+    CHECK_EQ(it->second[1], kv.second[1]);
+    CHECK_EQ(it->second[2], kv.second[2]);
   }
-  MPI_Barrier(inter);
-  MPI_Comm_disconnect(&inter);
-}
-
-using Rows = std::vector<std::array<double, 4>>;
-
-static Rows load(const std::string& path) {
-  Rows rows;
-  std::ifstream is(path);
-  std::string line;
-  while (std::getline(is, line)) {
-    std::istringstream ls(line);
-    std::array<double, 4> r{0, 0, 0, 0};
-    if (ls >> r[0] >> r[1] >> r[2] >> r[3]) rows.push_back(r);
-  }
-  return rows;
 }
 
 int main(int argc, char** argv) {
@@ -283,130 +244,84 @@ int main(int argc, char** argv) {
     const int overlap = argc > 3 ? std::atoi(argv[3]) : 1;
     Sim sim(60, 60, 2, 2, overlap);
     for (int i = 0; i < kSteps; ++i) sim.step(m, true);
-    const std::string ovSuffix =
-      overlap > 1 ? "_ov" + std::to_string(overlap) : "";
-    sim.dump(m, "hidden_child_" + std::string(modeName(m)) + ovSuffix + "_" +
-                  std::to_string(mpi().getRank()) + ".txt");
-    MPI_Comm parent = MPI_COMM_NULL;
-    MPI_Comm_get_parent(&parent);
-    if (parent != MPI_COMM_NULL) {
-      MPI_Barrier(parent);
-      MPI_Comm_disconnect(&parent);
-      // no MPI_Finalize() here: MpiManager's destructor does it, calling it
-      // twice aborts with "MPI_Finalize() was called after MPI_FINALIZE"
-    }
+    const std::string tag = "hidden_" + std::string(modeName(m)) +
+                            (overlap > 1 ? "_ov" + std::to_string(overlap) : "");
+    writeBlocks(childFile(tag, mpi().getSize(), mpi().getRank()),
+                sim.checksum(m));
+    // no MPI_Finalize() here: MpiManager's destructor does it, calling it
+    // twice aborts with "MPI_Finalize() was called after MPI_FINALIZE"
+    disconnectParent();
     return 0;
   }
 
   // ---- parent: a single process ----
-  if (std::system("rm -f hidden_child_*.txt hidden_*_1rank.txt plain_*_1rank.txt") != 0)
+  if (std::system("rm -f child_hidden_*.txt hidden_*_1rank.txt plain_*_1rank.txt") != 0)
     CHECK(false);
 
-  const Mode modes[] = {Mode::Partial, Mode::Full, Mode::All, Mode::Field};
-  for (Mode m : modes) {
-    const std::string name = modeName(m);
+  // All with overlap=2 is included: its send list reaches beyond the one-cell
+  // ring collided in phase 1.
+  struct Case {
+    Mode mode;
+    int overlap;
+  };
+  const Case cases[] = {{Mode::Partial, 1}, {Mode::Full, 1}, {Mode::All, 1},
+                        {Mode::Field, 1}, {Mode::All, 2}};
+  for (const Case& c : cases) {
+    const std::string name = modeName(c.mode);
+    const std::string ovSuffix =
+      c.overlap > 1 ? "_ov" + std::to_string(c.overlap) : "";
+    const std::string tag = name + ovSuffix;
 
     // 1) one rank owning all four blocks: hidden vs plain, cell by cell
-    Rows hidden;
+    BlockMap hidden;
     {
-      Sim hid(60, 60, 2, 2);
-      Sim pln(60, 60, 2, 2);
+      Sim hid(60, 60, 2, 2, c.overlap);
+      Sim pln(60, 60, 2, 2, c.overlap);
       for (int i = 0; i < kSteps; ++i) {
-        hid.step(m, true);
-        pln.step(m, false);
+        hid.step(c.mode, true);
+        pln.step(c.mode, false);
       }
-      const std::string hp = "hidden_" + name + "_1rank.txt";
-      const std::string pp = "plain_" + name + "_1rank.txt";
-      hid.dump(m, hp);
-      pln.dump(m, pp);
+      const std::string hp = "hidden_" + tag + "_1rank.txt";
+      const std::string pp = "plain_" + tag + "_1rank.txt";
+      writeBlocks(hp, hid.checksum(c.mode));
+      writeBlocks(pp, pln.checksum(c.mode));
       IF_MPI_RANK(0) {
-        std::cout << "[hidden_comm] mode=" << name << " ranks=" << mpi().getSize()
-                  << " local blocks=" << hid.Lattice->getBlockLats().size() << std::endl;
+        std::cout << "[hidden_comm] mode=" << name
+                  << " overlap=" << c.overlap << " ranks=" << mpi().getSize()
+                  << " local blocks=" << hid.Lattice->getBlockLats().size()
+                  << std::endl;
       }
-      hidden = load(hp);
-      const Rows plain = load(pp);
-      CHECK(hidden.size() == plain.size());
+      CHECK(readBlocks(hp, hidden));
+      BlockMap plain;
+      CHECK(readBlocks(pp, plain));
+      checkSame(hidden, plain);
       CHECK(hidden.size() == std::size_t(4));
-      for (std::size_t i = 0; i < hidden.size(); ++i) {
-        CHECK(hidden[i][0] == plain[i][0]);  // blockid
-        CHECK(hidden[i][1] == plain[i][1]);  // sum
-        CHECK(hidden[i][2] == plain[i][2]);  // sumsq
-        CHECK(hidden[i][3] == plain[i][3]);  // maxabs
-      }
     }
 
     // 2) two ranks, two blocks each: must match the one-rank reference
-    spawnWriters(2, name);
-    {
-      Rows child;
-      for (int r = 0; r < 4; ++r) {
-        const Rows rows =
-          load("hidden_child_" + name + "_" + std::to_string(r) + ".txt");
-        if (!rows.empty()) child.insert(child.end(), rows.begin(), rows.end());
-      }
-      CHECK(child.size() == std::size_t(4));
-      for (const auto& c : child) {
-        bool matched = false;
-        for (const auto& h : hidden)
-          if (h[0] == c[0]) {
-            CHECK(h[1] == c[1]);
-            CHECK(h[2] == c[2]);
-            CHECK(h[3] == c[3]);
-            matched = true;
-          }
-        CHECK(matched);  // every child block must be one of the local ones
-      }
+    if (!spawnChildren("hidden_comm.exe", 2,
+                       {"write", name, std::to_string(c.overlap)})) {
+      std::cerr << "[hidden_comm] MPI_Comm_spawn failed" << std::endl;
+      CHECK(false);
     }
-  }
-
-  // All with overlap=2: the All send list includes more than the one-cell
-  // ring collided in phase 1, so hidden must stay equivalent to plain on one
-  // rank and across ranks.
-  {
-    const Mode m = Mode::All;
-    Rows hidden;
-    {
-      Sim hid(60, 60, 2, 2, 2);
-      Sim pln(60, 60, 2, 2, 2);
-      for (int i = 0; i < kSteps; ++i) {
-        hid.step(m, true);
-        pln.step(m, false);
-      }
-      hid.dump(m, "hidden_All_ov2_1rank.txt");
-      pln.dump(m, "plain_All_ov2_1rank.txt");
-      hidden = load("hidden_All_ov2_1rank.txt");
-      const Rows plain = load("plain_All_ov2_1rank.txt");
-      CHECK(hidden.size() == plain.size());
-      CHECK(hidden.size() == std::size_t(4));
-      for (std::size_t i = 0; i < hidden.size(); ++i) {
-        CHECK(hidden[i][0] == plain[i][0]);
-        CHECK(hidden[i][1] == plain[i][1]);
-        CHECK(hidden[i][2] == plain[i][2]);
-        CHECK(hidden[i][3] == plain[i][3]);
-      }
-    }
-    spawnWriters(2, "all", 2);
-    Rows child;
-    for (int r = 0; r < 4; ++r) {
-      const Rows rows =
-        load("hidden_child_all_ov2_" + std::to_string(r) + ".txt");
-      if (!rows.empty()) child.insert(child.end(), rows.begin(), rows.end());
+    BlockMap child;
+    for (int r = 0; r < 2; ++r) {
+      BlockMap part;
+      if (!readBlocks(childFile("hidden_" + tag, 2, r), part)) continue;
+      for (const auto& kv : part) child[kv.first] = kv.second;
     }
     CHECK(child.size() == std::size_t(4));
-    for (const auto& c : child) {
-      bool matched = false;
-      for (const auto& h : hidden)
-        if (h[0] == c[0]) {
-          CHECK(h[1] == c[1]);
-          CHECK(h[2] == c[2]);
-          CHECK(h[3] == c[3]);
-          matched = true;
-        }
-      CHECK(matched);
+    for (const auto& kv : child) {
+      const auto it = hidden.find(kv.first);
+      CHECK(it != hidden.end());  // every child block must be one of the local ones
+      if (it == hidden.end()) continue;
+      CHECK_EQ(it->second[0], kv.second[0]);
+      CHECK_EQ(it->second[1], kv.second[1]);
+      CHECK_EQ(it->second[2], kv.second[2]);
     }
   }
 
-  if (std::system("rm -f hidden_child_*.txt hidden_*_1rank.txt plain_*_1rank.txt") != 0)
+  if (std::system("rm -f child_hidden_*.txt hidden_*_1rank.txt plain_*_1rank.txt") != 0)
     CHECK(false);
 
   return flbtest::summary("hidden_comm");

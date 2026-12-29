@@ -98,12 +98,6 @@ struct Sim {
     Lattice->Stream();
     Lattice->NormalFullCommunicate();
   }
-
-  // local checksum over every owned block; the same rank restarts with the
-  // same block set, so the comparison is bit-exact
-  std::array<double, 3> popChecksum() {
-    return flbtest::popChecksum<T, LatSet>(*Lattice);
-  }
 };
 
 }  // namespace
@@ -131,8 +125,12 @@ int main(int argc, char* argv[]) {
 
   for (int step = 0; step < kPost; ++step) A.step();
   for (int step = 0; step < kPost; ++step) B.step();
-  const std::array<double, 3> cA = A.popChecksum();
-  const std::array<double, 3> cB = B.popChecksum();
+  // local checksum over every owned block; the same rank restarts with the
+  // same block set, so the comparison is bit-exact
+  const std::array<double, 3> cA =
+    flbtest::popChecksum<T, LatSet>(*A.Lattice);
+  const std::array<double, 3> cB =
+    flbtest::popChecksum<T, LatSet>(*B.Lattice);
   CHECK_EQ(cA[0], cB[0]);
   CHECK_EQ(cA[1], cB[1]);
   CHECK_EQ(cA[2], cB[2]);

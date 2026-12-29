@@ -12,9 +12,10 @@
 // Here every block is square-ish and the refined region is inset, which keeps
 // the target on "does the exchange move the right values".
 //
-// Modes, each compared across ranks:
+// Modes (split-field-count is compared locally against field-count):
 //   normal-count / full-count / all-count   level-filtered lattice exchange
-//   field-count                             level-filtered field exchange
+//   field-count / split-field-count         level-filtered field exchange
+//   hidden-full-count / plain-full-count    hidden vs plain Full exchange
 //   aver-count                              fine -> coarse population conversion
 //   intp-count                              coarse -> fine population conversion
 //
@@ -45,6 +46,7 @@
 #include "freelb.h"
 #include "freelb.hh"
 #include "../../test_util.h"
+#include "../../test_sim.h"
 #include "../../comm_spawn_util.h"
 
 using T = FLOAT;
@@ -85,7 +87,7 @@ struct Sim {
         FlagFM(nullptr),
         RhoFM(nullptr),
         VelFM(nullptr),
-        Conv(LatSet::cs2),
+        Conv(flbtest::makeCavityConverter<LatSet>(kNi)),
         Lattice(nullptr) {
     // Refine an inset square by two levels and let CheckRefine() add the
     // level-1 transition ring, so getMaxLevel() == 2 and the level filter has
@@ -102,8 +104,6 @@ struct Sim {
     GeoHelper.LoadBalancing(mpi().getSize());
     Geo = new BlockGeometry2D<T>(GeoHelper);
     CHECK(Geo->getMaxLevel() == 2);
-
-    Conv.ConvertFromRT(T(1), T(0.56), T(0.001), T(kNi), T(0.1), T(0.02));
 
     FlagFM = new BlockFieldManager<FLAG, T, 2>(*Geo, VoidFlag);
     FlagFM->forEach(cavity,
@@ -262,12 +262,7 @@ int main(int argc, char* argv[]) {
     writeBlocks(childFile(comm + "_" + std::to_string(count), mpi().getSize(),
                           mpi().getRank()),
                 sim.checksum(comm));
-    MPI_Comm parent = MPI_COMM_NULL;
-    MPI_Comm_get_parent(&parent);
-    if (parent != MPI_COMM_NULL) {
-      MPI_Barrier(parent);
-      MPI_Comm_disconnect(&parent);
-    }
+    flbtest::disconnectParent();
     return 0;
   }
 

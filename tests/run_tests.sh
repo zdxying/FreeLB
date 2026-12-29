@@ -47,7 +47,7 @@ while [ $# -gt 0 ]; do
     -j*)      JOBS="${1#-j}" ;;
     --no-cuda) NO_CUDA=1 ;;
     --no-mpi)  NO_MPI=1 ;;
-    -h|--help) sed -n '2,27p' "$SELF"; exit 0 ;;
+    -h|--help) sed -n '2,30p' "$SELF"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -78,8 +78,8 @@ trap 'rm -rf "$WORK"' EXIT
 mapfile -t DIRS < <(find . -mindepth 3 -maxdepth 3 -name Makefile -printf '%h\n' \
                       | sed 's|^\./||' | sort)
 
-# Per-target metadata.  KIND is one of: skipcuda, skipmpi, skipcsegen, bad,
-# nompi, mpi.
+# Per-target metadata.  KIND is one of: skipcuda, skipmpi, skipcsegen,
+# skipcasegen, bad, nompi, mpi.
 KIND=()
 TARGETS=()
 RANKS=()

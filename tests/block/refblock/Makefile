@@ -1,12 +1,6 @@
 
 TARGET = refblock.exe
 
-# FLAGS += -O3 -march=native
-# FLAGS += -O3 -fopenmp
-# FLAGS += -O3 -march=native
-# FLAGS += -g -DMPI_DEBUG
-# FLAGS += -g
-# FLAGS += -pg
 FLAGS += -DMPI_ENABLED
 
 OUTPUT += vtkoutput

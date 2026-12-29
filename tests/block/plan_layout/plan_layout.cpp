@@ -24,7 +24,8 @@
 // order key to be unique per peer, so a mismatch aborts instead of hanging.
 // buildPlan() runs both, so the positive half here is just "the real plans of a
 // two-rank decomposition agree"; the negative half tampers with one end through
-// the same predicates, because the aborting path would kill the job.  Needs two
+// the same predicates, because the aborting path would kill the job.  It also
+// covers the plan debug dump levels and RankStream's flushed tail.  Needs two
 // ranks: a one-rank plan has no cross-rank link to disagree about.
 
 #include <cstdint>
@@ -37,6 +38,7 @@
 #include "freelb.hh"
 #include "utils/rank_log.h"
 #include "../../test_util.h"
+#include "../../test_sim.h"
 
 using T = FLOAT;
 using LatSet = D2Q9<T>;
@@ -62,8 +64,7 @@ int main(int argc, char* argv[]) {
   helper.LoadBalancing(mpi().getSize());
   BlockGeometry2D<T> geo(helper);
 
-  BaseConverter<T> conv(LatSet::cs2);
-  conv.ConvertFromRT(T(1), T(0.56), T(0.001), T(32), T(0.1), T(0.02));
+  BaseConverter<T> conv = flbtest::makeCavityConverter<LatSet>(32);
   using FIELDS = TypePack<RHO<T>, VELOCITY<T, LatSet::d>, POP<T, LatSet::q>>;
   ValuePack<T, Vector<T, LatSet::d>, T> initValues(conv.getLatRhoInit(),
                                                    Vector<T, LatSet::d>{}, T{});

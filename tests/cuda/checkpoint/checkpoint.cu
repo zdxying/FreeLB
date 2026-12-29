@@ -49,7 +49,6 @@ struct Sim {
 #else
   using DevCELL = cudev::Cell<T, LatSet, cudevFIELDS>;
 #endif
-  using CELL = DevCELL;
   using BulkTask =
     tmp::Key_TypePair<AABBFlag, collision::BGK<moment::rhoU<DevCELL>, equilibrium::SecondOrder<DevCELL>>>;
   using BBTask = tmp::Key_TypePair<BouncebackFlag, collision::BounceBack<DevCELL>>;
@@ -66,9 +65,8 @@ struct Sim {
         Conv(makeCavityConverter<LatSet>(Ni)),
         Lattice(nullptr) {
     initCavityFlags<LatSet>(FlagFM, cavity, toplid);
-    ValuePack<T, Vector<T, LatSet::d>, T> initValues(T(1), Vector<T, LatSet::d>{}, T{});
-    initValues =
-      ValuePack<T, Vector<T, LatSet::d>, T>(Conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
+    ValuePack<T, Vector<T, LatSet::d>, T> initValues(
+      Conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
     Lattice = new BlockLatticeManager<T, LatSet, FIELDS>(Geo, initValues, Conv);
     setLidVelocity<LatSet>(*Lattice, FlagFM, toplid, Conv);
     // do not forget to copy to device

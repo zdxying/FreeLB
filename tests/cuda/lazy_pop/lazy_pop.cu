@@ -89,8 +89,6 @@ struct Sim {
     initCavityFlags<LatSet>(*FlagFM, cavity, toplid);
 
     ValuePack<T, Vector<T, LatSet::d>, T> initValues(
-      T(1), Vector<T, LatSet::d>{}, T{});
-    initValues = ValuePack<T, Vector<T, LatSet::d>, T>(
       Conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
     Lattice = new BlockLatticeManager<T, LatSet, FIELDS>(*Geo, initValues, Conv);
     setLidVelocity<LatSet>(*Lattice, *FlagFM, toplid, Conv);

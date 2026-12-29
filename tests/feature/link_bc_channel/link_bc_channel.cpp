@@ -79,16 +79,17 @@ flbgeo::VoxelGeometry<T> makeRecord() {
 // periodic bit; the link table keeps a face cell's wall links that stay inside
 // the domain and leaves the ones that cross the periodic axis to the periodic
 // copy.
+AABB<T, 3> faceBox(T x0, T y0, T x1, T y1) {
+  return AABB<T, 3>(Vector<T, 3>{x0, y0, ZDomain0},
+                    Vector<T, 3>{x1, y1, ZDomain1});
+}
+
 template <typename FlagFM>
 void paintPeriodic(FlagFM& flagFM) {
-  const AABB<T, 3> left(Vector<T, 3>{T(0), T(0), ZDomain0},
-                        Vector<T, 3>{T(1), T(Ny), ZDomain1});
-  const AABB<T, 3> right(Vector<T, 3>{T(Nx - 1), T(0), ZDomain0},
-                         Vector<T, 3>{T(Nx), T(Ny), ZDomain1});
-  const AABB<T, 3> bottom(Vector<T, 3>{T(0), T(0), ZDomain0},
-                          Vector<T, 3>{T(Nx), T(1), ZDomain1});
-  const AABB<T, 3> top(Vector<T, 3>{T(0), T(Ny - 1), ZDomain0},
-                       Vector<T, 3>{T(Nx), T(Ny), ZDomain1});
+  const AABB<T, 3> left = faceBox(T(0), T(0), T(1), T(Ny));
+  const AABB<T, 3> right = faceBox(T(Nx - 1), T(0), T(Nx), T(Ny));
+  const AABB<T, 3> bottom = faceBox(T(0), T(0), T(Nx), T(1));
+  const AABB<T, 3> top = faceBox(T(0), T(Ny - 1), T(Nx), T(Ny));
   auto makePeriodic = [&](const AABB<T, 3>& box) {
     flagFM.forEach(box, [&](FLAG& field, std::size_t id) {
       if (util::isFlag(field.get(id), BulkFlag)) {
@@ -104,30 +105,53 @@ void paintPeriodic(FlagFM& flagFM) {
 
 template <typename PeriodicManager>
 void setupPeriodicPairs(PeriodicManager& periodic) {
-  const AABB<T, 3> left(Vector<T, 3>{T(0), T(0), ZDomain0},
-                        Vector<T, 3>{T(1), T(Ny), ZDomain1});
-  const AABB<T, 3> right(Vector<T, 3>{T(Nx - 1), T(0), ZDomain0},
-                         Vector<T, 3>{T(Nx), T(Ny), ZDomain1});
-  const AABB<T, 3> bottom(Vector<T, 3>{T(0), T(0), ZDomain0},
-                          Vector<T, 3>{T(Nx), T(1), ZDomain1});
-  const AABB<T, 3> top(Vector<T, 3>{T(0), T(Ny - 1), ZDomain0},
-                       Vector<T, 3>{T(Nx), T(Ny), ZDomain1});
-  periodic.Setup(left, NbrDirection::XN, right, NbrDirection::XP);
-  periodic.Setup(bottom, NbrDirection::YN, top, NbrDirection::YP);
   // The x and y faces share the corner column, whose diagonal populations
   // come from the diagonal partner; a face pair alone cannot supply them.
-  const AABB<T, 3> cornerLL(Vector<T, 3>{T(0), T(0), ZDomain0},
-                            Vector<T, 3>{T(1), T(1), ZDomain1});
-  const AABB<T, 3> cornerLR(Vector<T, 3>{T(Nx - 1), T(0), ZDomain0},
-                            Vector<T, 3>{T(Nx), T(1), ZDomain1});
-  const AABB<T, 3> cornerUL(Vector<T, 3>{T(0), T(Ny - 1), ZDomain0},
-                            Vector<T, 3>{T(1), T(Ny), ZDomain1});
-  const AABB<T, 3> cornerUR(Vector<T, 3>{T(Nx - 1), T(Ny - 1), ZDomain0},
-                            Vector<T, 3>{T(Nx), T(Ny), ZDomain1});
-  periodic.Setup(cornerLL, NbrDirection::XN | NbrDirection::YN, cornerUR,
+  periodic.Setup(faceBox(T(0), T(0), T(1), T(Ny)), NbrDirection::XN,
+                 faceBox(T(Nx - 1), T(0), T(Nx), T(Ny)), NbrDirection::XP);
+  periodic.Setup(faceBox(T(0), T(0), T(Nx), T(1)), NbrDirection::YN,
+                 faceBox(T(0), T(Ny - 1), T(Nx), T(Ny)), NbrDirection::YP);
+  periodic.Setup(faceBox(T(0), T(0), T(1), T(1)),
+                 NbrDirection::XN | NbrDirection::YN,
+                 faceBox(T(Nx - 1), T(Ny - 1), T(Nx), T(Ny)),
                  NbrDirection::XP | NbrDirection::YP);
-  periodic.Setup(cornerLR, NbrDirection::XP | NbrDirection::YN, cornerUL,
+  periodic.Setup(faceBox(T(Nx - 1), T(0), T(Nx), T(1)),
+                 NbrDirection::XP | NbrDirection::YN,
+                 faceBox(T(0), T(Ny - 1), T(1), T(Ny)),
                  NbrDirection::XN | NbrDirection::YP);
+}
+
+// Record, single-block geometry and periodic flags shared by both runs.
+struct Channel {
+  flbgeo::VoxelGeometry<T> record;
+  BlockGeometry3D<T> geo;
+  BlockFieldManager<FLAG, T, 3> flagFM;
+
+  Channel()
+      : record(makeRecord()),
+        geo(Nx, Ny, Nz, 1, record.getDomain(), record.getVoxelSize(), 1),
+        flagFM(geo, VoidFlag) {
+    flbgeo::writeVoxelFlags(record, flagFM, BulkFlag, VoidFlag);
+    paintPeriodic(flagFM);
+  }
+};
+
+BaseConverter<T> makeChannelConverter() {
+  BaseConverter<T> conv(LatSet::cs2);
+  conv.SimplifiedConverterFromRT(Nx, T(0.1), T(0.56));
+  return conv;
+}
+
+ValuePack<T, Vector<T, LatSet::d>, T> makeInitValues(BaseConverter<T>& conv) {
+  return ValuePack<T, Vector<T, LatSet::d>, T>(
+    conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
+}
+
+template <typename Extra>
+ValuePack<T, Vector<T, LatSet::d>, T, Extra> makeInitValues(
+  BaseConverter<T>& conv, Extra extra) {
+  return ValuePack<T, Vector<T, LatSet::d>, T, Extra>(
+    conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{}, extra);
 }
 
 template <typename Geo>
@@ -139,18 +163,27 @@ auto makeCellId(const Geo& geo) {
   };
 }
 
+template <typename IBB>
+const flbbc::SurfaceLink<T>* findWallLink(const IBB& ibb, std::size_t id,
+                                          int cz) {
+  for (const flbbc::SurfaceLink<T>& link : ibb.getLinks(0)) {
+    if (link.CellId != id) continue;
+    const auto c = latset::c<LatSet>(link.Direction);
+    if (c[2] == cz) return &link;
+  }
+  return nullptr;
+}
+
 // ---------------------------------------------------------------------------
 // accuracy: plane Poiseuille, constant body force along x
 // ---------------------------------------------------------------------------
 void runAccuracy() {
-  const flbgeo::VoxelGeometry<T> record = makeRecord();
+  Channel channel;
+  const auto& record = channel.record;
+  auto& geo = channel.geo;
+  auto& flagFM = channel.flagFM;
   CHECK(record.countRole(flbgeo::VoxelRole::Domain) > 0);
   CHECK(record.getBandSize() > 0);
-
-  BlockGeometry3D<T> geo(Nx, Ny, Nz, 1, record.getDomain(), record.getVoxelSize(), 1);
-  BlockFieldManager<FLAG, T, 3> flagFM(geo, VoidFlag);
-  flbgeo::writeVoxelFlags(record, flagFM, BulkFlag, VoidFlag);
-  paintPeriodic(flagFM);
 
   using FIELDS = TypePack<RHO<T>, VELOCITY<T, LatSet::d>, POP<T, LatSet::q>,
                           FORCE<T, LatSet::d>>;
@@ -176,40 +209,30 @@ void runAccuracy() {
   using TaskSelectorRhoU =
     tmp::TaskSelector<RhoUTaskCollection, std::uint8_t, CELL>;
 
-  BaseConverter<T> conv(LatSet::cs2);
-  conv.SimplifiedConverterFromRT(Nx, T(0.1), T(0.56));
-  ValuePack initValues(conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{},
-                       Vector<T, LatSet::d>{ForceX, T(0), T(0)});
+  BaseConverter<T> conv = makeChannelConverter();
+  auto initValues = makeInitValues(conv, Vector<T, LatSet::d>{ForceX, T(0), T(0)});
   BlockLatticeManager<T, LatSet, FIELDS> NSLattice(geo, initValues, conv);
 
-  FixedPeriodicBoundaryManager<decltype(NSLattice), decltype(flagFM)> NS_Peri(
+  FixedPeriodicBoundaryManager<decltype(NSLattice), BlockFieldManager<FLAG, T, 3>> NS_Peri(
     "NS_Peri", NSLattice, flagFM, PeriodicFlag, VoidFlag);
   setupPeriodicPairs(NS_Peri);
 
-  flbbc::InterpolatedBBManager<decltype(NSLattice), decltype(flagFM)> ibb(
+  flbbc::InterpolatedBBManager<decltype(NSLattice), BlockFieldManager<FLAG, T, 3>> ibb(
     NSLattice, flagFM, record, VoidFlag, PeriodicFlag, nullptr, nullptr,
     std::uint8_t{3});
   CHECK(ibb.getLinkCount() > 0);
 
   const auto cellId = makeCellId(geo);
-  auto findWallLink = [&](std::size_t id, int cz, T& fraction,
-                          std::uint16_t& entity) -> bool {
-    for (const flbbc::SurfaceLink<T>& link : ibb.getLinks(0)) {
-      if (link.CellId != id) continue;
-      const auto c = latset::c<LatSet>(link.Direction);
-      if (c[2] != cz) continue;
-      fraction = link.Fraction;
-      entity = link.Entity;
-      return true;
-    }
-    return false;
-  };
-  T bottomQ{};
-  T topQ{};
-  std::uint16_t bottomEntity{};
-  std::uint16_t topEntity{};
-  CHECK(findWallLink(cellId(8, 8, 0), -1, bottomQ, bottomEntity));
-  CHECK(findWallLink(cellId(8, 8, Nz - 1), 1, topQ, topEntity));
+  const auto* bottomLink = findWallLink(ibb, cellId(8, 8, 0), -1);
+  const auto* topLink = findWallLink(ibb, cellId(8, 8, Nz - 1), 1);
+  CHECK(bottomLink != nullptr);
+  CHECK(topLink != nullptr);
+  const T bottomQ = bottomLink ? bottomLink->Fraction : T{};
+  const T topQ = topLink ? topLink->Fraction : T{};
+  const std::uint16_t bottomEntity =
+    bottomLink ? bottomLink->Entity : std::uint16_t{};
+  const std::uint16_t topEntity =
+    topLink ? topLink->Entity : std::uint16_t{};
   CHECK_NEAR(bottomQ, T(0.25), T(1e-9));
   CHECK_NEAR(topQ, T(0.75), T(1e-9));
   CHECK_EQ(bottomEntity, std::uint16_t{2});
@@ -261,13 +284,11 @@ void runAccuracy() {
 // moving: Couette flow, top wall (entity 3) moves along x with Uw
 // ---------------------------------------------------------------------------
 void runMoving() {
-  const flbgeo::VoxelGeometry<T> record = makeRecord();
+  Channel channel;
+  const auto& record = channel.record;
+  auto& geo = channel.geo;
+  auto& flagFM = channel.flagFM;
   CHECK(record.getBandSize() > 0);
-
-  BlockGeometry3D<T> geo(Nx, Ny, Nz, 1, record.getDomain(), record.getVoxelSize(), 1);
-  BlockFieldManager<FLAG, T, 3> flagFM(geo, VoidFlag);
-  flbgeo::writeVoxelFlags(record, flagFM, BulkFlag, VoidFlag);
-  paintPeriodic(flagFM);
 
   using FIELDS = TypePack<RHO<T>, VELOCITY<T, LatSet::d>, POP<T, LatSet::q>>;
   using CELL = Cell<T, LatSet, FIELDS>;
@@ -288,33 +309,25 @@ void runMoving() {
   using TaskSelectorRhoU =
     tmp::TaskSelector<RhoUTaskCollection, std::uint8_t, CELL>;
 
-  BaseConverter<T> conv(LatSet::cs2);
-  conv.SimplifiedConverterFromRT(Nx, T(0.1), T(0.56));
-  ValuePack initValues(conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
+  BaseConverter<T> conv = makeChannelConverter();
+  auto initValues = makeInitValues(conv);
   BlockLatticeManager<T, LatSet, FIELDS> NSLattice(geo, initValues, conv);
 
-  FixedPeriodicBoundaryManager<decltype(NSLattice), decltype(flagFM)> NS_Peri(
+  FixedPeriodicBoundaryManager<decltype(NSLattice), BlockFieldManager<FLAG, T, 3>> NS_Peri(
     "NS_Peri", NSLattice, flagFM, PeriodicFlag, VoidFlag);
   setupPeriodicPairs(NS_Peri);
 
   std::unordered_map<std::uint16_t, Vector<T, 3>> wallVelocities;
   wallVelocities.emplace(std::uint16_t{3}, Vector<T, 3>{Uw, T(0), T(0)});
-  flbbc::InterpolatedBBManager<decltype(NSLattice), decltype(flagFM)> ibb(
+  flbbc::InterpolatedBBManager<decltype(NSLattice), BlockFieldManager<FLAG, T, 3>> ibb(
     NSLattice, flagFM, record, VoidFlag, PeriodicFlag, &wallVelocities, nullptr,
     std::uint8_t{3});
   CHECK(ibb.getLinkCount() > 0);
 
   const auto cellId = makeCellId(geo);
-  auto findWallLink = [&](std::size_t id, int cz) -> const flbbc::SurfaceLink<T>* {
-    for (const flbbc::SurfaceLink<T>& link : ibb.getLinks(0)) {
-      if (link.CellId != id) continue;
-      const auto c = latset::c<LatSet>(link.Direction);
-      if (c[2] == cz) return &link;
-    }
-    return nullptr;
-  };
-  const flbbc::SurfaceLink<T>* bottomLink = findWallLink(cellId(8, 8, 0), -1);
-  const flbbc::SurfaceLink<T>* topLink = findWallLink(cellId(8, 8, Nz - 1), 1);
+  const flbbc::SurfaceLink<T>* bottomLink = findWallLink(ibb, cellId(8, 8, 0), -1);
+  const flbbc::SurfaceLink<T>* topLink =
+    findWallLink(ibb, cellId(8, 8, Nz - 1), 1);
   CHECK(bottomLink != nullptr);
   CHECK(topLink != nullptr);
   CHECK_NEAR(bottomLink->Fraction, T(0.25), T(1e-9));

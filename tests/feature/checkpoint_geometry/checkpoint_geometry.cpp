@@ -32,7 +32,7 @@
 #include "freelb.h"
 #include "freelb.hh"
 #include "../../test_util.h"
-#include "utils/field_checksum.h"
+#include "../../checkpoint_fixture.h"
 
 using T = FLOAT;
 using LatSet = D3Q19<T>;
@@ -93,13 +93,6 @@ struct Sim {
     Lattice->Stream();
     Lattice->template ApplyCellDynamics<NSTask>(FlagFM);
     Lattice->NormalFullCommunicate();
-  }
-
-  std::array<double, 3> popChecksum() {
-    auto& popf =
-      Lattice->getBlockLat(0).template getField<POP<T, LatSet::q>>();
-    return flbdiag::PopChecksumHost(popf, Lattice->getBlockLat(0).getN(),
-                                       LatSet::q);
   }
 };
 
@@ -168,8 +161,10 @@ int main() {
 
   for (int step = 0; step < kPost; ++step) A.step();
   for (int step = 0; step < kPost; ++step) B.step();
-  const std::array<double, 3> cA = A.popChecksum();
-  const std::array<double, 3> cB = B.popChecksum();
+  const std::array<double, 3> cA =
+    flbtest::popChecksum<T, LatSet>(*A.Lattice);
+  const std::array<double, 3> cB =
+    flbtest::popChecksum<T, LatSet>(*B.Lattice);
   CHECK_EQ(cA[0], cB[0]);
   CHECK_EQ(cA[1], cB[1]);
   CHECK_EQ(cA[2], cB[2]);

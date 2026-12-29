@@ -53,9 +53,6 @@ static constexpr int kSteps = 100;
 static constexpr int kBlocksX = 4;
 static constexpr int kBlocksY = 4;
 
-using flbtest::BlockMap;
-using flbtest::scalarOf;
-
 struct Sim {
   AABB<T, 2> cavity;
   AABB<T, 2> toplid;
@@ -93,9 +90,8 @@ struct Sim {
     Geo = new BlockGeometry2D<T>(GeoHelper);
     FlagFM = new BlockFieldManager<FLAG, T, LatSet::d>(*Geo, VoidFlag);
     initCavityFlags<LatSet>(*FlagFM, cavity, toplid);
-    ValuePack<T, Vector<T, LatSet::d>, T> initValues(T(1), Vector<T, LatSet::d>{}, T{});
-    initValues =
-      ValuePack<T, Vector<T, LatSet::d>, T>(Conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
+    ValuePack<T, Vector<T, LatSet::d>, T> initValues(
+      Conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
     Lattice = new BlockLatticeManager<T, LatSet, FIELDS>(*Geo, initValues, Conv);
     setLidVelocity<LatSet>(*Lattice, *FlagFM, toplid, Conv);
 
@@ -234,11 +230,6 @@ struct Sim {
   }
 };
 
-using flbtest::childFile;
-using flbtest::readBlocks;
-using flbtest::spawnChildren;
-using flbtest::writeBlocks;
-
 int main(int argc, char* argv[]) {
   mpi().init(&argc, &argv);
   const std::string mode = argc > 1 ? argv[1] : "main";
@@ -251,12 +242,7 @@ int main(int argc, char* argv[]) {
     writeBlocks(childFile(comm, mpi().getSize(), mpi().getRank()), sim.checksum(comm));
     // Spawned child: leave the MPI world.  MpiManager's destructor calls
     // MPI_Finalize(), so do not call it here as well.
-    MPI_Comm parent = MPI_COMM_NULL;
-    MPI_Comm_get_parent(&parent);
-    if (parent != MPI_COMM_NULL) {
-      MPI_Barrier(parent);
-      MPI_Comm_disconnect(&parent);
-    }
+    disconnectParent();
     return 0;
   }
 

@@ -12,7 +12,8 @@ FLAGS += -DThread_Num=1
 FLAGS += -DMPI_ENABLED
 CXXC := mpic++
 
-# checkpoint files the test writes to its own directory
-OUTPUT += ckpt_decomp
+# checkpoint and checksum files the test writes to its own directory; the
+# per-rank dumps are removed on success, left behind on failure
+OUTPUT += ckpt_decomp child_blocks_*.txt ref_blocks.txt
 
 include ../../test.mk

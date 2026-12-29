@@ -22,9 +22,7 @@
 // P0: compile and exercise the compact iteration path, fill-ratio diagnostics,
 // and the empty-block semantics of VoxelMap.
 
-#include <chrono>
 #include <cstdint>
-#include <thread>
 #include <utility>
 
 #include "freelb.h"

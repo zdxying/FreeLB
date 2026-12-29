@@ -21,7 +21,8 @@
 // geo_stl.cpp
 // P0 fixture: a closed, warped, square helical duct (see stl/helical_duct.stl).
 // The test does not use any private core asset.  It checks inside/outside
-// polarity, then measures the active-cell fill ratio at two voxel sizes.
+// polarity, active-cell fill at two voxel sizes, B3 fill-aware split and RCB
+// block-table budgets, and peak RSS.
 
 #include <cmath>
 #include <cstdint>

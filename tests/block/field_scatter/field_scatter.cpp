@@ -159,12 +159,7 @@ int main(int argc, char* argv[]) {
                        std::ios::trunc);
       os << flbtest::failures() << " " << flbtest::checks() << "\n";
     }
-    MPI_Comm parent = MPI_COMM_NULL;
-    MPI_Comm_get_parent(&parent);
-    if (parent != MPI_COMM_NULL) {
-      MPI_Barrier(parent);
-      MPI_Comm_disconnect(&parent);
-    }
+    flbtest::disconnectParent();
     return 0;
   }
 

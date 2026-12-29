@@ -379,7 +379,6 @@ void testManagerLifetime() {
     BlockFieldManager<FLAG, T, 2> fm(geo, std::uint8_t(1));
     fm.copyToDevice();
   }
-  CHECK(true);
 }
 
 void run() {

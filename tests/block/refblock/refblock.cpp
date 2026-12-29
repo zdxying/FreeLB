@@ -47,9 +47,6 @@ void readParam() {
 
 int main(int argc, char* argv[]) {
   constexpr std::uint8_t VoidFlag = std::uint8_t(1);
-  constexpr std::uint8_t AABBFlag = std::uint8_t(2);
-  constexpr std::uint8_t BouncebackFlag = std::uint8_t(4);
-  constexpr std::uint8_t BBMovingWallFlag = std::uint8_t(8);
 
   mpi().init(&argc, &argv);
 
@@ -60,17 +57,6 @@ int main(int argc, char* argv[]) {
   // ------------------ define geometry ------------------
   AABB<T, 2> cavity(Vector<T, 2>(T(0), T(0)),
                     Vector<T, 2>(T(Ni * Cell_Len), T(Nj * Cell_Len)));
-  AABB<T, 2> toplid(Vector<T, 2>(Cell_Len, T((Nj - 1) * Cell_Len)),
-                    Vector<T, 2>(T((Ni - 1) * Cell_Len), T(Nj * Cell_Len)));
-  // test geocomm
-  Circle<T> circle(T(Ni * Cell_Len / 8),
-                   Vector<T, 2>(T(Ni * Cell_Len / 2), T(Nj * Cell_Len / 2)));
-  // refblock
-
-  AABB<T, 2> outercavity(
-    Vector<T, 2>(T(Ni * Cell_Len) / BlockNumX, T(Nj * Cell_Len) / BlockNumX),
-    Vector<T, 2>(T(Ni * Cell_Len) * (BlockNumX - 1) / BlockNumX,
-                 T(Nj * Cell_Len) * (BlockNumX - 1) / BlockNumX));
   AABB<T, 2> innercavity(
     Vector<T, 2>(T(Ni * Cell_Len) * (BlockNumX / 2 - 1) / BlockNumX,
                  T(Nj * Cell_Len) * (BlockNumX / 2 - 1) / BlockNumX),
@@ -79,11 +65,6 @@ int main(int argc, char* argv[]) {
 
   BlockGeometryHelper2D<T> GeoHelper(Ni, Nj, cavity, Cell_Len, Ni / BlockNumX);
 
-  // GeoHelper.forEachBlockCell([&](BasicBlock<T, 2>& block) {
-  //   if (!isOverlapped(block, outercavity)) {
-  //     block.refine();
-  //   }
-  // });
   GeoHelper.forEachBlockCell([&](BasicBlock<T, 2>& block) {
     if (isOverlapped(block, innercavity)) {
       block.refine(std::uint8_t(2));
@@ -106,7 +87,6 @@ int main(int argc, char* argv[]) {
 
   BlockFieldManager<RHO<T>, T, 2> FlagFM(Geo, VoidFlag);
   FlagFM.forEach([&](auto& field, std::size_t id) { field.SetField(id, mpi().getRank()); });
-  // FlagFM.template SetupBoundary<LatSet>(cavity, BouncebackFlag);
 
   vtm::ScalarWriter FlagWriter("flag", FlagFM);
   vtm::vtmWriter<T, 2> GeoWriter("GeoFlag", Geo, 1);

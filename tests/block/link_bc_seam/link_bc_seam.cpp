@@ -22,9 +22,8 @@
 // Two-rank seam test for the B4 surface-link table.  The helical duct is split
 // into 2x2x2 blocks and the blocks are distributed over two MPI ranks, so part
 // of every link table is built from a halo that belongs to another rank.  The
-// global link count and the fluid mass must match the single-block run, and the
-// ratio of wall links to fluid cells must not depend on the rank that owns the
-// link.
+// global link count and fluid mass must match the single-block run, the mass
+// must be conserved, and both ranks must own blocks and links.
 
 #include <cmath>
 #include <cstddef>
@@ -36,9 +35,12 @@
 #include "boundary/link_bc.h"
 
 #include "../../test_util.h"
+#include "../../comm_spawn_util.h"
 
 using T = FLOAT;
 using LatSet = D3Q19<T>;
+
+using flbtest::globalSum;
 
 int Thread_Num = 1;
 
@@ -56,14 +58,6 @@ using BulkTask =
                                    equilibrium::SecondOrder<CELL>>>;
 using TaskCollection = tmp::TupleWrapper<BulkTask>;
 using NSTask = tmp::TaskSelector<TaskCollection, std::uint8_t, CELL>;
-
-std::size_t globalSum(std::size_t local) {
-  unsigned long long value = local;
-  unsigned long long sum = 0;
-  MPI_Allreduce(&value, &sum, 1, MPI_UNSIGNED_LONG_LONG, MPI_SUM,
-                MPI_COMM_WORLD);
-  return static_cast<std::size_t>(sum);
-}
 
 }  // namespace
 

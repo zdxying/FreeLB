@@ -37,7 +37,6 @@ int main() {
   constexpr std::uint8_t AABBFlag = std::uint8_t(2);
   constexpr std::uint8_t BdFlag = std::uint8_t(4);
 
-  // StlReader<T> reader("./stl/radiator.stl", 0.5);
   StlReader<T> reader("./stl/cylinder100_20_20finer.stl", 2., 2.);
 
   // Surface queries: signedDistance must match the nearest triangle and take
@@ -83,21 +82,6 @@ int main() {
     CHECK(normal * outward > T(0.9) * outward.getnorm());
   }
 
-  // reader.getTree()->write("octree");
-  // geometry.Setup<LatSet>();
-
-  // Geometry3D
-  // Geometry3D<T> geometry(reader, 1);
-  // geometry.SetupBoundary<LatSet>(1,2);
-
-  // vtkWriter::FieldFlagWriter<std::uint8_t> flagwriter(
-  //   "flag", geometry.getGeoFlagField().getField().getdataPtr(),
-  //   geometry.getGeoFlagField().getField().size());
-  // vtkStruPointsWriter<T, LatSet::d> writer("Geometry", geometry);
-  // writer.addtoWriteList(&flagwriter);
-  // writer.Write();
-
-
   // BlockGeometry3D
   BlockGeometryHelper3D<T> GeoHelper(reader, 10);
   GeoHelper.CreateBlocks(true);
@@ -106,7 +90,6 @@ int main() {
   BlockGeometry3D<T> blockgeometry(GeoHelper);
   CHECK_EQ(blockgeometry.getBlockNum(), 4);
   CHECK_EQ(blockgeometry.getTotalCellNum(), std::size_t(52272));
-  // BlockGeometry3D<T> blockgeometry(reader, 4);
   BlockFieldManager<FlagField, T, LatSet::d> FlagFM(blockgeometry, VoidFlag);
   FlagFM.ReadOctree(reader.getTree(), AABBFlag);
   FlagFM.SetupBoundary<LatSet>(AABBFlag, VoidFlag, BdFlag);

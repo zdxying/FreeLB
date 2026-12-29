@@ -116,7 +116,6 @@ static void checkVoxelOrder(const BlockT& block, const std::uint8_t* flags,
     CHECK_EQ(bool(map.isOwnedEdge(slot)), wantEdge);
     CHECK(active);
   }
-  (void)edge;
 #endif
 }
 

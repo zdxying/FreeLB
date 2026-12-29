@@ -82,8 +82,7 @@ static void testFieldManagerReuse() {
   }
 
   // A geometry rebuild must invalidate the reuse path and allocate again.
-  AABB<T, 2> domain2(Vector<T, 2>{T(0), T(0)}, Vector<T, 2>{T(40), T(40)});
-  BlockGeometryHelper2D<T> helper(40, 40, domain2, T(1), 10);
+  BlockGeometryHelper2D<T> helper(40, 40, domain, T(1), 10);
   helper.CreateBlocks();
   helper.LoadBalancing(1);
   geo.Init(helper);

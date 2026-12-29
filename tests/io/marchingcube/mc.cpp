@@ -20,7 +20,6 @@
 
 #include <cstdint>
 #include <fstream>
-#include <iostream>
 
 #include "freelb.h"
 #include "freelb.hh"
@@ -36,7 +35,6 @@ int Nj;
 int Nk;
 T Cell_Len;
 int Thread_Num;
-std::string work_dir;
 
 template <typename T>
 using ScalarBFM = BlockFieldManager<RHO<T>, T, 3>;
@@ -48,7 +46,6 @@ constexpr std::uint8_t FluidFlag = std::uint8_t(8);
 
 void readParam() {
   iniReader param_reader("mcpa.ini");
-  work_dir = param_reader.getValue<std::string>("MC", "workdir_");
   Thread_Num = param_reader.getValue<int>("MC", "thread_num");
   Ni = param_reader.getValue<int>("MC", "Ni");
   Nj = param_reader.getValue<int>("MC", "Nj");
@@ -96,7 +93,6 @@ int main() {
 
   // scalar field
   ScalarBFM<T> scalar(Geo, T{});
-  // scalar.forEach(fluid, [&](auto& field, std::size_t id) { field.SetField(id, T{1}); });
 	scalar.forEach(flag, [&](auto& field, auto& flagf, std::size_t id) {
 		if (util::isFlag(flagf.get(id), FluidFlag)) field.get(id) = T{1};
 	});

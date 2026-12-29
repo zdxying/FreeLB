@@ -19,15 +19,14 @@
  */
 
 // geo_fixtures.cpp
-// B3/B4 fixture family: the bulk, thick-wall and thin-wall voxel records in one
-// binary.  Each fixture keeps its own occupancy, entity, band and fill-budget
-// assertions; they share the recipe read and the one-block record -> mask ->
-// voxel-map baseline.
+// B3/B4 fixture family: bulk, thick-wall and thin-wall voxel records in one
+// binary.  Each fixture checks its occupancy, entity/material, surface samples,
+// one-block mask and fill-aware split budget; bulk also checks layout
+// determinism.  They share the recipe read and the one-block baseline.
 
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
-#include <vector>
 
 #include "freelb.h"
 #include "freelb.hh"
@@ -41,11 +40,10 @@ int Thread_Num = 1;
 
 namespace {
 
-constexpr std::uint8_t VoidFlag = std::uint8_t(1);
-constexpr std::uint8_t BulkFlag = std::uint8_t(2);
-
 using flbtest::cell;
 using flbtest::DecompResult;
+using flbtest::kDecompBulkFlag;
+using flbtest::kDecompVoidFlag;
 using flbtest::measureDecomp;
 
 struct MaskMetrics {
@@ -60,14 +58,14 @@ struct MaskMetrics {
 MaskMetrics buildOneBlockMask(const flbgeo::VoxelGeometry<T>& geometry) {
   BlockGeometry3D<T> blockgeo(32, 32, 32, 1, geometry.getDomain(),
                               geometry.getVoxelSize(), 1);
-  BlockFieldManager<FLAG, T, 3> flagFM(blockgeo, VoidFlag);
-  flbgeo::writeVoxelFlags(geometry, flagFM, BulkFlag, VoidFlag);
-  blockgeo.InitVoxelMap(flagFM, VoidFlag);
+  BlockFieldManager<FLAG, T, 3> flagFM(blockgeo, kDecompVoidFlag);
+  flbgeo::writeVoxelFlags(geometry, flagFM, kDecompBulkFlag, kDecompVoidFlag);
+  blockgeo.InitVoxelMap(flagFM, kDecompVoidFlag);
 
   MaskMetrics m;
   m.blocks = blockgeo.getBlockNum();
-  m.active = blockgeo.getTotalActiveCellNum(flagFM, VoidFlag);
-  m.owned = blockgeo.getTotalOwnedCellNum(flagFM, VoidFlag);
+  m.active = blockgeo.getTotalActiveCellNum(flagFM, kDecompVoidFlag);
+  m.owned = blockgeo.getTotalOwnedCellNum(flagFM, kDecompVoidFlag);
   m.allocated = blockgeo.getTotalCellNum();
   m.ownedFill = m.allocated ? static_cast<double>(m.owned) / m.allocated : 0.;
   return m;
@@ -113,9 +111,9 @@ void checkBulk() {
   {
     BlockGeometryHelper3D<T> bridge(32, 32, 32, geometry.getDomain(),
                                     geometry.getVoxelSize(), 8, 1, 0, false);
-    bridge.getFlagField().Init(geometry, BulkFlag, VoidFlag);
+    bridge.getFlagField().Init(geometry, kDecompBulkFlag, kDecompVoidFlag);
     CHECK_EQ(CountActiveCells(bridge.getBaseBlock(), bridge.getFlagField(),
-                              VoidFlag),
+                              kDecompVoidFlag),
              fluid);
   }
 

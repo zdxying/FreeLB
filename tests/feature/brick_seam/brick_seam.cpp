@@ -48,7 +48,7 @@ namespace {
 // site, like the private-cc examples: the block count and the process count
 // may differ.
 template <typename Decompose>
-void CheckDecomposition(Decompose decompose) {
+void CheckDecomposition(Decompose decompose, std::size_t expectedBlocks) {
   constexpr std::uint8_t VoidFlag = std::uint8_t(1);
   constexpr std::uint8_t InsideFlag = std::uint8_t(2);
 
@@ -61,7 +61,7 @@ void CheckDecomposition(Decompose decompose) {
   helper.LoadBalancing(8);
 
   BlockGeometry3D<T> geo(helper);
-  CHECK_EQ(geo.getBlocks().size(), std::size_t(8));
+  CHECK_EQ(geo.getBlocks().size(), expectedBlocks);
   CHECK(geo.getTotalCellNum() > 0);
   CHECK(geo.getBaseCellNum() > 0);
 
@@ -78,43 +78,26 @@ void CheckDecomposition(Decompose decompose) {
 }
 
 void CheckRCB() {
-  CheckDecomposition([](BlockGeometryHelper3D<T>& helper) { helper.RCBOptimization(8); });
+  CheckDecomposition([](BlockGeometryHelper3D<T>& helper) { helper.RCBOptimization(8); },
+                     8);
 }
 
 void CheckTRCB() {
-  CheckDecomposition([](BlockGeometryHelper3D<T>& helper) { helper.TRCBOptimization(8); });
-}
-
-// The pointer table is derived state; every block replacement clears it.
-template <typename Decompose>
-void CheckInvalidated(Decompose decompose) {
-  constexpr std::uint8_t VoidFlag = std::uint8_t(1);
-  constexpr std::uint8_t InsideFlag = std::uint8_t(2);
-
-  StlReader<T> reader("../geo_stl/stl/helical_duct.stl", T(1), T(1), 2);
-  BlockGeometryHelper3D<T> helper(reader, 8, 1, 1, true);
-  helper.getFlagField().Init(reader, 1, InsideFlag, VoidFlag);
-  helper.TagBlockCells(VoidFlag);
-  decompose(helper);
-  CHECK(helper.getAllBlockIndexPtrs().empty());
-  helper.LoadBalancing(8);
-
-  BlockGeometry3D<T> geo(helper);
-  CHECK(geo.getTotalCellNum() > 0);
-  CHECK(geo.getBaseCellNum() > 0);
+  CheckDecomposition([](BlockGeometryHelper3D<T>& helper) { helper.TRCBOptimization(8); },
+                     8);
 }
 
 void CheckCreateBlocks() {
-  CheckInvalidated([](BlockGeometryHelper3D<T>& helper) {
+  CheckDecomposition([](BlockGeometryHelper3D<T>& helper) {
     helper.CreateBlocks(true, false);
-  });
+  }, 11);
 }
 
 void CheckOptimize() {
-  CheckInvalidated([](BlockGeometryHelper3D<T>& helper) {
+  CheckDecomposition([](BlockGeometryHelper3D<T>& helper) {
     helper.CreateBlocks(true, false);
     helper.Optimize(8, false);
-  });
+  }, 11);
 }
 
 }  // namespace

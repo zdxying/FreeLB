@@ -35,9 +35,12 @@
 #include "freelb.h"
 #include "freelb.hh"
 #include "../../test_util.h"
+#include "../../comm_spawn_util.h"
 
 using T = FLOAT;
 using LatSet = D2Q9<T>;
+
+using flbtest::globalSum;
 
 int Thread_Num = 1;
 
@@ -52,14 +55,6 @@ struct CountDynamics {
     ++count;
   }
 };
-
-static std::size_t globalSum(std::size_t local) {
-  unsigned long long value = local;
-  unsigned long long sum = 0;
-  MPI_Allreduce(&value, &sum, 1, MPI_UNSIGNED_LONG_LONG, MPI_SUM,
-                MPI_COMM_WORLD);
-  return static_cast<std::size_t>(sum);
-}
 
 int main(int argc, char* argv[]) {
   mpi().init(&argc, &argv);

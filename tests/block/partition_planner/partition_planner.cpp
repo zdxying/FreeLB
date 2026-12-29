@@ -276,30 +276,6 @@ std::vector<SmallLeaves> smallGuillotine(
   return out;
 }
 
-std::vector<std::uint8_t> makeBoxUnionMask(int nx, int ny, int nz,
-                                           std::uint32_t seed) {
-  std::mt19937 rng(seed);
-  std::vector<std::uint8_t> active(
-      static_cast<std::size_t>(nx) * ny * nz, 0);
-  const int boxCount = 2 + static_cast<int>(rng() % 5);
-  for (int b = 0; b < boxCount; ++b) {
-    const int x0 = static_cast<int>(rng() % (nx - 20));
-    const int y0 = static_cast<int>(rng() % (ny - 20));
-    const int z0 = static_cast<int>(rng() % (nz - 20));
-    const int sx = 8 + static_cast<int>(rng() % 70);
-    const int sy = 8 + static_cast<int>(rng() % 50);
-    const int sz = 8 + static_cast<int>(rng() % 40);
-    for (int z = z0; z < std::min(nz, z0 + sz); ++z)
-      for (int y = y0; y < std::min(ny, y0 + sy); ++y)
-        for (int x = x0; x < std::min(nx, x0 + sx); ++x)
-          active[static_cast<std::size_t>(x) +
-                 (static_cast<std::size_t>(y) +
-                  static_cast<std::size_t>(z) * ny) *
-                     nx] = 1;
-  }
-  return active;
-}
-
 bool planHasCleanCoverage(
     const BasicBlock<T, 3>& base, const std::vector<std::uint8_t>& active,
     const std::vector<BasicBlock<T, 3>>& blocks,
@@ -1013,7 +989,7 @@ int main(int argc, char* argv[]) {
                                      Vector<T, 3>{T(nx), T(ny), T(nz)}),
                           AABB<int, 3>(Vector<int, 3>{0, 0, 0},
                                        Vector<int, 3>{nx - 1, ny - 1, nz - 1}));
-    const auto active = makeBoxUnionMask(nx, ny, nz, 8068);
+    const auto active = makeCorpusMask(0, 3, nx, ny, nz);
     flbgeo::PartitionParams lp;
     lp.Ranks = 7;
     lp.Threads = 1;

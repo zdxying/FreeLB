@@ -56,9 +56,8 @@ struct Sim {
         Lattice(nullptr) {
     initCavityFlags<LatSet>(FlagFM, cavity, toplid);
     // the converter must have been converted from RT before its init values are used
-    ValuePack<T, Vector<T, LatSet::d>, T> initValues(T(1), Vector<T, LatSet::d>{}, T{});
-    initValues =
-      ValuePack<T, Vector<T, LatSet::d>, T>(Conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
+    ValuePack<T, Vector<T, LatSet::d>, T> initValues(
+      Conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
     Lattice = new BlockLatticeManager<T, LatSet, FIELDS>(Geo, initValues, Conv);
     setLidVelocity<LatSet>(*Lattice, FlagFM, toplid, Conv);
   }
@@ -69,11 +68,6 @@ struct Sim {
     Lattice->Stream();
     Lattice->template ApplyCellDynamics<NSTask>(FlagFM);
     Lattice->NormalFullCommunicate();
-  }
-
-  // checksum of the (host) pop field: sum, sumsq, maxabs
-  std::array<double, 3> popChecksum() {
-    return flbtest::popChecksum<T, LatSet>(*Lattice);
   }
 };
 
@@ -94,7 +88,7 @@ int main() {
   for (int i = 0; i < kPre; ++i) simA.step();
   flbckpt::write(dir, kPre, *simA.Lattice, simA.FlagFM);
   for (int i = kPre; i < kRun; ++i) simA.step();
-  const std::array<double, 3> cA = simA.popChecksum();
+  const std::array<double, 3> cA = flbtest::popChecksum<T, LatSet>(*simA.Lattice);
 
   // ---- B: stop, checkpoint, resume ----
   Sim simB(40, 40);
@@ -109,7 +103,7 @@ int main() {
   CHECK_EQ(flbckpt::latestStep(dir), (std::int64_t)kPre);
 
   for (int i = kPre; i < kRun; ++i) simB.step();
-  const std::array<double, 3> cB = simB.popChecksum();
+  const std::array<double, 3> cB = flbtest::popChecksum<T, LatSet>(*simB.Lattice);
 
   // ---- bit-level agreement ----
   CHECK(cA[0] == cB[0]);  // sum

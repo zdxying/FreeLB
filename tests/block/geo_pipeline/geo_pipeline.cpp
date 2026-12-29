@@ -20,9 +20,11 @@
 
 // geo_pipeline.cpp
 //
-// Two stages of the block-geometry pipeline that share no fixtures with the
+// Three stages of the block-geometry pipeline that share no fixtures with the
 // rest of tests/block:
-//   reader  -- BlockReader rebuilds the overlap layout from a block dump
+//   reader   -- BlockReader rebuilds the overlap layout from a block dump
+//   refine   -- checkRefineBuffer pins the refined level ring and one-level
+//               transitions
 //   adaptive -- a 3-D adaptive split pins the block count and dense footprint
 
 #include <cstdint>
