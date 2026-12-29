@@ -217,11 +217,13 @@ struct Sim {
       const auto& arr = bf.getField(0);
       double sum = 0, sumsq = 0, mx = 0;
       for (std::size_t id = 0; id < arr.size(); ++id) {
-        const double v = static_cast<double>(arr[id][0]);
-        sum += v;
-        sumsq += v * v;
-        const double a = v < 0 ? -v : v;
-        if (a > mx) mx = a;
+        for (unsigned int d = 0; d < LatSet::d; ++d) {
+          const double v = static_cast<double>(arr[id][d]);
+          sum += v;
+          sumsq += v * v;
+          const double a = v < 0 ? -v : v;
+          if (a > mx) mx = a;
+        }
       }
       os << bf.getBlock().getBlockId() << " " << sum << " " << sumsq << " " << mx << "\n";
     }

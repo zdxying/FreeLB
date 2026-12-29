@@ -18,14 +18,12 @@
 // under mpirun -np 2 to produce a two-rank checkpoint.
 
 #include <iomanip>
-#include <sys/wait.h>
 
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <string>
-#include <unistd.h>
 
 #include "freelb.h"
 #include "freelb.hh"
@@ -99,10 +97,10 @@ struct Sim {
   }
 
   // per-block checksum over the INNER cells (the overlap/halo layer excluded),
-  // one "blockid sum sumsq" line per block.  The inner cells are what drives the
-  // next step, so they are the right thing to compare across layouts: the halo
-  // cells are filled by a different code path when the neighbour lives on
-  // another rank and differ at the rounding level.
+  // one "blockid sum sumsq maxabs" line per block.  The inner cells are what
+  // drives the next step, so they are the right thing to compare across layouts:
+  // the halo cells are filled by a different code path when the neighbour lives
+  // on another rank and differ at the rounding level.
   void dumpBlockChecksums(const std::string& path) {
     const int ol = 1;  // uniform level-0 blocks
     std::ofstream os(path, std::ios::trunc);
@@ -110,7 +108,7 @@ struct Sim {
     for (auto& bl : Lattice->getBlockLats()) {
       auto& popf = bl.template getField<POP<T, LatSet::q>>();
       const int nx = bl.getNx(), ny = bl.getNy();
-      double sum = 0, sumsq = 0;
+      double sum = 0, sumsq = 0, mx = 0;
       for (int j = ol; j < ny - ol; ++j) {
         for (int i = ol; i < nx - ol; ++i) {
           const std::size_t id = static_cast<std::size_t>(j) * nx + i;
@@ -118,10 +116,13 @@ struct Sim {
             const double v = static_cast<double>(popf.getField(d)[id]);
             sum += v;
             sumsq += v * v;
+            const double a = v < 0 ? -v : v;
+            if (a > mx) mx = a;
           }
         }
       }
-      os << bl.getBlock().getBlockId() << " " << sum << " " << sumsq << "\n";
+      os << bl.getBlock().getBlockId() << " " << sum << " " << sumsq << " " << mx
+         << "\n";
     }
   }
 
@@ -162,7 +163,7 @@ int main(int argc, char* argv[]) {
   }
 
   // 1) produce a two-rank checkpoint
-  if (std::system("rm -f child_blocks_*.txt ref_blocks.txt resumed_blocks.txt") != 0)
+  if (std::system("rm -f child_blocks_*.txt ref_blocks.txt") != 0)
     CHECK(false);
   if (!flbtest::spawnChildren("checkpoint_decomp.exe", 2, {"write"})) {
     std::cerr << "[decomp] MPI_Comm_spawn failed" << std::endl;
@@ -182,11 +183,10 @@ int main(int argc, char* argv[]) {
   }
 
   // 2) reference: one rank owning all 36 blocks, continuous run
-  std::array<double, 3> cRefPre{}, cRefPost{};
+  std::array<double, 3> cRefPost{};
   {
     Sim sim(120, 120, 6, 6);
     for (int i = 0; i < kPre; ++i) sim.step();
-    cRefPre = sim.popChecksum();
     sim.dumpBlockChecksums("ref_blocks.txt");
     for (int i = kPre; i < kRun; ++i) sim.step();
     cRefPost = sim.popChecksum();
@@ -198,54 +198,34 @@ int main(int argc, char* argv[]) {
   // rank, so the full-field checksums differ at the 1e-7 (FP32 rounding) level,
   // while the inner cells -- the ones that drive the next step -- agree exactly.
   {
-    std::vector<std::array<double, 3>> mine;  // per-block inner checksum
-    std::vector<std::vector<std::array<double, 3>>> theirs;  // [rank][block]
-    IF_MPI_RANK(0) {
-      // this rank's per-block values
-      std::ifstream is("ref_blocks.txt");
-      std::string line;
-      while (std::getline(is, line)) {
-        std::istringstream ls(line);
-        int id = -1;
-        std::array<double, 3> c{0, 0, 0};
-        ls >> id >> c[0] >> c[1] >> c[2];
-        if (id >= 0) mine.push_back(c);
-      }
-    }
+    flbtest::BlockMap ref;  // block id -> inner checksum
+    flbtest::BlockMap seen;  // every child block, by block id
     int nranks_seen = 0;
     for (int r = 0; r < 4; ++r) {
       std::ifstream is("child_blocks_" + std::to_string(r) + ".txt");
       if (!is) continue;
       ++nranks_seen;
       IF_MPI_RANK(0) {
-        std::vector<std::array<double, 3>> perrank;
-        std::string line;
-        while (std::getline(is, line)) {
-          std::istringstream ls(line);
-          int id = -1;
-          std::array<double, 3> c{0, 0, 0};
-          ls >> id >> c[0] >> c[1] >> c[2];
-          if (id >= 0) perrank.push_back(c);
+        flbtest::BlockMap part;
+        CHECK(flbtest::readBlocks("child_blocks_" + std::to_string(r) + ".txt", part));
+        for (const auto& kv : part) {
+          CHECK(seen.find(kv.first) == seen.end());
+          seen[kv.first] = kv.second;
         }
-        theirs.push_back(perrank);
       }
     }
     CHECK_EQ(nranks_seen, 2);
     IF_MPI_RANK(0) {
-      std::size_t nblocks = 0;
-      for (const auto& pr : theirs) nblocks += pr.size();
-      CHECK_EQ(nblocks, mine.size());
-      // every block must appear exactly once across the two rank files
-      std::size_t compared = 0;
-      for (const auto& pr : theirs)
-        for (const auto& c : pr) {
-          bool matched = false;
-          for (const auto& m : mine)
-            if (m[0] == c[0] && m[1] == c[1]) matched = true;
-          CHECK(matched);
-          ++compared;
-        }
-      CHECK_EQ(compared, nblocks);
+      CHECK(flbtest::readBlocks("ref_blocks.txt", ref));
+      CHECK_EQ(ref.size(), std::size_t(36));
+      CHECK_EQ(seen.size(), ref.size());
+      // every block must appear exactly once and match the reference by id
+      for (const auto& kv : seen) {
+        const auto it = ref.find(kv.first);
+        CHECK(it != ref.end());
+        if (it == ref.end()) continue;
+        for (int c = 0; c < 3; ++c) CHECK_EQ(kv.second[c], it->second[c]);
+      }
     }
   }
 
@@ -257,7 +237,6 @@ int main(int argc, char* argv[]) {
     CHECK(flbckpt::checkCompatible(dir, -1, *sim.Lattice, *sim.FlagFM));
     const std::int64_t restored = flbckpt::read(dir, -1, *sim.Lattice, *sim.FlagFM);
     CHECK_EQ(restored, (std::int64_t)kPre);
-    sim.dumpBlockChecksums("resumed_blocks.txt");
     for (int i = kPre; i < kRun; ++i) sim.step();
     cResPost = sim.popChecksum();
   }
@@ -273,7 +252,7 @@ int main(int argc, char* argv[]) {
     CHECK(!flbckpt::checkCompatible(dir, -1, *sim.Lattice, *sim.FlagFM));
   }
 
-  if (std::system("rm -f child_blocks_*.txt ref_blocks.txt resumed_blocks.txt") != 0)
+  if (std::system("rm -f child_blocks_*.txt ref_blocks.txt") != 0)
     CHECK(false);
 
   return flbtest::summary("checkpoint_decomp");

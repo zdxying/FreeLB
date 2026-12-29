@@ -88,7 +88,7 @@ case " $RANKS " in
   *" $BASE_RANKS "*) ;;
   *) echo "BASE_RANKS=$BASE_RANKS is not in RANKS ($RANKS)" >&2; exit 2 ;;
 esac
-if [ $(( N % B )) -ne 0 ]; then
+if [ "$DECOMP" = "blocks" ] && [ $(( N % B )) -ne 0 ]; then
   echo "N=$N is not divisible by B=$B" >&2
   exit 2
 fi
@@ -130,7 +130,6 @@ launcher_args() {  # np -> flags for this launcher
   printf '%s' "$args"
 }
 
-# one run -> "best owned cf cl send recv wait shared set comm_pct coll_pct csvtail"
 run_once() {  # np -> "best owned comm coll csvtail" on success
   local np=$1 out rc best owned cf cl sd rcv wt sh st comm coll csvtail err
   err=$(mktemp)
@@ -188,7 +187,7 @@ measure() {  # np
   for rep in $(seq "$REPS"); do
     if ! row=$(run_once "$np"); then return 1; fi
     read -r b owned comm coll csvtail <<<"$row"
-    if awk -v a="$best" -v b="$b" 'BEGIN { exit !(b > a) }'; then
+    if awk -v a="$best" -v b="$b" 'BEGIN { exit !(a == 0 || b < a) }'; then
       best=$b
       best_owned=$owned
       best_comm=$comm
@@ -249,7 +248,6 @@ for np in $RANKS; do
     sdisp=$(printf '%s' "$csvtail" | cut -d, -f4)
   else
     wdisp="-"; sdisp="-"
-    csvtail="-,-,-,-,-"
   fi
   printf '%-6s %-7s %-6s %10d %9.2f %7s %7s %8s %7s %6s\n' \
     "$np" "$blk" "$edg" "$cells" "$mlups" "${eff}%" "$comm" "$coll" "$wdisp" "$sdisp"

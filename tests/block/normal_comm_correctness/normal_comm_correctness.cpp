@@ -145,7 +145,9 @@ static std::array<double, 3> run(const char* mode, int bx, int by) {
 // relative difference of two checksums, scaled by the magnitude of the second
 static double relDiff(const std::array<double, 3>& a, const std::array<double, 3>& b) {
   const double scale = std::max(1.0, std::abs(b[1]));
-  return std::max(std::abs(a[0] - b[0]), std::abs(a[1] - b[1])) / scale;
+  return std::max(std::max(std::abs(a[0] - b[0]), std::abs(a[1] - b[1])),
+                  std::abs(a[2] - b[2])) /
+         scale;
 }
 
 int main(int argc, char* argv[]) {

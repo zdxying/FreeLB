@@ -47,7 +47,9 @@ inline double scalarOf(double v) { return v; }
 inline double scalarOf(std::uint8_t v) { return static_cast<double>(v); }
 template <typename U, unsigned int D>
 inline double scalarOf(const Vector<U, D>& v) {
-  return static_cast<double>(v[0]);
+  double s = 0;
+  for (unsigned int d = 0; d < D; ++d) s += static_cast<double>(v[d]);
+  return s;
 }
 
 inline bool writeBlocks(const std::string& path, const BlockMap& blocks) {
