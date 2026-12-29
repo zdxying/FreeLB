@@ -68,7 +68,7 @@ branch on `Thread_Num`). Comments explain *why*; new modules get their own names
 
 `tests/<category>/<name>/` is built and run by `tests/run_tests.sh`; exit status
 is the verdict. Categories: `block`, `cuda`, `feature`, `io`, `regression`.
-The generated `feature/casegen*` goldens are skipped there and owned by
+The generated `casegen/*` goldens are skipped there and owned by
 `make test-casegen` (generator unit tests + `tools/casegen/check.sh`).
 
 | Change | Required |

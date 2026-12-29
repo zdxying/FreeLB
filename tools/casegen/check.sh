@@ -5,10 +5,10 @@
 # Steps:
 #   1. python3 -m unittest discover -s tools/casegen/tests (the summary must
 #      report at least one test)
-#   2. for each tests/feature/casegen*: make clean -> make -> run its TARGET
+#   2. for each tests/casegen/*: make clean -> make -> run its TARGET
 #
-# Discovery is automatic, so a new golden only needs its directory to match
-# tests/feature/casegen*.  Every golden must keep `--check --selftest` in its
+# Discovery is automatic, so a new golden only needs a directory under
+# tests/casegen/.  Every golden must keep `--check --selftest` in its
 # regen rule; otherwise the case is built without verifying the spec/output
 # pair, which is exactly what regenerating the Makefile can silently remove.
 #
@@ -109,13 +109,13 @@ if [ "$fail" -ne 0 ]; then
   exit 1
 fi
 
-mapfile -t CASE_DIRS < <(find tests/feature -mindepth 1 -maxdepth 1 -type d -name 'casegen*' \
+mapfile -t CASE_DIRS < <(find tests/casegen -mindepth 1 -maxdepth 1 -type d \
                          -printf '%p\n' | sort)
 
 echo "[2/2] golden cases"
 if [ "${#CASE_DIRS[@]}" -eq 0 ]; then
-  echo "FAIL  tests/feature/casegen* (no golden directories found)"
-  fail=$((fail+1)); FAILED+=("tests/feature/casegen*:empty")
+  echo "FAIL  tests/casegen/* (no golden directories found)"
+  fail=$((fail+1)); FAILED+=("tests/casegen/*:empty")
 fi
 
 for rel in "${CASE_DIRS[@]}"; do

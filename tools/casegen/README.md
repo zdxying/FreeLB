@@ -30,7 +30,7 @@ turns into the `.flbgeo` mask.
 python3 tools/casegen/casegen.py tools/casegen/cases/cavity2d.case -o examples/cavity2d_casegen
 
 # compare a golden directory with its spec, exit 2 on drift
-python3 tools/casegen/casegen.py tools/casegen/cases/cavity2d.case -o tests/feature/casegen --check --selftest
+python3 tools/casegen/casegen.py tools/casegen/cases/cavity2d.case -o tests/casegen/cavity2d --check --selftest
 
 # overwrite files whose content differs
 python3 tools/casegen/casegen.py ... -o DIR --force
@@ -327,12 +327,12 @@ make test-casegen                                    # unit tests + every golden
 make test-cpu                                        # the repository suite
 ```
 
-`make test-casegen` runs `tools/casegen/check.sh`: it discovers every `tests/feature/casegen*`
+`make test-casegen` runs `tools/casegen/check.sh`: it discovers every `tests/casegen/*`
 directory, requires a `--check --selftest` regen rule, builds and runs each golden, and asserts its
 checksum. CUDA directories are skipped when nvcc or a visible GPU is missing; MPI directories run
 under `mpirun -np 2` and are skipped when `mpic++` or `mpirun` is missing. A spec change not
 mirrored in the committed output fails the build; the pinned values are in the golden specs and
-`tests/feature/casegen*`.
+`tests/casegen/*`.
 
 ## Limits
 

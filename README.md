@@ -125,7 +125,7 @@ source.
 
 ```bash
 make -C tools/geometry_build
-tools/geometry_build/geometry_build.exe tests/feature/casegen_geo_box3d/geo_box3d.geo -o geo_box3d.flbgeo
+tools/geometry_build/geometry_build.exe tests/casegen/geo_box3d/geo_box3d.geo -o geo_box3d.flbgeo
 ```
 
 `FLBGEO` is a build product (`*.flbgeo` is in `.gitignore`): magic/version, scalar tag,

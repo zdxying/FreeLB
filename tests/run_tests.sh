@@ -13,7 +13,7 @@
 #   --no-cuda        skip targets that need nvcc / a GPU
 #   --no-mpi         skip targets that need mpic++ (block/refblock, smoke mpi build)
 #
-# The generated casegen goldens (feature/casegen*) are built and run by
+# The generated casegen goldens (casegen/*) are built and run by
 # tools/casegen/check.sh (`make test-casegen`), together with the generator
 # unit tests; this runner skips them to avoid a second build of the same cases.
 #
@@ -96,7 +96,7 @@ for i in "${!DIRS[@]}"; do
   fi
   if [ -z "${TARGETS[$i]}" ]; then
     KIND[$i]=bad
-  elif [[ "$d" == feature/casegen* ]]; then
+  elif [[ "$d" == casegen/* ]]; then
     KIND[$i]=skipcasegen
   elif [ "$is_cse" = 1 ] && [ ! -f ../tools/cse/csegen ]; then
     KIND[$i]=skipcsegen
