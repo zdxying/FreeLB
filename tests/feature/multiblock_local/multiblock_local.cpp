@@ -24,13 +24,19 @@
 // Checks per dimension:
 //   1. hidden and plain agree bit-for-bit on the same 2x2 block grid;
 //   2. interior is independent of block decomposition (wall layer excluded);
-//   3. field-manager Normal/All same-rank copies make recv cells equal sources.
+//   3. field-manager Normal/All same-rank copies make recv cells equal sources;
+//   4. the populations of the receive cells are consumed by the step: filling
+//      them with NaN reaches the block's owned cells (halo-poison probe).
 // Check 1 is the regression (hidden used to skip exchanges without MPI).
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <limits>
+#include <map>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include "freelb.h"
 #include "freelb.hh"
@@ -261,6 +267,131 @@ static void runFieldHalo(int Ni, int Nj, int Nk, int bx, int by, int bz,
   checkPairs(true, "all");
 }
 
+// Halo-consumption probe: the populations of the receive cells -- the ones a
+// neighbour supplies -- are inputs of the next step, not dead storage.  Filling
+// them with NaN must reach the block's owned cells, because only the block's
+// own collision and stream can carry it inward.  A receive cell that some
+// block also reads as a send source is left alone: poisoning it would corrupt
+// the neighbour instead of testing this block's own step.
+//
+// afterCollide poisons the post-collision values before the stream, which asks
+// whether a supplied cell's collision result is read before the next exchange
+// overwrites it; otherwise the exchange output is poisoned and the following
+// collision and stream consume it.
+template <typename LatSet>
+static void checkHaloPoison(int Ni, int Nj, int Nk, int bx, int by, int bz,
+                            const char* tag, bool afterCollide) {
+  using T = typename LatSet::FloatType;
+  static constexpr unsigned int D = LatSet::d;
+  Sim<LatSet> sim(Ni, Nj, Nk, bx, by, bz);
+
+  auto& lats = sim.lat->getBlockLats();
+  const std::size_t nb = lats.size();
+  std::map<int, std::size_t> local;
+  for (std::size_t i = 0; i < nb; ++i) local[lats[i].getBlock().getBlockId()] = i;
+
+  // SendRecvCells is a flat (neighbour cell, local cell) list: the even entry
+  // is the source cell in the block named by SendBlockId.
+  std::vector<std::vector<std::uint8_t>> sendSource(nb);
+  for (std::size_t i = 0; i < nb; ++i) sendSource[i].assign(lats[i].getN(), 0);
+  for (std::size_t i = 0; i < nb; ++i) {
+    for (const SharedComm& comm : lats[i].getBlock().getCommunicator().Comm.Comms) {
+      const auto it = local.find(comm.SendBlockId);
+      if (it == local.end()) continue;
+      auto& mark = sendSource[it->second];
+      const auto& cells = comm.SendRecvCells;
+      for (std::size_t e = 0; e + 1 < cells.size(); e += 2) mark[cells[e]] = 1;
+    }
+  }
+
+  std::vector<std::vector<std::size_t>> poisonCells(nb);
+  std::vector<std::uint8_t> seen;
+  std::vector<std::size_t> recv;
+  std::size_t poisoned = 0;
+  for (std::size_t i = 0; i < nb; ++i) {
+    seen.assign(lats[i].getN(), 0);
+    for (const SharedComm& comm : lats[i].getBlock().getCommunicator().Comm.Comms) {
+      comm.getRecvvector(recv);
+      for (std::size_t r : recv) {
+        if (seen[r]) continue;
+        seen[r] = 1;
+        if (!sendSource[i][r]) {
+          poisonCells[i].push_back(r);
+          ++poisoned;
+        }
+      }
+    }
+  }
+  CHECK(poisoned > 0);
+
+  auto collide = [&]() {
+    sim.lat->template ApplyCellDynamics<typename Sim<LatSet>::NSTask>(*sim.flag);
+  };
+  auto stream = [&]() { sim.lat->Stream(); };
+  auto exchange = [&]() { sim.lat->NormalFullCommunicate(); };
+  auto poison = [&]() {
+    const T nanv = std::numeric_limits<T>::quiet_NaN();
+    for (std::size_t b = 0; b < nb; ++b) {
+      auto& popf = lats[b].template getField<POP<T, LatSet::q>>();
+      for (unsigned int k = 0; k < LatSet::q; ++k) {
+        auto& arr = popf.getField(k);
+        for (std::size_t id : poisonCells[b]) arr.set(id, nanv);
+      }
+    }
+  };
+  auto countNaN = [&](std::size_t& owned, std::size_t& ghost) {
+    owned = 0;
+    ghost = 0;
+    for (auto& bl : lats) {
+      auto& popf = bl.template getField<POP<T, LatSet::q>>();
+      const std::size_t nx = bl.getNx();
+      const std::size_t ny = bl.getNy();
+      const std::size_t nz = D == 3 ? bl.getNz() : 1;
+      const std::size_t ol = bl.getOverlap();
+      for (unsigned int k = 0; k < LatSet::q; ++k) {
+        const auto& arr = popf.getField(k);
+        for (std::size_t id = 0; id < bl.getN(); ++id) {
+          if (arr[id] == arr[id]) continue;
+          const std::size_t x = id % nx;
+          const std::size_t y = (id / nx) % ny;
+          const std::size_t z = id / (nx * ny);
+          const bool isGhost = x < ol || y < ol || (D == 3 && z < ol) ||
+                               x + ol >= nx || y + ol >= ny ||
+                               (D == 3 && z + ol >= nz);
+          (isGhost ? ghost : owned) += 1;
+        }
+      }
+    }
+  };
+
+  // Warm-up step so the clean state is not the trivial equilibrium, then check
+  // the poison is what introduces the NaN.
+  collide();
+  stream();
+  exchange();
+  std::size_t nanOwned = 0, nanGhost = 0;
+  countNaN(nanOwned, nanGhost);
+  CHECK_EQ(nanOwned, std::size_t(0));
+  CHECK_EQ(nanGhost, std::size_t(0));
+
+  if (afterCollide) {
+    collide();
+    poison();
+    stream();
+    exchange();
+  } else {
+    poison();
+    collide();
+    stream();
+    exchange();
+  }
+  countNaN(nanOwned, nanGhost);
+  std::printf("[multiblock_local] %s halo poison %s: poisoned=%zu nan_owned=%zu nan_ghost=%zu\n",
+              tag, afterCollide ? "after-collide" : "after-exchange", poisoned, nanOwned,
+              nanGhost);
+  CHECK(nanOwned > 0);
+}
+
 template <typename LatSet>
 static Checksum run(int Ni, int Nj, int Nk, int bx, int by, int bz, bool hidden,
                     bool all, int overlap = 1) {
@@ -304,6 +435,8 @@ int main() {
   expectSame(one2, hid2, 1e-10, "2d one block vs 2x2 Full");
 
   runFieldHalo<Lat2>(32, 32, 1, 2, 2, 1, "2d");
+  checkHaloPoison<Lat2>(32, 32, 1, 2, 2, 1, "2d", false);
+  checkHaloPoison<Lat2>(32, 32, 1, 2, 2, 1, "2d", true);
 
   const Checksum hid2a = run<Lat2>(32, 32, 1, 2, 2, 1, true, true);
   const Checksum pla2a = run<Lat2>(32, 32, 1, 2, 2, 1, false, true);
@@ -317,6 +450,8 @@ int main() {
   // 3D, 16^3, 2 x 2 x 2 blocks.
   const Checksum one3 = run<Lat3>(16, 16, 16, 1, 1, 1, true, false);
   runFieldHalo<Lat3>(16, 16, 16, 2, 2, 2, "3d");
+  checkHaloPoison<Lat3>(16, 16, 16, 2, 2, 2, "3d", false);
+  checkHaloPoison<Lat3>(16, 16, 16, 2, 2, 2, "3d", true);
 
   const Checksum hid3 = run<Lat3>(16, 16, 16, 2, 2, 2, true, false);
   const Checksum pla3 = run<Lat3>(16, 16, 16, 2, 2, 2, false, false);

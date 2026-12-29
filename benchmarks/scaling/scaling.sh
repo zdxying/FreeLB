@@ -135,7 +135,7 @@ run_once() {  # np -> "best owned comm coll csvtail" on success
   local np=$1 out rc best owned cf cl sd rcv wt sh st comm coll csvtail err
   err=$(mktemp)
   out=$("$MPIRUN" $(launcher_args "$np") -np "$np" "$EXE" "$N" "$B" "$STEPS" "$DECOMP" \
-    "$THREADS" "$ENGINE" none "$GEOM" "$PLAN_THREADS" "$CUT_WEIGHT" "$OVERLAP_WEIGHT" \
+    "$THREADS" "$ENGINE" "$GEOM" "$PLAN_THREADS" "$CUT_WEIGHT" "$OVERLAP_WEIGHT" \
     2>"$err")
   rc=$?
   best=$(printf '%s\n' "$out" | sed -n 's/^\[metric\] .*best_s=\([0-9.]*\).*/\1/p' | head -1)
