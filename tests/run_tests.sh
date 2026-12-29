@@ -13,6 +13,10 @@
 #   --no-cuda        skip targets that need nvcc / a GPU
 #   --no-mpi         skip targets that need mpic++ (block/refblock, smoke mpi build)
 #
+# The generated casegen goldens (feature/casegen*) are built and run by
+# tools/casegen/check.sh (`make test-casegen`), together with the generator
+# unit tests; this runner skips them to avoid a second build of the same cases.
+#
 # A target that must run as a real MPI job sets `MPI_RANKS = N` in its
 # Makefile; run_tests.sh then launches it with `mpirun -np N`.
 #
@@ -92,6 +96,8 @@ for i in "${!DIRS[@]}"; do
   fi
   if [ -z "${TARGETS[$i]}" ]; then
     KIND[$i]=bad
+  elif [[ "$d" == feature/casegen* ]]; then
+    KIND[$i]=skipcasegen
   elif [ "$is_cse" = 1 ] && [ ! -f ../tools/cse/csegen ]; then
     KIND[$i]=skipcsegen
   elif [ "$is_cuda" = 1 ] && { [ "$NO_CUDA" = 1 ] || ! have nvcc; }; then
@@ -133,6 +139,7 @@ build_one() {
     skipcuda)   echo "SKIP  $d (cuda)"; echo SKIP >"$st"; return ;;
     skipmpi)    echo "SKIP  $d (mpi)";  echo SKIP >"$st"; return ;;
     skipcsegen) echo "SKIP  $d (csegen)"; echo SKIP >"$st"; return ;;
+    skipcasegen) echo "SKIP  $d (casegen: make test-casegen)"; echo SKIP >"$st"; return ;;
     bad)        echo "FAIL  $d (no TARGET in Makefile)"; echo "FAIL:no-target" >"$st"; return ;;
   esac
   echo "=== $d"

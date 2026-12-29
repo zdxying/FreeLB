@@ -55,9 +55,10 @@ jobs:
           make -C examples/cavity3d XCORE_LIB=/nonexistent
 
   cpu-tests:
-    # The CPU suite: block/feature/io/regression plus the casegen goldens.
-    # `make test-cpu` passes --no-cuda, and tests/run_tests.sh skips MPI
-    # targets when mpic++ is unavailable (the runner does not install MPI).
+    # The CPU suite: block/feature/io/regression (the casegen goldens are
+    # owned by the casegen job).  `make test-cpu` passes --no-cuda, and
+    # tests/run_tests.sh skips MPI targets when mpic++ is unavailable (the
+    # runner does not install MPI).
     # The tests build with -O2 and without -D_UNROLLFOR, so neither the cse
     # submodule nor a prebuilt xcore library is required.
     runs-on: ubuntu-latest
