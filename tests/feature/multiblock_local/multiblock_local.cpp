@@ -40,16 +40,14 @@
 
 #include "freelb.h"
 #include "freelb.hh"
+#include "../../test_sim.h"
 #include "../../test_util.h"
+
+using namespace flbtest;
 
 using T = FLOAT;
 using Lat2 = D2Q9<T>;
 using Lat3 = D3Q19<T>;
-
-static constexpr std::uint8_t VoidFlag = std::uint8_t(1);
-static constexpr std::uint8_t AABBFlag = std::uint8_t(2);
-static constexpr std::uint8_t BouncebackFlag = std::uint8_t(4);
-static constexpr std::uint8_t BBMovingWallFlag = std::uint8_t(8);
 
 static constexpr int kSteps = 30;
 
@@ -85,24 +83,21 @@ struct Sim {
   std::unique_ptr<BlockLatticeManager<T, LatSet, FIELDS>> lat;
 
   Sim(int Ni, int Nj, int Nk, int bx, int by, int bz, int overlap = 1)
-      : conv(LatSet::cs2) {
+      : conv(makeCavityConverter<LatSet>(Ni)) {
     N[0] = Ni;
     N[1] = Nj;
     N[2] = Nk;
-    conv.ConvertFromRT(T(1), T(0.56), T(0.001), T(Ni), T(0.1), T(0.02));
     if constexpr (D == 2) {
-      AABB<T, 2> cavity(Vector<T, 2>{}, Vector<T, 2>{T(Ni), T(Nj)});
-      AABB<T, 2> toplid(Vector<T, 2>{T(1), T(Nj - 1)},
-                        Vector<T, 2>{T(Ni - 1), T(Nj)});
+      const AABB<T, 2> cavity = boxDomain<T, 2>(Ni, Nj);
+      const AABB<T, 2> toplid = movingLid(cavity, 1);
       Helper helper(Ni, Nj, cavity, T(1), 20, 2, overlap);
       helper.CreateBlocks(bx, by);
       helper.LoadBalancing(1);
       geo = std::make_unique<GeoType>(helper);
       init(cavity, toplid);
     } else {
-      AABB<T, 3> cavity(Vector<T, 3>{}, Vector<T, 3>{T(Ni), T(Nj), T(Nk)});
-      AABB<T, 3> toplid(Vector<T, 3>{T(1), T(Nj - 1), T(1)},
-                        Vector<T, 3>{T(Ni - 1), T(Nj), T(Nk - 1)});
+      const AABB<T, 3> cavity = boxDomain<T, 3>(Ni, Nj, Nk);
+      const AABB<T, 3> toplid = movingLid(cavity, 1);
       Helper helper(Ni, Nj, Nk, cavity, T(1), 20, overlap);
       helper.CreateBlocks(bx, by, bz);
       helper.LoadBalancing(1);
@@ -113,21 +108,12 @@ struct Sim {
 
   void init(const AABB<T, D>& cavity, const AABB<T, D>& toplid) {
     flag = std::make_unique<BlockFieldManager<FLAG, T, D>>(*geo, VoidFlag);
-    flag->forEach(cavity, [](FLAG& f, std::size_t id) { f.SetField(id, AABBFlag); });
-    flag->template SetupBoundary<LatSet>(cavity, BouncebackFlag);
-    flag->forEach(toplid, [](FLAG& f, std::size_t id) {
-      if (util::isFlag(f.get(id), BouncebackFlag)) f.SetField(id, BBMovingWallFlag);
-    });
+    initCavityFlags<LatSet>(*flag, cavity, toplid);
 
     ValuePack<T, Vector<T, D>, T> iv(T(1), Vector<T, D>{}, T{});
     iv = ValuePack<T, Vector<T, D>, T>(conv.getLatRhoInit(), Vector<T, D>{}, T{});
     lat = std::make_unique<BlockLatticeManager<T, LatSet, FIELDS>>(*geo, iv, conv);
-
-    Vector<T, D> Uw{};
-    Uw[0] = T(0.1);
-    lat->template getField<VELOCITY<T, D>>().forEach(
-      toplid, *flag, BBMovingWallFlag,
-      [&](auto& f, std::size_t id) { f.SetField(id, Uw); });
+    setLidVelocity<LatSet>(*lat, *flag, toplid, conv);
   }
 
   template <flbcomm::CommMode Mode>
