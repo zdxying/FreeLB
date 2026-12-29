@@ -306,49 +306,53 @@ only structure that would convert the same traffic into 1/k, with that same ~14%
 
 ## 4. The OpenMP axis on one node
 
-Measured on the hidden engine at 128^3, 8 blocks, builds without `_HIDDEN_PROFILE`:
+Measured on the hidden engine at 128^3, 8 blocks, builds without `_HIDDEN_PROFILE`, `--bind-to none`:
 
 | configuration | total threads | MLUPS | vs np=8 x T=1 |
 | --- | --- | --- | --- |
-| np=8, T=1 | 8 | 37.00 | 100% |
-| np=8, T=2 | 16 (oversubscribed) | 36.87 | 99.6% |
-| np=4, T=2 | 8 | 36.97 | 99.9% |
-| np=2, T=4 | 8 | 36.33 | 98.2% |
-| np=1, T=8 | 8 | 31.86 | 86.1% |
+| np=8, T=1 | 8 | 36.72 | 100% |
+| np=8, T=2 | 16 (oversubscribed) | 37.14 | 101.1% |
+| np=4, T=2 | 8 | 36.90 | 100.5% |
+| np=2, T=4 | 8 | 37.30 | 101.6% |
+| np=1, T=8 | 8 | 39.23 | 106.8% |
 
-One rank, threads over blocks: 19.34 / 32.31 / 31.82 / 31.86 MLUPS at T=1/2/4/8 (CSE, 2026-12-29, 20 s cooling). **Adding OpenMP threads inside MPI ranks buys nothing on
-this host**: oversubscribing np=8 adds no throughput, OpenMP at 8 threads is 14% below np=8 MPI,
-trading ranks for threads is worse, and the send wait is a blocking MPI call under
-`MPI_THREAD_FUNNELED`, so no `#pragma` can recover it. More blocks per rank is the lever.
+One rank, threads over blocks: 19.22 / 32.35 / 35.89 / 39.10 MLUPS at T=1/2/4/8 (CSE, 2026-12-29, 20 s cooling). **Adding OpenMP threads inside MPI ranks buys little on
+this host**: 8 total threads lands within 7% split as 8x1, 4x2, 2x4 or 1x8, pure OpenMP on top
+(39.2 vs 36.7 MLUPS), and oversubscribing np=8 adds nothing. The send wait is a blocking MPI call
+under `MPI_THREAD_FUNNELED`, so no `#pragma` can recover it. More blocks per rank is the lever.
 
 ### 4.1 Pure builds, 100^3, 8 blocks, 2026-12-29 (CSE)
 
-100^3, 2x2x2 blocks of 50^3, owned cells 1,000,000, double, pure builds, 3 runs 20 s apart.
+100^3, 2x2x2 blocks of 50^3, owned cells 1,000,000, double, pure builds, 3 runs 20 s apart; OpenMP rows launched directly.
 
 | schedule | build | ranks x threads | steps | MLUPS (3 runs) | median |
 | --- | --- | --- | ---: | --- | ---: |
 | full | MPI | 8 x 1 | 275 | 39.43, 39.29, 39.24 | 39.29 |
-| full | OpenMP | 1 x 8 | 307 | 33.93, 34.13, 33.86 | 33.93 |
+| full | OpenMP | 1 x 8 | 307 | 43.51, 43.40, 43.53 | 43.51 |
 | hidden | MPI | 8 x 1 | 227 | 33.64, 33.88, 33.54 | 33.64 |
-| hidden | OpenMP | 1 x 8 | 316 | 29.91, 29.97, 29.84 | 29.91 |
+| hidden | OpenMP | 1 x 8 | 316 | 35.96, 36.25, 36.22 | 36.22 |
 
 ### 4.2 Float vs double, pure builds, 100^3, 8 blocks, 2026-12-29 (CSE)
 
-Second session, same setup as §4.1; double re-measured alongside float; 3 runs 20 s apart.
+Second session, same setup as §4.1; double is the §4.1 set, float after a float rebuild; 3 runs 20 s apart.
 
 | schedule | build | MLUPS double | MLUPS float | float/double |
 | --- | --- | ---: | ---: | ---: |
 | full | MPI | 39.29 | 68.39 | 174% |
-| full | OpenMP | 33.93 | 35.11 | 103% |
+| full | OpenMP | 43.51 | 71.68 | 165% |
 | hidden | MPI | 33.64 | 51.95 | 154% |
-| hidden | OpenMP | 29.91 | 32.82 | 110% |
+| hidden | OpenMP | 36.22 | 56.86 | 157% |
 
-## 5. A measurement trap
+## 5. Measurement traps
 
 `ApplyCellDynamicsWithHiddenComm` guards its interior collision with
 `#if defined(_OPENMP) && !defined(_HIDDEN_PROFILE) && !defined(SingleBlock_OMP)`, so the build that
 produces the phase split in §1 runs that collision serially. An OpenMP A/B against a profiled build
 is invalid — the first attempt showed 1.01x with 8 threads.
+
+`mpirun` pins np=1/2 ranks to one core's SMT pair (`Cpus_allowed_list: 0-1`), capping OpenMP under
+`mpirun -np 1` at two hardware threads (33.9 vs 43.5 MLUPS double, 35.1 vs 71.7 float); launch
+OpenMP directly or pass `--bind-to none`.
 
 ## 6. What these numbers do not show
 
