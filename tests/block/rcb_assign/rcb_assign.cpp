@@ -41,14 +41,13 @@
 #include "freelb.h"
 #include "freelb.hh"
 #include "../../test_util.h"
+#include "../../test_sim.h"
+
+using namespace flbtest;
 
 using T = FLOAT;
 using LatSet = D2Q9<T>;
 
-static constexpr std::uint8_t VoidFlag = std::uint8_t(1);
-static constexpr std::uint8_t AABBFlag = std::uint8_t(2);
-static constexpr std::uint8_t BouncebackFlag = std::uint8_t(4);
-static constexpr std::uint8_t BBMovingWallFlag = std::uint8_t(8);
 
 static constexpr int Ni = 60;
 static constexpr int Nj = 60;
@@ -75,31 +74,22 @@ struct Sim {
   BlockLatticeManager<T, LatSet, FIELDS>* Lattice;
 
   Sim(bool rcb)
-      : cavity(Vector<T, 2>{}, Vector<T, 2>{T(Ni), T(Nj)}),
-        toplid(T(1), T(Nj - 1), T(Ni - 1), T(Nj)),
+      : cavity(boxDomain<T, 2>(Ni, Nj)),
+        toplid(movingLid(boxDomain<T, 2>(Ni, Nj), 1)),
         GeoHelper(Ni, Nj, cavity, T(1), 20),
         Geo(nullptr),
         FlagFM(nullptr),
-        Conv(LatSet::cs2),
+        Conv(makeCavityConverter<LatSet>(Ni)),
         Lattice(nullptr) {
     GeoHelper.CreateBlocks(Bx, By);
     GeoHelper.LoadBalancing(mpi().getSize(), rcb);
     Geo = new BlockGeometry2D<T>(GeoHelper);
-    Conv.ConvertFromRT(T(1), T(0.56), T(0.001), T(Ni), T(0.1), T(0.02));
     FlagFM = new BlockFieldManager<FLAG, T, LatSet::d>(*Geo, VoidFlag);
-    FlagFM->forEach(cavity,
-                    [&](FLAG& field, std::size_t id) { field.SetField(id, AABBFlag); });
-    FlagFM->template SetupBoundary<LatSet>(cavity, BouncebackFlag);
-    FlagFM->forEach(toplid, [&](FLAG& field, std::size_t id) {
-      if (util::isFlag(field.get(id), BouncebackFlag)) field.SetField(id, BBMovingWallFlag);
-    });
+    initCavityFlags<LatSet>(*FlagFM, cavity, toplid);
     ValuePack<T, Vector<T, LatSet::d>, T> initValues(Conv.getLatRhoInit(),
                                                     Vector<T, LatSet::d>{}, T{});
     Lattice = new BlockLatticeManager<T, LatSet, FIELDS>(*Geo, initValues, Conv);
-    Vector<T, LatSet::d> LatU_Wall = Conv.getLatticeU(Vector<T, 2>{T(0.1), T(0)});
-    Lattice->getField<VELOCITY<T, LatSet::d>>().forEach(
-      toplid, *FlagFM, BBMovingWallFlag,
-      [&](auto& field, std::size_t id) { field.SetField(id, LatU_Wall); });
+    setLidVelocity<LatSet>(*Lattice, *FlagFM, toplid, Conv);
     for (int s = 0; s < Steps; ++s) {
       Lattice->Stream();
       Lattice->template ApplyCellDynamics<NSTask>(*FlagFM);

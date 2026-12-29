@@ -20,15 +20,14 @@
 #include "freelb.h"
 #include "freelb.hh"
 #include "../../test_util.h"
+#include "../../test_sim.h"
 #include "utils/field_checksum.h"
+
+using namespace flbtest;
 
 using T = float;
 using LatSet = D2Q9<T>;
 
-static constexpr std::uint8_t VoidFlag = std::uint8_t(1);
-static constexpr std::uint8_t AABBFlag = std::uint8_t(2);
-static constexpr std::uint8_t BouncebackFlag = std::uint8_t(4);
-static constexpr std::uint8_t BBMovingWallFlag = std::uint8_t(8);
 
 struct Sim {
   AABB<T, 2> cavity;
@@ -60,27 +59,18 @@ struct Sim {
   BlockLatticeManager<T, LatSet, FIELDS>* Lattice;
 
   Sim(int Ni, int Nj)
-      : cavity(Vector<T, 2>{}, Vector<T, 2>{T(Ni), T(Nj)}),
-        toplid(T(1), T((Nj - 1)), T(Ni - 1), T(Nj)),
+      : cavity(boxDomain<T, 2>(Ni, Nj)),
+        toplid(movingLid(boxDomain<T, 2>(Ni, Nj), 1)),
         Geo(Ni, Nj, 1, cavity, T(1)),
         FlagFM(Geo, VoidFlag),
-        Conv(LatSet::cs2),
+        Conv(makeCavityConverter<LatSet>(Ni)),
         Lattice(nullptr) {
-    Conv.ConvertFromRT(T(1), T(0.56), T(0.001), T(Ni), T(0.1), T(0.02));
-    FlagFM.forEach(cavity, [&](FLAG& field, std::size_t id) { field.SetField(id, AABBFlag); });
-    FlagFM.template SetupBoundary<LatSet>(cavity, BouncebackFlag);
-    FlagFM.forEach(toplid, [&](FLAG& field, std::size_t id) {
-      if (util::isFlag(field.get(id), BouncebackFlag))
-        field.SetField(id, BBMovingWallFlag);
-    });
+    initCavityFlags<LatSet>(FlagFM, cavity, toplid);
     ValuePack<T, Vector<T, LatSet::d>, T> initValues(T(1), Vector<T, LatSet::d>{}, T{});
     initValues =
       ValuePack<T, Vector<T, LatSet::d>, T>(Conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
     Lattice = new BlockLatticeManager<T, LatSet, FIELDS>(Geo, initValues, Conv);
-    Vector<T, LatSet::d> LatU_Wall = Conv.getLatticeU(Vector<T, 2>{T(0.1), T(0)});
-    Lattice->getField<VELOCITY<T, LatSet::d>>().forEach(
-      toplid, FlagFM, BBMovingWallFlag,
-      [&](auto& field, std::size_t id) { field.SetField(id, LatU_Wall); });
+    setLidVelocity<LatSet>(*Lattice, FlagFM, toplid, Conv);
     // do not forget to copy to device
     FlagFM.copyToDevice();
     Lattice->getField<POP<T, LatSet::q>>().copyToDevice();

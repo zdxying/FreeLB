@@ -32,15 +32,14 @@
 #include "freelb.h"
 #include "freelb.hh"
 #include "../../test_util.h"
+#include "../../test_sim.h"
 #include "utils/field_checksum.h"
+
+using namespace flbtest;
 
 using T = float;
 using LatSet = D2Q9<T>;
 
-static constexpr std::uint8_t VoidFlag = 1;
-static constexpr std::uint8_t AABBFlag = 2;
-static constexpr std::uint8_t BouncebackFlag = 4;
-static constexpr std::uint8_t BBMovingWallFlag = 8;
 static constexpr int kNi = 64;
 static constexpr int kNj = 64;
 static constexpr int kSteps = 40;
@@ -76,37 +75,25 @@ struct Sim {
   BlockLatticeManager<T, LatSet, FIELDS>* Lattice;
 
   Sim()
-      : cavity(Vector<T, 2>{}, Vector<T, 2>{T(kNi), T(kNj)}),
-        toplid(T(1), T(kNj - 1), T(kNi - 1), T(kNj)),
+      : cavity(boxDomain<T, 2>(kNi, kNj)),
+        toplid(movingLid(boxDomain<T, 2>(kNi, kNj), 1)),
         GeoHelper(kNi, kNj, cavity, T(1), 20),
         Geo(nullptr),
         FlagFM(nullptr),
-        Conv(LatSet::cs2),
+        Conv(makeCavityConverter<LatSet>(kNi)),
         Lattice(nullptr) {
     GeoHelper.CreateBlocks(2, 2);
     GeoHelper.LoadBalancing(1);
     Geo = new BlockGeometry2D<T>(GeoHelper);
-
-    Conv.ConvertFromRT(T(1), T(0.56), T(0.001), T(kNi), T(0.1), T(0.02));
     FlagFM = new BlockFieldManager<FLAG, T, LatSet::d>(*Geo, VoidFlag);
-    FlagFM->forEach(cavity,
-                    [&](FLAG& field, std::size_t id) { field.SetField(id, AABBFlag); });
-    FlagFM->template SetupBoundary<LatSet>(cavity, BouncebackFlag);
-    FlagFM->forEach(toplid, [&](FLAG& field, std::size_t id) {
-      if (util::isFlag(field.get(id), BouncebackFlag))
-        field.SetField(id, BBMovingWallFlag);
-    });
+    initCavityFlags<LatSet>(*FlagFM, cavity, toplid);
 
     ValuePack<T, Vector<T, LatSet::d>, T> initValues(
       T(1), Vector<T, LatSet::d>{}, T{});
     initValues = ValuePack<T, Vector<T, LatSet::d>, T>(
       Conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
     Lattice = new BlockLatticeManager<T, LatSet, FIELDS>(*Geo, initValues, Conv);
-    const Vector<T, LatSet::d> LatU_Wall =
-      Conv.getLatticeU(Vector<T, 2>{T(0.1), T(0)});
-    Lattice->getField<VELOCITY<T, LatSet::d>>().forEach(
-      toplid, *FlagFM, BBMovingWallFlag,
-      [&](auto& field, std::size_t id) { field.SetField(id, LatU_Wall); });
+    setLidVelocity<LatSet>(*Lattice, *FlagFM, toplid, Conv);
     upload();
   }
 
