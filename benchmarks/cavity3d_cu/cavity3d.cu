@@ -133,6 +133,7 @@ void readParam() {
 // away the ability to select the strategy.
 static bool g_UseRegCell = true;
 static bool g_UseLazyCell = false;
+static bool g_DumpProfile = false;
 
 static void parseArgs(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) {
@@ -144,10 +145,12 @@ static void parseArgs(int argc, char** argv) {
       g_UseLazyCell = false;
     } else if (std::strcmp(argv[i], "--lazy") == 0) {
       g_UseLazyCell = true;
+    } else if (std::strcmp(argv[i], "--dump-profile") == 0) {
+      g_DumpProfile = true;
     } else {
       // the block size is no longer a knob: it is derived from the cell's POP
       // storage strategy, because the register footprint differs per policy
-      std::cerr << "usage: cavity3d [--reg|--lazy|--base]\n";
+      std::cerr << "usage: cavity3d [--reg|--lazy|--base] [--dump-profile]\n";
       std::exit(2);
     }
   }
@@ -342,14 +345,14 @@ int main(int argc, char** argv) {
   Printer::Endl();
 
   // macroscopic fields: compute rho/u from pops on device, pull velocity
-  // back, and dump the full u vector for CPU/GPU profile comparison
-  for (int b = 0; b < Geo.getBlockNum(); ++b) {
-    NSLattice.getBlockLat(b).template CuDevApplyCellDynamics<TaskSelectorRhoU, CELL>(
-      FlagFM.getBlockField(b).getField(0));
-  }
-  cudaDeviceSynchronize();
-  NSLattice.getBlockLat(0).getField<VELOCITY<T, LatSet::d>>().copyToHost();
-  {
+  // back, and dump the full u vector for CPU/GPU profile comparison (opt-in)
+  if (g_DumpProfile) {
+    for (int b = 0; b < Geo.getBlockNum(); ++b) {
+      NSLattice.getBlockLat(b).template CuDevApplyCellDynamics<TaskSelectorRhoU, CELL>(
+        FlagFM.getBlockField(b).getField(0));
+    }
+    cudaDeviceSynchronize();
+    NSLattice.getBlockLat(0).getField<VELOCITY<T, LatSet::d>>().copyToHost();
     auto& uarr =
         NSLattice.getBlockLat(0).getField<VELOCITY<T, LatSet::d>>().getField(0);
     const std::size_t n = NSLattice.getBlockLat(0).getN();

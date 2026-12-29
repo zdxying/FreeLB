@@ -54,7 +54,7 @@ export N B STEPS REPS
 export BASE_RANKS=$PPN
 export SLOTS=$NTASKS
 export OMP_NUM_THREADS=1
-export ENGINE=full DECOMP=rcb THREADS=1 SCHEDULE=full
+export ENGINE=full DECOMP=rcb THREADS=1
 
 # Not ${UCX_NET_DEVICES:-...}: a login shell on this cluster exports the
 # four-device list, sbatch propagates it, and that list is what makes UCX time

@@ -4,7 +4,7 @@
 #   make sweep    run the default sweep off the full-loop benchmark
 #   make clean    remove the engines (results/ is kept)
 
-.PHONY: all sweep clean 3d triad engine
+.PHONY: all sweep clean 3d triad
 
 all: 3d triad
 
@@ -16,9 +16,6 @@ triad: triad.exe
 
 triad.exe: triad.c
 	$(CC) -O3 -march=native triad.c -o $@
-
-engine:
-	$(MAKE) -C ../hidden_comm
 
 sweep: all
 	./scaling.sh 3d

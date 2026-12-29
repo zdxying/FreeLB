@@ -3,7 +3,7 @@
 //   ./scaling_bench3d.exe [N] [blocksPerSide] [steps] [blocks|rcb|planner|adaptive]
 //                         [threads] [full|hidden] [poison|poisonpost]
 //                         [uniform|corner|slab|shell] [planBlocks] [cutW] [overlapW]
-//   ./scaling_bench3d.exe --describe          print sizeof(FLOAT) and the compiler, no MPI
+//   ./scaling_bench3d.exe --describe          print scalar size, compiler, profile/MPI flags
 //   mpirun -np 8 ./scaling_bench3d.exe 128 4 50 blocks 1 full
 //   mpirun -np 4 ./scaling_bench3d.exe 128 4 50 planner 1 full none slab
 //
@@ -27,12 +27,12 @@
 // it is correct, but its Partial variant refreshes a subset of populations and
 // no proper subset is closed under collision.
 //
-// The reported MLUPS uses owned cells (Base CellNum), not the allocated block
-// storage, so block sizes are comparable; the halo share is printed separately.
-// Thread_Num is a runtime value (the block-level #pragma reads it) and the build
-// carries -fopenmp, so the thread axis is real.  There is deliberately no
-// _HIDDEN_PROFILE: the phase timing is always on and does not change the code
-// under test.
+// The reported MLUPS and the [metric] line use global non-void owned cells
+// (Owned CellNum), not the allocated block storage, so block sizes are
+// comparable.  Thread_Num is a runtime value (the block-level #pragma reads it)
+// and the build carries -fopenmp, so the thread axis is real.  A PROFILE=1 build
+// adds _HIDDEN_PROFILE for the hidden step's phase split; that macro serializes
+// the interior collision under OpenMP, so use it for phase attribution only.
 //
 // "poison" (7th argument, full schedule only) is the halo-waste probe: after
 // every exchange except the last one, the populations of the receive cells --
@@ -60,6 +60,17 @@ using T = FLOAT;
 using LatSet = D3Q19<T>;
 
 int Thread_Num = 1;
+
+#ifdef _HIDDEN_PROFILE
+static constexpr int kProfileBuild = 1;
+#else
+static constexpr int kProfileBuild = 0;
+#endif
+#ifdef MPI_ENABLED
+static constexpr int kMpiBuild = 1;
+#else
+static constexpr int kMpiBuild = 0;
+#endif
 
 static constexpr std::uint8_t VoidFlag = std::uint8_t(1);
 static constexpr std::uint8_t AABBFlag = std::uint8_t(2);
@@ -336,7 +347,8 @@ int main(int argc, char** argv) {
   // needs `make clean`, and a stale binary would otherwise write rows that
   // look identical to the previous precision.
   if (argc > 1 && std::strcmp(argv[1], "--describe") == 0) {
-    std::printf("[build] scalar=%zu cc=%s\n", sizeof(T), __VERSION__);
+    std::printf("[build] scalar=%zu cc=%s profile=%d mpi=%d\n", sizeof(T),
+                __VERSION__, kProfileBuild, kMpiBuild);
     return 0;
   }
   mpi().init(&argc, &argv);
@@ -357,6 +369,12 @@ int main(int argc, char** argv) {
     }
   }
   Thread_Num = argc > 5 ? std::atoi(argv[5]) : 1;
+#if defined(_HIDDEN_PROFILE) && defined(_OPENMP)
+  if (Thread_Num > 1) {
+    std::fprintf(stderr, "[warn] _HIDDEN_PROFILE serializes interior collision; "
+                         "use a PROFILE=0 build for OpenMP throughput\n");
+  }
+#endif
   const bool hidden = argc > 6 && std::strcmp(argv[6], "hidden") == 0;
   const bool poisonPost = argc > 7 && std::strcmp(argv[7], "poisonpost") == 0;
   const bool poison = (argc > 7 && std::strcmp(argv[7], "poison") == 0) || poisonPost;
@@ -383,11 +401,13 @@ int main(int argc, char** argv) {
   std::size_t entries = 0, commCells = 0, blocks = 0;
   for (auto& bl : sim.Lattice->getBlockLats()) {
     ++blocks;
+#ifdef MPI_ENABLED
     for (auto& comm : bl.getBlock().getCommunicator().DirSends) {
       ++entries;
       commCells += comm.Cells.size();
       perRank[comm.TargetRank] += comm.Cells.size();
     }
+#endif
   }
   const char* decompName = decomp == Decomp::Rcb       ? "rcb"
                            : decomp == Decomp::Planner ? "planner"
@@ -410,7 +430,7 @@ int main(int argc, char** argv) {
                 pm.Blocks, pm.MaxBlocksPerRank, pm.TotalActive, pm.MaxActiveRatio,
                 pm.OverlapRatio, pm.MaxAllocatedRatio, pm.MaxBaseRatio,
                 pm.CrossRankCutRatio, pm.Cost);
-    std::printf("  Base CellNum: %zu\n", sim.owned);
+    std::printf("  Owned CellNum: %zu\n", sim.owned);
   }
 
   // The receive-cell counts are read-only diagnostics; the per-block listing and
@@ -466,12 +486,30 @@ int main(int argc, char** argv) {
 
   if (mpi().getRank() == 0) {
     const double mlups = double(sim.owned) * steps / best / 1e6;
+    std::printf("[metric] owned_global=%zu best_s=%.6f mlups_owned=%.4f\n", sim.owned,
+                best, mlups);
     std::printf("[result] best=%.4f s  MLUPS=%.2f\n", best, mlups);
     if (!hidden) {
       const double tot = collide + stream + comm;
       auto pct = [tot](double v) { return tot > 0 ? 100.0 * v / tot : 0.0; };
       std::printf("[profile] collide=%5.1f%%  stream=%5.1f%%  comm=%5.1f%%\n", pct(collide),
                   pct(stream), pct(comm));
+    } else {
+#ifdef _HIDDEN_PROFILE
+      const HiddenCommProfile& p = g_hiddenCommProfile;
+      const double ptot = p.collideFirst + p.send + p.recv + p.collideLast +
+                          p.waitall + p.shared + p.set;
+      auto ppct = [ptot](double v) { return ptot > 0 ? 100.0 * v / ptot : 0.0; };
+      std::printf("[profile] steps=%ld  requests/step=%.1f\n", p.calls,
+                  p.calls ? double(p.sendRequests) / p.calls : 0.0);
+      std::printf("[profile] collideFirst=%5.1f%%  send=%5.1f%%  recv=%5.1f%%  collideLast=%5.1f%%\n",
+                  ppct(p.collideFirst), ppct(p.send), ppct(p.recv), ppct(p.collideLast));
+      std::printf("[profile] waitall=%5.1f%%  shared=%5.1f%%  set=%5.1f%%\n",
+                  ppct(p.waitall), ppct(p.shared), ppct(p.set));
+      std::printf("[profile] absolute: collideFirst=%.3f send=%.3f recv=%.3f collideLast=%.3f "
+                  "waitall=%.3f shared=%.3f set=%.3f\n",
+                  p.collideFirst, p.send, p.recv, p.collideLast, p.waitall, p.shared, p.set);
+#endif
     }
     const auto cs = flbdiag::PopChecksumHost(
       sim.Lattice->getBlockLat(0).getField<POP<T, LatSet::q>>(), sim.Lattice->getBlockLat(0).getN(),

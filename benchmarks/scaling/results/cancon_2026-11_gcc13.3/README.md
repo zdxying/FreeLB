@@ -17,8 +17,10 @@ directory stays as the GCC 9.3.0 baseline; the two are not comparable point for 
   the binary itself (`--describe`); `scalar=8` is double, `4` is float, `-` is the hidden
   benchmark, which has no `--describe`.
 
-Jobs: `128765410` (`run_weak_soak.sbatch`, three weak sweeps), `128765601`
-(`run_hidden.sbatch`), `129211043` (`run_matrix.sbatch`).
+Jobs (script names at submission time): `128765410` (`run_weak_soak.sbatch`, three weak
+sweeps + soak; current equivalent `run_weak.sbatch` with `SWEEPS=3 SOAK_STEPS=1000`),
+`128765601` (`run_hidden.sbatch`; current equivalent `run_scaling.sbatch` with
+`ENGINE=both`), `129211043` (`run_matrix.sbatch`).
 
 ## Weak scaling: three sweeps, ~1M cells/rank
 
@@ -77,3 +79,38 @@ allocation. Each header records `ucx_dev=mlx5_0:1`.
 minutes, no transport error. The committed jobs had run at most 3:48, and this fabric drops a UD
 endpoint under sustained load when UCX is left with its four-device default, so this is the
 evidence that pinning `mlx5_0:1` holds.
+
+## Files and reproduce
+
+Drivers: `benchmarks/scaling/scaling.sh` (3D only, `ENGINE=full|hidden` share
+`benchmarks/scaling/3d/scaling_bench3d.exe`), and `benchmarks/scaling/slurm/` scripts
+`env.sh`, `run_scaling.sbatch` (strong scaling, merging the old `run_scaling.sbatch`,
+`run_multinode.sbatch`, `run_hidden.sbatch` and `run_portal.sh`), `run_weak.sbatch`
+(single sweep by default, absorbing `run_weak_soak.sbatch`), `run_matrix.sbatch`.
+
+Submit on cancon (all must run inside a Slurm allocation; `sbatch` or pasted as the web
+portal's job command):
+
+```bash
+cd ~/FreeLB
+# weak: three sweeps + 1000-step soak in one allocation
+SWEEPS=3 SOAK_STEPS=1000 sbatch benchmarks/scaling/slurm/run_weak.sbatch
+# single weak sweep only: omit SWEEPS/SOAK_STEPS (defaults SWEEPS=1 SOAK_STEPS=0)
+
+# full + hidden in one allocation on 32/64/128 ranks
+ENGINE=both DECOMP=rcb N=512 B=8 STEPS=10 REPS=1 START_RANK=32 \
+  sbatch -N 4 --ntasks-per-node=32 -t 00:45:00 benchmarks/scaling/slurm/run_scaling.sbatch
+
+# multi-node strong scaling 32/64/128 ranks (START_RANK
+# defaults to 1 for single-core np=1, so pass START_RANK=$PPN=32 to start at one node)
+DECOMP=both N=256 B=8 STEPS=20 REPS=2 START_RANK=32 \
+  sbatch -N 4 --ntasks-per-node=32 benchmarks/scaling/slurm/run_scaling.sbatch
+
+# precision x compiler matrix
+sbatch benchmarks/scaling/slurm/run_matrix.sbatch
+```
+
+`run_weak.sbatch` and `run_matrix.sbatch` pin `-N 4`; `run_scaling.sbatch` pins `-N 1` and
+takes `sbatch -N 4` overrides. On a web portal, where the form already allocates the nodes,
+run the script directly instead of `sbatch`, e.g.
+`START_RANK=32 DECOMP=both bash /public/home/hpcuser/FreeLB/benchmarks/scaling/slurm/run_scaling.sbatch`.

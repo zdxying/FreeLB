@@ -38,6 +38,7 @@
 
 #include <iomanip>
 #include <fstream>
+#include <cstring>
 
 
 // using T = FLOAT;
@@ -113,7 +114,16 @@ void readParam() {
             << "----------------------------------------------" << std::endl;
 }
 
-int main() {
+int main(int argc, char** argv) {
+  bool dumpProfile = false;
+  for (int i = 1; i < argc; ++i) {
+    if (std::strcmp(argv[i], "--dump-profile") == 0) {
+      dumpProfile = true;
+    } else {
+      std::cerr << "usage: cavity3d [--dump-profile]\n";
+      return 2;
+    }
+  }
   constexpr std::uint8_t VoidFlag = std::uint8_t(1);
   constexpr std::uint8_t AABBFlag = std::uint8_t(2);
   constexpr std::uint8_t BouncebackFlag = std::uint8_t(4);
@@ -234,9 +244,9 @@ int main() {
       flbdiag::PopChecksumHost(NSLattice.getBlockLat(0).getField<POP<T, LatSet::q>>(),
                                   NSLattice.getBlockLat(0).getN(), LatSet::q));
 
-  // full-field velocity dump for CPU/GPU profile comparison
-  NSLattice.ApplyCellDynamics<RhoUTask>(FlagFM);
-  {
+  // full-field velocity dump for CPU/GPU profile comparison (opt-in)
+  if (dumpProfile) {
+    NSLattice.ApplyCellDynamics<RhoUTask>(FlagFM);
     auto& uarr =
         NSLattice.getBlockLat(0).getField<VELOCITY<T, LatSet::d>>().getField(0);
     const std::size_t n = NSLattice.getBlockLat(0).getN();

@@ -23,7 +23,7 @@ not comparable point for point.
   NormalFullCommunicate`, built `-O3`.
 - One run = 10 warm-up steps + 3 timed repetitions; `[result] best=` is the best repetition, and
   `scaling.sh` repeats the executable `REPS` times and keeps the best.
-- MLUPS = `rank-0 Base CellNum * steps / best / 1e6` (owned cells, aggregate). Efficiency is
+- MLUPS = `owned_global * steps / best_s / 1e6` (global non-void owned cells, aggregate, from the binary's `[metric]` line). Efficiency is
   relative to the 1-node point (`BASE_RANKS=32`), not `np=1`.
 - Strong: `N=256` with 20 steps / `REPS=2`; `N=512` with 10 steps / `REPS=1`. Weak: RCB only,
   `N = cbrt(ranks * 1e6)`; 10 steps / `REPS=1`.
@@ -115,15 +115,25 @@ reproduce. The 128-rank per-rank throughput (4.982) agrees with the N=512 strong
 CSVs: `strong_N256_j128381930_{rcb,blocks}.csv`,
 `strong_N512_j128463906_{rcb,blocks}.csv`, `weak_j128539398_corrected.csv`; `logs/` holds
 the job stdout. Drivers: `benchmarks/scaling/scaling.sh` (`BASE_RANKS` overrides the 100% point),
-`benchmarks/scaling/slurm/{env.sh,run_multinode.sbatch,run_weak.sbatch,run_scaling.sbatch,run_portal.sh}`.
+`benchmarks/scaling/slurm/{env.sh,run_scaling.sbatch,run_weak.sbatch,run_matrix.sbatch}`.
+
+Reproduce on cancon (`run_scaling.sbatch` now defaults to `#SBATCH -N 1` and an `np=1`
+start via `START_RANK=1`; `-N 4 --ntasks-per-node=32` plus `START_RANK=32` restores the old 4-node
+`run_multinode.sbatch` 32/64/128-rank points, and `DECOMP=both` writes separate RCB and
+blocks CSVs):
 
 ```bash
 cd ~/FreeLB
+export GCC_VER=9.3.0
 source benchmarks/scaling/slurm/env.sh
-N=256 STEPS=20 REPS=2 sbatch benchmarks/scaling/slurm/run_multinode.sbatch
-N=512 STEPS=10 REPS=1 sbatch benchmarks/scaling/slurm/run_multinode.sbatch
+DECOMP=both N=256 B=8 STEPS=20 REPS=2 START_RANK=32 \
+  sbatch -N 4 --ntasks-per-node=32 benchmarks/scaling/slurm/run_scaling.sbatch
+DECOMP=both N=512 B=8 STEPS=10 REPS=1 START_RANK=32 \
+  sbatch -N 4 --ntasks-per-node=32 benchmarks/scaling/slurm/run_scaling.sbatch
 sbatch benchmarks/scaling/slurm/run_weak.sbatch
 ```
 
-The `#SBATCH` headers pin 4 nodes and 32 ranks/node; both drivers skip RCB points whose rank
-count is not a power of two.
+Both `run_scaling.sbatch` (for RCB) and `run_weak.sbatch` skip points whose rank count is
+not a power of two; `run_weak.sbatch` pins `#SBATCH -N 4` and 32 ranks/node. Historical jobs
+`128381930`/`128463906` ran the former `run_multinode.sbatch` and `128539398` ran
+`run_weak.sbatch`.

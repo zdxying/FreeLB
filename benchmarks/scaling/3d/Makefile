@@ -1,25 +1,33 @@
-# full-loop scaling benchmark, 3D
+# 3-D loop scaling benchmark (full and hidden schedules in one binary)
 #
-#   make        build scaling_bench3d.exe
-#   make clean  remove it
-#
-# Flags match the examples and benchmarks/hidden_comm (-O3 -march=native), so
-# the two engines' absolute throughput is comparable.
+#   make                         build MPI binary (both schedules)
+#   make PROFILE=1               add _HIDDEN_PROFILE phase split (serializes
+#                                interior collision under OpenMP)
+#   make MPI=0                   pure OpenMP binary without MPI, run directly
+#   make FLOAT_TYPE=float        switch precision; run make clean first
+#   make clean                   remove binary and objects
 
 TARGET = scaling_bench3d.exe
 ROOT := ../../..
 
-# Precision is a knob so the traffic hypothesis can be tested: float halves the
-# population array's bytes per cell.  Compiler flags are not tracked as
-# dependencies, so switching needs `make clean` first.
 FLOAT_TYPE ?= double
+PROFILE ?= 0
+MPI ?= 1
 
 FLAGS += -O3 -march=native -mtune=native
 FLAGS += -D_UNROLLFOR
 FLAGS += -fopenmp
 FLAGS += -DFLOAT_TYPE=$(FLOAT_TYPE)
-FLAGS += -DMPI_ENABLED
 
+ifeq ($(MPI),0)
+CXXC := g++
+else
 CXXC := mpic++
+FLAGS += -DMPI_ENABLED
+endif
+
+ifeq ($(PROFILE),1)
+FLAGS += -D_HIDDEN_PROFILE
+endif
 
 include $(ROOT)/make.mk

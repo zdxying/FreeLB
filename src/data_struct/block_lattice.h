@@ -31,8 +31,8 @@
 #include "parallel/comm_plan.h"
 
 #ifdef _HIDDEN_PROFILE
-// Instrumentation for benchmarks/hidden_comm.  Compiled out unless
-// _HIDDEN_PROFILE is defined; the benchmark enables it and prints the breakdown.
+// Phase instrumentation compiled out unless _HIDDEN_PROFILE is defined;
+// phase-attribution benchmark builds enable it and print the breakdown.
 struct HiddenCommProfile {
   double collideFirst{};
   double send{};
