@@ -260,7 +260,7 @@ Outside `src/`:
 | --- | --- |
 | `examples/<name>/` | one case = `main.cpp/.cu` + `Makefile` + `.ini`; reference for assembly and loop |
 | `tests/<category>/<name>/` | self-contained test targets, built and run by `tests/run_tests.sh` |
-| `benchmarks/<name>/` | performance benchmarks (`hidden_comm`/`plain_comm` dispatch into `2d/`/`3d/`; `scaling` holds the full-loop engine and rank-sweep driver); `partition_planner/` is an offline serial surrogate benchmark, no MLUPS |
+| `benchmarks/<name>/` | performance benchmarks: `cavity3d`/`cavity3d_cu` single-block CPU/GPU pair; `scaling` full/hidden loop engine, rank-sweep driver and `triad`; `plain_comm` plan-vs-legacy exchange A/B (`2d/`/`3d/`); `geo_storage` geometry storage probe; `partition_planner` offline serial surrogate, no MLUPS |
 | `generated/lbm/` | csegen output, never edited by hand |
 | `third_party/cse/` | the CSE code generator (optional) |
 | `tools/cse/` | csegen integration and the numerical verification contract |
@@ -302,8 +302,8 @@ templated task/manager entry points.
 ## 5. Build system
 
 There is no top-level library build. Each target's `Makefile` ends with
-`include $(ROOT)/make.mk`; the dispatch Makefiles (`benchmarks/hidden_comm`,
-`benchmarks/plain_comm`) recurse into `2d/`/`3d/`, and `src/xcore/` builds its own library.
+`include $(ROOT)/make.mk`; `benchmarks/plain_comm` is a dispatch Makefile that
+recurses into `2d/`/`3d/`, and `src/xcore/` builds its own library.
 
 A target needs `ROOT`, and `TARGET = name.exe` on its own literal line; the test runner parses
 that line without expanding variables. Silent-failure traps:

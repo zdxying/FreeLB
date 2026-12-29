@@ -24,9 +24,12 @@ Allocated / owned for a nominal E³ block with overlap 1: E=64 1.0967, E=32 1.19
 E=8 1.9531 (over the cap). With overlap 2: E=64/32/16 = 1.198/1.424/1.953, so the cap holds for
 overlap 1 at E≥14 and overlap 2 at E≥25.
 
-Same-session paired measurements; P8 is 8 independent processes on one 64³ block each (no MPI),
-so it measures shared-memory contention. The host's cross-session drift is ~20%, so only ratios
-inside a row are usable.
+Same-session paired measurements on Intel i7-11800H (WSL2, the `PERF.md` host); P8 is 8
+independent processes on one 64³ block each (no MPI), so it measures shared-memory contention.
+The host's cross-session drift is ~20%, so only ratios inside a row are usable. The tile-SoA,
+AoS, rolling-plane and temporal prototypes are standalone benchmarks on the unmerged branch
+`research/tile-soa-p8` (see commit `fd7b04a`), not in this tree; only the B5 rows below rerun
+from a current-tree directory (`benchmarks/geo_storage`).
 
 | Variant | POP storage | P1 double / float | P8 double / float | Decision |
 | --- | --- | --- | --- | --- |
@@ -39,7 +42,6 @@ inside a row are usable.
 | SFC tile order (Morton/Hilbert) | 1.000 | ±2% null control | no effect | reject |
 | Temporal blocking | 1.2–1.424 | +11% at 2 steps | −17% | reject |
 | AA single-buffer AoS | 1.000 + shadow | unmeasured; ceiling is C2 | below current | reject/defer |
-| Mixed precision (float POP, double collision) | 0.5× bytes | projected 0–+11% | projected +20–45% | deferred; author decision |
 
 The owned-only tile variant allocates E³ instead of (E+2)³ and collides only owned cells; its
 boundary patch costs 2.5/4.9/9.6% of the field at E=64/32/16. Its advantage is a
@@ -67,7 +69,7 @@ after `InitVoxelMap` but keeps dense storage.
 
 ## Rejected
 
-- **AoS double buffer**: 2.0·n·q exceeds the cap; P8 is 34% below the current layout.
+- **AoS double buffer**: 2.0·n·q exceeds the cap; P8 double is 34% below the current layout.
 - **AoS single-buffer rolling planes**: 1.047·n·q but P1 is 18–25% slower and P8 is not better.
 - **Padding, arena placement, huge pages, SFC order**: lower L1 misses or change set mapping but
   leave LLC demand misses and wall time unchanged.
@@ -86,5 +88,7 @@ after `InitVoxelMap` but keeps dense storage.
    regresses.
 2. **Sparse tile allocation**: add a tile table to the same prototype, T=16/32, count patch/index
    bytes, compare against the closure-slot model on the helical duct. Keep dense otherwise.
-3. **Mixed precision**: same-session RCB 128³ np1/4/8 A/B; author approval before any code change.
+3. **Mixed precision** (float POP, double collision): earlier estimates of 0–+11% (P1) and
+   +20–45% (P8) were projections, not measurements. Reopen with a same-session RCB 128³ np1/4/8
+   A/B; author approval before any code change.
 4. **Multi-node** is unmeasured; the tile probe is not on `dev`.

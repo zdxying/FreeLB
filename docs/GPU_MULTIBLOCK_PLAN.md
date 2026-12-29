@@ -61,10 +61,9 @@ pair count that selects it.
   remain unsupported; a separate phase.
 - **Multi-GPU / cross-rank**: one process per device is the target; host-staged multi-rank remains
   a reference, not a path.
-- **Multiple streams**: rejected; one stream per block measured slower than the single stream at
-  eight blocks.
-- **Fused collision kernel**: deferred; one launch for every block saves about 3% of the step and
-  needs equal-sized blocks.
+- **Multiple streams**: rejected; slower than one stream at eight blocks (`GPU_PERF.md` §1.1).
+- **Fused collision kernel**: deferred; ~3% step saving and needs equal-sized blocks
+  (`GPU_PERF.md` §1.1).
 - **CUDA Graph**: not needed; the fused halo already meets the cost line.
 - **Active-index compaction**: separate optimisation, not a gate for multi-block.
 - **Uniform-grid speedup**: rejected; see §0.

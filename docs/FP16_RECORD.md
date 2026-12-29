@@ -23,7 +23,11 @@ Status: implemented; FP16 off by default, `RegPop` is the default of `benchmarks
 ## Performance
 
 D3Q19 / `CyclicArray` / RTX 3060 Laptop (sm_86) / 100³ lid-driven cavity / 1000 steps, 3 runs per
-cell, re-measured 2026-12-29 with CSE (`-D_UNROLLFOR`; 58–61 °C, 30 s cooldown). Unit MLUPS.
+cell, re-measured 2026-12-29 with CSE (`-O3 -D_UNROLLFOR`; 58–61 °C, 30 s cooldown). Unit MLUPS.
+Reproduce from `benchmarks/cavity3d_cu` (default is `--reg`, DirectPop is `--base`): FP32 via
+`make clean && make FP16=0`, then `./cavity3d.exe --reg` and `./cavity3d.exe --base`; FP16 via
+`make clean && make FP16=1`, same flags. Add `--dump-profile` only when a full velocity dump is
+wanted (default runs do not write `profile_gpu.txt`).
 
 | | RegPop (register-resident) | DirectPop (streaming) |
 | --- | --- | --- |
@@ -41,8 +45,10 @@ Absolute MLUPS are ~5% below the 2026-12-17 session (GPU clock/temperature); pol
 - 10-bit mantissa, ~5e-4 relative rounding per write-back. At 1000 steps: sum relative difference
   8.8e-5, sumsq +1.1e-2, maxabs 33.0 vs 33.7224 (boundary-layer extreme). At 3000 steps: no
   NaN/blow-up, mass conservation 1.4e-4, sumsq −5.3%. At 10k steps: mass conservation 1.2e-3,
-  sumsq −17%, maxabs −23%; MLUPS FP32 1998 / FP16 3421.
-- FP32 GPU vs CPU: sum relative difference 2.3e-7; field max velocity difference 1e-6.
+  sumsq −17%, maxabs −23%; `RegPop` MLUPS FP32 1998 / FP16 3421.
+- FP32 GPU vs CPU: sum relative difference 2.3e-7; field max velocity difference 1e-6 (compare
+  `profile_gpu.txt` and `profile_cpu.txt` produced by passing `--dump-profile` to `cavity3d_cu`
+  and `benchmarks/cavity3d` respectively).
 - `--reg` and `--base` checksums are bit-identical under FP32; under FP16 they agree within
   quantization noise. `--lazy` is bit-identical to `--reg` under FP32 and FP16 on the test
   geometry (`tests/cuda/lazy_pop`).
@@ -65,7 +71,8 @@ Absolute MLUPS are ~5% below the 2026-12-17 session (GPU clock/temperature); pol
    compile-checked only.
 5. **Per-direction address recomputation** is on par for FP32 and 1.75× slower for FP16
    (2400 vs 4000 MLUPS); keep the `p[Q]` array.
-6. **CSE coverage is asymmetric.** `collision_unroll.h`/`collisionMRT_unroll.h` are hand-written
+6. **CSE coverage is asymmetric.** `src/lbm/collision_unroll.h` and `src/lbm/collisionMRT_unroll.h`
+   are hand-written
    resident headers and still use the 3-parameter `Cell` (`DirectPop`), so `BounceBack<RegCell>`
    falls back to the loop version. Confined to wall cells.
 7. **FP16C** (half2 packing + 2 cells/thread) is the next step; it closes the ~12% gap to

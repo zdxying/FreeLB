@@ -76,16 +76,6 @@ The ratio is against the 1-block run, not `no-comm`, so it includes the extra pe
 launches, the rotation launch and the fused halo. The 1-block ghost ratio is the boundary layer,
 not an inter-block exchange.
 
-Before and after the 2026-12-10 change to the step (same session, builds alternating, best of
-three):
-
-| blocks | before | after | change |
-| ---: | ---: | ---: | ---: |
-| 1 | 2104.3 | 2102.4 | -0.1% |
-| 2 | 1956.3 | 1985.2 | +1.5% |
-| 4 | 1811.5 | 1874.2 | +3.5% |
-| 8 | 1367.5 | 1515.9 | +10.9% |
-
 The fused halo, not the collision launches, is what the block count costs: of the 0.53 ms that
 8 blocks added to the 1-block step, 0.41 was the halo. Collision alone is 1.09 ms against 0.996 ms
 for the whole 1-block step, about the 9.7% of extra ghost cells. Two remaining candidates were
