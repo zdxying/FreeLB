@@ -259,7 +259,7 @@ Outside `src/`:
 | Directory | Contents |
 | --- | --- |
 | `examples/<name>/` | one case = `main.cpp/.cu` + `Makefile` + `.ini`; reference for assembly and loop |
-| `tests/<category>/<name>/` | self-contained test targets, built and run by `tests/run_tests.sh` |
+| `tests/<category>/<name>/` | self-contained test targets, built and run by `tests/run_tests.sh`; generated `tests/casegen/*` goldens belong to `make test-casegen` |
 | `benchmarks/<name>/` | performance benchmarks: `cavity3d`/`cavity3d_cu` single-block CPU/GPU pair; `scaling` full/hidden loop engine, rank-sweep driver and `triad`; `plain_comm` plan-vs-legacy exchange A/B (`2d/`/`3d/`); `geo_storage` geometry storage probe; `partition_planner` offline serial surrogate, no MLUPS |
 | `generated/lbm/` | csegen output, never edited by hand |
 | `third_party/cse/` | the CSE code generator (optional) |
@@ -268,7 +268,7 @@ Outside `src/`:
 | `tools/casegen/` | `.case` -> case scaffold, incl. `[geometry]`/`[geometry.source.*]`/`[geometry.patch.*]` |
 
 The geometry path is pinned by `tests/io/geometry_file`, `feature/voxel_geometry`,
-`feature/casegen_geo_box3d`, `feature/casegen_geo_patch3d`, `block/compact_mpi`, and
+`casegen/geo_box3d`, `casegen/geo_patch3d`, `block/compact_mpi`, and
 `block/partition_planner`; the Python generator has no C++ target and is run by
 `make test-casegen`.
 

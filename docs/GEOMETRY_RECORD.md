@@ -89,5 +89,5 @@ The fixture is a closed square helical duct (`tests/feature/geo_stl`); owned fil
 ## Gates
 
 `make test`, `make test-casegen`, `tools/check_headers.sh`; `tests/feature/geo_stl`,
-`feature/voxel_geometry`, `feature/casegen_geo_box3d`, `feature/patch_bc`,
+`feature/voxel_geometry`, `casegen/geo_box3d`, `feature/patch_bc`,
 `feature/checkpoint_geometry`, `block/checkpoint_geometry_mpi`, `block/decompose_coverage`.

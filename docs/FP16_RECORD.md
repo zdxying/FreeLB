@@ -52,9 +52,10 @@ Absolute MLUPS are ~5% below the 2026-12-17 session (GPU clock/temperature); pol
 - `--reg` and `--base` checksums are bit-identical under FP32; under FP16 they agree within
   quantization noise. `--lazy` is bit-identical to `--reg` under FP32 and FP16 on the test
   geometry (`tests/cuda/lazy_pop`).
-- `tests/run_tests.sh` builds `tests/feature/casegen_cu_fp16` and `tests/cuda/lazy_pop` when CUDA
-  is available; the `tests/cuda/checkpoint`, `tests/cuda/checkpoint_multi`, and
-  `tests/cuda/lazy_pop` FP16 variants still need a manual `make FP16=1` run.
+- `tests/run_tests.sh` builds `tests/cuda/lazy_pop` and `make test-casegen` builds
+  `tests/casegen/cavity2d_cu_fp16` when CUDA is available; the `tests/cuda/checkpoint`,
+  `tests/cuda/checkpoint_multi`, and `tests/cuda/lazy_pop` FP16 variants still need a manual
+  `make FP16=1` run.
 
 ## Limits and open items
 
