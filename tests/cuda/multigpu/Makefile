@@ -1,5 +1,4 @@
 TARGET = multigpu.exe
-ROOT := ../../..
 
 CXXC := nvcc
 
@@ -12,8 +11,7 @@ MPI_CXX ?= mpic++
 MPI_COMPILE := $(shell $(MPI_CXX) --showme:compile 2>/dev/null)
 MPI_LINK := $(shell $(MPI_CXX) --showme:link 2>/dev/null)
 
-FLAGS += -O2
-FLAGS += -DFLOAT_TYPE=float
+FLOAT_TYPE := float
 FLAGS += -DThread_Num=1
 FLAGS += -arch=$(ARCH)
 FLAGS += --expt-relaxed-constexpr
@@ -23,6 +21,6 @@ FLAGS += -DMPI_ENABLED $(MPI_COMPILE)
 # failing run leaves them behind
 OUTPUT += child_p0_*.txt
 
-include $(ROOT)/make.mk
+include ../../test.mk
 
 LINKFLAGS += $(MPI_LINK)

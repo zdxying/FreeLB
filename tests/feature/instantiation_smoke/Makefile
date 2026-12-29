@@ -1,13 +1,12 @@
 TARGET = instantiation_smoke.exe
-ROOT := ../../..
 
-FLAGS += -DFLOAT_TYPE=double
 FLAGS += -Wall -Wdisabled-optimization -Wno-unknown-pragmas -Wno-unused-local-typedefs
 
 # no vtk output needed for this compile-only smoke test
 OUTPUT :=
 
-include $(ROOT)/make.mk
+OPT :=
+include ../../test.mk
 
 # ---------------------------------------------------------------------------
 # MPI build: compiles the same TU with -DMPI_ENABLED so the MPI-guarded code in

@@ -1,9 +1,6 @@
 
 TARGET = checkpoint_decomp.exe
-ROOT := ../../..
 
-FLAGS += -O2
-FLAGS += -DFLOAT_TYPE=double
 FLAGS += -DThread_Num=1
 
 # MPI: a cross-decomposition restore reads files written by other ranks, and
@@ -18,4 +15,4 @@ CXXC := mpic++
 # checkpoint files the test writes to its own directory
 OUTPUT += ckpt_decomp
 
-include $(ROOT)/make.mk
+include ../../test.mk

@@ -1,4 +1,4 @@
 TARGET = case_config.exe
-ROOT := ../../..
 
-include $(ROOT)/make.mk
+OPT :=
+include ../../test.mk

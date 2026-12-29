@@ -1,8 +1,5 @@
 TARGET = plain_comm_mpi.exe
-ROOT := ../../..
 
-FLAGS += -O2
-FLAGS += -DFLOAT_TYPE=double
 FLAGS += -DThread_Num=1
 
 # The coalesced plans only exist under MPI_ENABLED.  CXXC := mpic++ only swaps
@@ -14,4 +11,4 @@ CXXC := mpic++
 # failing run leaves them behind
 OUTPUT += child_*.txt ref_*.txt
 
-include $(ROOT)/make.mk
+include ../../test.mk

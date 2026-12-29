@@ -1,5 +1,4 @@
 TARGET = containers.exe
-ROOT := ../../..
 
 CXXC := nvcc
 
@@ -8,9 +7,8 @@ CXXC := nvcc
 # Do not add -rdc=true; nothing in this target needs relocatable device code.
 ARCH ?= native
 
-FLAGS += -O2
-FLAGS += -DFLOAT_TYPE=float
+FLOAT_TYPE := float
 FLAGS += -arch=$(ARCH)
 FLAGS += --expt-relaxed-constexpr
 
-include $(ROOT)/make.mk
+include ../../test.mk

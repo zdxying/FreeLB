@@ -1,14 +1,12 @@
 
 TARGET = checkpoint.exe
-ROOT := ../../..
 
 # GPU architecture: ARCH=native (default) targets the local GPU.
 ARCH ?= native
 
 CXXC := nvcc
 
-FLAGS += -O2
-FLAGS += -DFLOAT_TYPE=float
+FLOAT_TYPE := float
 FLAGS += -arch=$(ARCH)
 FLAGS += --expt-relaxed-constexpr
 FLAGS += -DThread_Num=1
@@ -24,4 +22,4 @@ endif
 # checkpoint files the test writes to its own directory
 OUTPUT += ckpt
 
-include $(ROOT)/make.mk
+include ../../test.mk

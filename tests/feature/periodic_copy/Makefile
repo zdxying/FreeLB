@@ -1,8 +1,6 @@
 TARGET = periodic_copy.exe
 
-ROOT := ../../..
 
-FLAGS += -O2 -g
-FLAGS += -DFLOAT_TYPE=double
+FLAGS += -g
 
-include $(ROOT)/make.mk
+include ../../test.mk
