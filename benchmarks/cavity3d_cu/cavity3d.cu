@@ -18,7 +18,7 @@
  *
  */
 
-// cavblock3d.cpp
+// cavity3d.cu
 
 // Lid-driven cavity flow 3d
 // this is a benchmark for the freeLB
@@ -38,13 +38,16 @@
 
 #include <cstdlib>
 #include <cstring>
-#include <iomanip>
 #include <fstream>
 
+#include "../../tests/test_sim.h"
 
-// using T = FLOAT;
-using T = float;
+using T = FLOAT;
 using LatSet = D3Q19<T>;
+using flbtest::AABBFlag;
+using flbtest::BBMovingWallFlag;
+using flbtest::BouncebackFlag;
+using flbtest::VoidFlag;
 
 /*----------------------------------------------
                 Simulation Parameters
@@ -61,7 +64,6 @@ int Block_Num;
 T rho_ref;    // g/mm^3
 T Kine_Visc;  // mm^2/s kinematic viscosity of the liquid
 // init conditions
-Vector<T, 3> U_Ini;  // mm/s
 T U_Max;
 
 // bcs
@@ -69,8 +71,6 @@ Vector<T, 3> U_Wall;  // mm/s
 
 // Simulation settings
 int MaxStep;
-int OutputStep;
-T tol;
 
 void readParam() {
   iniReader param_reader("cavity3d.ini");
@@ -86,9 +86,6 @@ void readParam() {
   rho_ref = param_reader.getValue<T>("Physical_Property", "rho_ref");
   Kine_Visc = param_reader.getValue<T>("Physical_Property", "Kine_Visc");
   // init conditions
-  U_Ini[0] = param_reader.getValue<T>("Init_Conditions", "U_Ini0");
-  U_Ini[1] = param_reader.getValue<T>("Init_Conditions", "U_Ini1");
-  U_Ini[2] = param_reader.getValue<T>("Init_Conditions", "U_Ini2");
   U_Max = param_reader.getValue<T>("Init_Conditions", "U_Max");
   // bcs
   U_Wall[0] = param_reader.getValue<T>("Boundary_Conditions", "Velo_Wall0");
@@ -98,8 +95,6 @@ void readParam() {
   RT = param_reader.getValue<T>("LB", "RT");
   // Simulation settings
   MaxStep = param_reader.getValue<int>("Simulation_Settings", "TotalStep");
-  OutputStep = param_reader.getValue<int>("Simulation_Settings", "OutputStep");
-  tol = param_reader.getValue<T>("tolerance", "tol");
 #ifdef _OPENMP
   // get max thread number
   Thread_Num = omp_get_max_threads();
@@ -107,8 +102,6 @@ void readParam() {
 
   std::cout << "------------Simulation Parameters:-------------\n" << std::endl;
   std::cout << "[Simulation_Settings]:" << "TotalStep:         " << MaxStep << "\n"
-            << "OutputStep:        " << OutputStep << "\n"
-            << "Tolerance:         " << tol << "\n"
 #ifdef _OPENMP
             << "Running on " << Thread_Num << " threads\n"
 #endif
@@ -156,18 +149,8 @@ static void parseArgs(int argc, char** argv) {
   }
 }
 
-// Reduction over every distribution function of every cell.  All POP
-// containers address the same bytes with the same values, so their checksums
-// must agree bit for bit; a mismatch means one of them is misaddressing.
-// pop-field checksum lives in utils/field_checksum.h (shared with the CPU
-// solver), so the GPU/CPU comparison uses the exact same accumulation order.
-
 int main(int argc, char** argv) {
   parseArgs(argc, argv);
-  constexpr std::uint8_t VoidFlag = std::uint8_t(1);
-  constexpr std::uint8_t AABBFlag = std::uint8_t(2);
-  constexpr std::uint8_t BouncebackFlag = std::uint8_t(4);
-  constexpr std::uint8_t BBMovingWallFlag = std::uint8_t(8);
 
   Printer::Print_BigBanner(std::string("Initializing..."));
 
@@ -176,73 +159,39 @@ int main(int argc, char** argv) {
   // converters
   BaseConverter<T> BaseConv(LatSet::cs2);
   BaseConv.ConvertFromRT(Cell_Len, RT, rho_ref, Ni * Cell_Len, U_Max, Kine_Visc);
-  UnitConvManager<T> ConvManager(&BaseConv);
-  // ConvManager.Check_and_Print();
 
   // ------------------ define geometry ------------------
   AABB<T, 3> cavity(Vector<T, 3>{},
                     Vector<T, 3>(T(Ni * Cell_Len), T(Nj * Cell_Len), T(Nk * Cell_Len)));
-  AABB<T, 3> toplid(
-    Vector<T, 3>(Cell_Len, Cell_Len, T((Nk - 1) * Cell_Len)),
-    Vector<T, 3>(T((Ni - 1) * Cell_Len), T((Nj - 1) * Cell_Len), T(Nk * Cell_Len)));
+  AABB<T, 3> toplid = flbtest::movingLid(cavity, 2);
   BlockGeometry3D<T> Geo(Ni, Nj, Nk, Block_Num, cavity, Cell_Len);
 
   // ------------------ define flag field ------------------
   BlockFieldManager<FLAG, T, LatSet::d> FlagFM(Geo, VoidFlag);
-  FlagFM.forEach(cavity,
-                 [&](FLAG& field, std::size_t id) { field.SetField(id, AABBFlag); });
-  FlagFM.template SetupBoundary<LatSet>(cavity, BouncebackFlag);
-  FlagFM.forEach(toplid, [&](FLAG& field, std::size_t id) {
-    if (util::isFlag(field.get(id), BouncebackFlag)) field.SetField(id, BBMovingWallFlag);
-  });
+  flbtest::initCavityFlags<LatSet>(FlagFM, cavity, toplid);
   // do not forget to copy to device
   FlagFM.copyToDevice();
-
-  // vtm::ScalarWriter FlagWriter("flag", FlagFM);
-  // vtm::vtmWriter<T, 3> GeoWriter("GeoFlag", Geo);
-  // GeoWriter.addWriterSet(FlagWriter);
-  // GeoWriter.WriteBinary();
-
-  // GenericvectorManager<std::size_t> BulkTaskIds(Geo.getBlockNum(), FlagFM, AABBFlag);
-  // GenericvectorManager<std::size_t> WallTaskIds(Geo.getBlockNum(), FlagFM, BouncebackFlag | BBMovingWallFlag);
-  // GenericvectorManager<std::size_t> BBTaskIds(Geo.getBlockNum(), FlagFM, BouncebackFlag );
-  // GenericvectorManager<std::size_t> BBMWTaskIds(Geo.getBlockNum(), FlagFM, BBMovingWallFlag);
 
   // ------------------ define lattice ------------------
   using FIELDS = TypePack<RHO<T>, VELOCITY<T, LatSet::d>, POP<T, LatSet::q>>;
   using cudevFIELDS = typename ExtractCudevFieldPack<FIELDS>::cudev_pack;
-  // using FIELDREFS = TypePack<FLAG>;
-  // using FIELDSPACK = TypePack<FIELDS, FIELDREFS>;
-  // using CELL = Cell<T, LatSet, ExtractFieldPack<FIELDSPACK>::mergedpack>;
   using CELL = cudev::Cell<T, LatSet, cudevFIELDS>;
   ValuePack InitValues(BaseConv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
   // lattice
   BlockLatticeManager<T, LatSet, FIELDS> NSLattice(Geo, InitValues, BaseConv);
-  // NSLattice.EnableToleranceU();
-  // T res = 1;
   // set initial value of field
   Vector<T, 3> LatU_Wall = BaseConv.getLatticeU(U_Wall);
   NSLattice.getField<VELOCITY<T, LatSet::d>>().forEach(
     toplid, FlagFM, BBMovingWallFlag,
     [&](auto& field, std::size_t id) { field.SetField(id, LatU_Wall); });
 
-  // bcs
-  // BBLikeFixedBlockBdManager<bounceback::normal<CELL>, BlockLatticeManager<T, LatSet, FIELDS>, BlockFieldManager<FLAG, T, 3>>
-  //   NS_BB("NS_BB", NSLattice, FlagFM, BouncebackFlag, VoidFlag);
-  // BBLikeFixedBlockBdManager<bounceback::movingwall<CELL>, BlockLatticeManager<T, LatSet, FIELDS>, BlockFieldManager<FLAG, T, 3>>
-  //   NS_BBMW("NS_BBMW", NSLattice, FlagFM, BBMovingWallFlag, VoidFlag);
-  // BlockBoundaryManager BM(&NS_BB, &NS_BBMW);
-
   // define task/ dynamics:
   // bulk task
   using BulkTask = tmp::Key_TypePair<AABBFlag, collision::BGK<moment::rhoU<CELL>, equilibrium::SecondOrder<CELL>>>;
-  // wall task
-  using WallTask = tmp::Key_TypePair<BouncebackFlag | BBMovingWallFlag, collision::BGK<moment::useFieldrhoU<CELL>, equilibrium::SecondOrder<CELL>>>;
   // BCs task as a collision process, if used, bcs will be handled in the collision process
   using BBTask = tmp::Key_TypePair<BouncebackFlag, collision::BounceBack<CELL>>;
   using BBMVTask = tmp::Key_TypePair<BBMovingWallFlag, collision::BounceBackMovingWall<CELL>>;
   // task collection
-  // using TaskCollection = tmp::TupleWrapper<BulkTask, WallTask>;
   using TaskCollection = tmp::TupleWrapper<BulkTask, BBTask, BBMVTask>;
   // task executor
   // The same task list drives both cell implementations: tmp::RebindSelector
@@ -259,12 +208,6 @@ int main(int argc, char** argv) {
   using TaskCollectionRhoU = tmp::TupleWrapper<RhoUTask>;
   using TaskSelectorRhoU = tmp::TaskSelector<TaskCollectionRhoU, std::uint8_t, CELL>;
 
-  // writers
-  // vtm::ScalarWriter RhoWriter("Rho", NSLattice.getField<RHO<T>>());
-  // vtm::VectorWriter VecWriter("Velocity", NSLattice.getField<VELOCITY<T, LatSet::d>>());
-  // vtm::vtmWriter<T, LatSet::d> NSWriter("cavblock3d", Geo);
-  // NSWriter.addWriterSet(RhoWriter, VecWriter);
-
   Printer::Print_BigBanner(std::string("Start Calculation..."));
   std::cout << "Total Cells: " << Geo.getTotalCellNum() << std::endl;
 
@@ -279,11 +222,8 @@ int main(int argc, char** argv) {
 
   // count and timer
   Timer MainLoopTimer;
-  // Timer OutputTimer;
-  // NSWriter.WriteBinary(MainLoopTimer());
 
   for(int i = 0; i < 10; ++i){
-    // NSLattice.ApplyCellDynamics<NSTask>(FlagFM);
     if (g_UseLazyCell) {
       NSLattice.CuDevMultiBlockStep<NSLazyTask, LazyCELL>(FlagFM);
     } else if (g_UseRegCell) {
@@ -295,8 +235,6 @@ int main(int argc, char** argv) {
   cudaDeviceSynchronize();
   MainLoopTimer.START_TIMER();
   while (MainLoopTimer() < MaxStep) {
-
-    // NSLattice.ApplyCellDynamics<NSTask>(FlagFM);
     if (g_UseLazyCell) {
       NSLattice.CuDevMultiBlockStep<NSLazyTask, LazyCELL>(FlagFM);
     } else if (g_UseRegCell) {
@@ -304,9 +242,6 @@ int main(int argc, char** argv) {
     } else {
       NSLattice.CuDevMultiBlockStep<NSTask, CELL>(FlagFM);
     }
-    // BM.Apply(MainLoopTimer());
-    // NSLattice.Communicate(MainLoopTimer());
-
     ++MainLoopTimer;
   }
   cudaDeviceSynchronize();

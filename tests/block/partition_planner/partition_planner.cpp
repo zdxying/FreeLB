@@ -228,54 +228,6 @@ void checkCrossRankLinks(const GeoT& geo, int worldSize) {
 #endif
 }
 
-double guardedCost(const flbgeo::PartitionMetrics& m) {
-  const double over = std::max(0.0, m.MaxActiveRatio - 1.03);
-  return m.Cost + 100.0 * over * over;
-}
-
-using SmallLeaves = std::vector<std::pair<flbgeo::PartitionBox<3>, int>>;
-
-std::vector<SmallLeaves> smallGuillotine(
-    const flbgeo::PartitionGrid<T, 3>& grid, flbgeo::PartitionBox<3> box,
-    int parts) {
-  if (!flbgeo::TrimBoxToActive(grid, box)) return {};
-  if (parts <= 1) return {{{box, 0}}};
-  std::vector<SmallLeaves> out;
-  const std::size_t total = grid.sumBox(box.Lo, box.Hi);
-  for (int axis = 0; axis < 3; ++axis) {
-    const int lo = box.Lo[axis];
-    const int hi = box.Hi[axis];
-    if (hi - lo + 1 < 2) continue;
-    for (int c = lo + 1; c <= hi; ++c) {
-      flbgeo::PartitionBox<3> l = box, r = box;
-      l.Hi[axis] = c - 1;
-      r.Lo[axis] = c;
-      const std::size_t la = grid.sumBox(l.Lo, l.Hi);
-      const std::size_t ra = total - la;
-      if (la == 0 || ra == 0) continue;
-      for (int lp = 1; lp <= parts - 1; ++lp) {
-        if (static_cast<int>(la) < lp ||
-            static_cast<int>(ra) < parts - lp) {
-          continue;
-        }
-        const auto Ls = smallGuillotine(grid, l, lp);
-        const auto Rs = smallGuillotine(grid, r, parts - lp);
-        for (const auto& L : Ls) {
-          for (const auto& R : Rs) {
-            SmallLeaves comb = L;
-            for (auto pr : R) {
-              pr.second += lp;
-              comb.push_back(pr);
-            }
-            out.push_back(std::move(comb));
-          }
-        }
-      }
-    }
-  }
-  return out;
-}
-
 bool planHasCleanCoverage(
     const BasicBlock<T, 3>& base, const std::vector<std::uint8_t>& active,
     const std::vector<BasicBlock<T, 3>>& blocks,
@@ -311,22 +263,6 @@ bool planHasCleanCoverage(
   for (std::size_t i = 0; i < count.size(); ++i) {
     if (count[i] > 1) return false;
     if (active[i] && count[i] != 1) return false;
-  }
-  return true;
-}
-
-bool samePlanLayout(const flbgeo::PartitionPlan<T, 3>& a,
-                    const flbgeo::PartitionPlan<T, 3>& b) {
-  if (a.Blocks.size() != b.Blocks.size() || a.RankBlocks != b.RankBlocks)
-    return false;
-  for (std::size_t i = 0; i < a.Blocks.size(); ++i) {
-    for (int d = 0; d < 3; ++d) {
-      if (a.Blocks[i].getIdxBlock().getMin()[d] !=
-              b.Blocks[i].getIdxBlock().getMin()[d] ||
-          a.Blocks[i].getMesh()[d] != b.Blocks[i].getMesh()[d]) {
-        return false;
-      }
-    }
   }
   return true;
 }

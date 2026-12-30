@@ -55,8 +55,6 @@
 #include <iostream>
 #include <limits>
 #include <string>
-#include <unordered_map>
-#include <utility>
 #include <vector>
 
 #include "freelb.h"
@@ -68,15 +66,6 @@ int Thread_Num = 1;
 
 namespace {
 
-using Grid3 = flbgeo::PartitionGrid<double, 3>;
-using Box3 = flbgeo::PartitionBox<3>;
-using Leaves = std::vector<std::pair<Box3, int>>;
-
-double guardedCost(const flbgeo::PartitionMetrics& m) {
-  const double over = std::max(0.0, m.MaxActiveRatio - 1.03);
-  return m.Cost + 100.0 * over * over;
-}
-
 BasicBlock<double, 3> makeBase(int nx, int ny, int nz) {
   return BasicBlock<double, 3>(
       1.0,
@@ -86,73 +75,6 @@ BasicBlock<double, 3> makeBase(int nx, int ny, int nz) {
                                         static_cast<double>(nz)}),
       AABB<int, 3>(Vector<int, 3>{0, 0, 0},
                    Vector<int, 3>{nx - 1, ny - 1, nz - 1}));
-}
-
-// Stronger than active-count ratios alone: blocks disjoint and inside base,
-// every active cell owned exactly once, and RankBlocks a permutation of ids.
-bool verifyLayout(const BasicBlock<double, 3>& base,
-                  const std::vector<std::uint8_t>& active,
-                  const std::vector<BasicBlock<double, 3>>& blocks,
-                  const std::vector<std::vector<int>>& rb,
-                  std::size_t expectedRanks) {
-  if (rb.size() != expectedRanks) return false;
-  const int nx = base.getNx(), ny = base.getNy(), nz = base.getNz();
-  const auto baseMin = base.getIdxBlock().getMin();
-  std::vector<int> cellCount(static_cast<std::size_t>(nx) * ny * nz, 0);
-  std::vector<int> blockSeen(blocks.size(), 0);
-  std::vector<int> idToBi(blocks.size(), -1);
-  for (std::size_t i = 0; i < blocks.size(); ++i) {
-    const int id = blocks[i].getBlockId();
-    if (id < 0 || id >= static_cast<int>(blocks.size()) || idToBi[id] >= 0)
-      return false;
-    idToBi[id] = static_cast<int>(i);
-  }
-  for (const auto& row : rb) {
-    for (int id : row) {
-      if (id < 0 || id >= static_cast<int>(blocks.size()) || idToBi[id] < 0)
-        return false;
-      const int bi = idToBi[id];
-      if (blockSeen[bi]++) return false;
-      const auto b0 = blocks[bi].getIdxBlock().getMin();
-      const auto mesh = blocks[bi].getMesh();
-      for (int z = 0; z < mesh[2]; ++z)
-        for (int y = 0; y < mesh[1]; ++y)
-          for (int x = 0; x < mesh[0]; ++x) {
-            const int gx = b0[0] - baseMin[0] + x;
-            const int gy = b0[1] - baseMin[1] + y;
-            const int gz = b0[2] - baseMin[2] + z;
-            if (gx < 0 || gx >= nx || gy < 0 || gy >= ny || gz < 0 || gz >= nz)
-              return false;
-            ++cellCount[static_cast<std::size_t>(gx) +
-                        (static_cast<std::size_t>(gy) +
-                         static_cast<std::size_t>(gz) * ny) *
-                            nx];
-          }
-    }
-  }
-  for (std::size_t i = 0; i < blocks.size(); ++i)
-    if (blockSeen[i] != 1) return false;
-  for (std::size_t i = 0; i < cellCount.size(); ++i) {
-    if (cellCount[i] > 1) return false;
-    if (active[i] && cellCount[i] != 1) return false;
-  }
-  return true;
-}
-
-bool sameLayout(const flbgeo::PartitionPlan<double, 3>& a,
-                const flbgeo::PartitionPlan<double, 3>& b) {
-  if (a.Blocks.size() != b.Blocks.size() || a.RankBlocks != b.RankBlocks)
-    return false;
-  for (std::size_t i = 0; i < a.Blocks.size(); ++i) {
-    for (int d = 0; d < 3; ++d) {
-      if (a.Blocks[i].getIdxBlock().getMin()[d] !=
-              b.Blocks[i].getIdxBlock().getMin()[d] ||
-          a.Blocks[i].getMesh()[d] != b.Blocks[i].getMesh()[d]) {
-        return false;
-      }
-    }
-  }
-  return true;
 }
 
 flbgeo::PartitionParams configParams(const std::string& name, int R, int T,
@@ -186,72 +108,6 @@ struct CaseSpec {
   int shape = 0, trial = 0, R = 1, T = 1, ov = 1;
 };
 
-uint64_t packKey(const Box3& b, int parts) {
-  uint64_t k = 0;
-  int shift = 0;
-  for (int d = 0; d < 3; ++d) {
-    k |= static_cast<uint64_t>(b.Lo[d]) << shift;
-    shift += 5;
-  }
-  for (int d = 0; d < 3; ++d) {
-    k |= static_cast<uint64_t>(b.Hi[d]) << shift;
-    shift += 5;
-  }
-  k |= static_cast<uint64_t>(parts) << shift;
-  return k;
-}
-
-struct ExactGuillotine {
-  const Grid3& grid;
-  std::unordered_map<uint64_t, std::vector<Leaves>> memo;
-
-  std::vector<Leaves> solve(Box3 box, int parts) {
-    if (!flbgeo::TrimBoxToActive(grid, box)) return {};
-    const uint64_t key = packKey(box, parts);
-    const auto it = memo.find(key);
-    if (it != memo.end()) return it->second;
-    std::vector<Leaves> out;
-    if (parts <= 1) {
-      out = {{{box, 0}}};
-      memo.emplace(key, out);
-      return out;
-    }
-    const std::size_t total = grid.sumBox(box.Lo, box.Hi);
-    for (int axis = 0; axis < 3; ++axis) {
-      const int lo = box.Lo[axis], hi = box.Hi[axis];
-      if (hi - lo + 1 < 2) continue;
-      for (int c = lo + 1; c <= hi; ++c) {
-        Box3 l = box, r = box;
-        l.Hi[axis] = c - 1;
-        r.Lo[axis] = c;
-        const std::size_t la = grid.sumBox(l.Lo, l.Hi);
-        const std::size_t ra = total - la;
-        if (la == 0 || ra == 0) continue;
-        for (int lp = 1; lp <= parts - 1; ++lp) {
-          if (static_cast<int>(la) < lp ||
-              static_cast<int>(ra) < parts - lp) {
-            continue;
-          }
-          const std::vector<Leaves> Ls = solve(l, lp);
-          const std::vector<Leaves> Rs = solve(r, parts - lp);
-          for (const auto& L : Ls) {
-            for (const auto& R : Rs) {
-              Leaves comb = L;
-              for (auto pr : R) {
-                pr.second += lp;
-                comb.push_back(pr);
-              }
-              out.push_back(std::move(comb));
-            }
-          }
-        }
-      }
-    }
-    memo.emplace(key, out);
-    return out;
-  }
-};
-
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -266,12 +122,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   std::vector<std::string> configs;
-  if (mode == "exact-small") {
-    if (configSel == "all")
-      configs = {"default", "linear", "coarse-only", "exhaustive"};
-    else
-      configs = {configSel};
-  } else if (configSel == "all") {
+  if (configSel == "all") {
     configs = {"default", "linear", "coarse-only", "exhaustive"};
   } else {
     configs = {configSel};
@@ -341,15 +192,16 @@ int main(int argc, char** argv) {
             if (on) a[x + y * nx + z * nx * ny] = 1;
           }
       const auto base = makeBase(nx, ny, nz);
-      Grid3 grid(base, a);
-      ExactGuillotine ex{grid, {}};
+      flbgeo::PartitionGrid<double, 3> grid(base, a);
+      ExactGuillotine<double> ex{grid, {}};
       for (int ov : {1, 2}) {
         for (int R : {2, 3, 4}) {
           if (R == 4 && s % 2 != 0) continue;
           cases.push_back({base, a, R, ov});
           double bRaw = std::numeric_limits<double>::max();
           double bG = std::numeric_limits<double>::max();
-          for (const auto& part : ex.solve({{0, 0, 0}, {nx - 1, ny - 1, nz - 1}}, R)) {
+          for (const auto& part :
+               ex.solve({{0, 0, 0}, {nx - 1, ny - 1, nz - 1}}, R)) {
             if (static_cast<int>(part.size()) != R) continue;
             std::vector<BasicBlock<double, 3>> blocks;
             std::vector<std::vector<int>> rb(R);
@@ -358,7 +210,8 @@ int main(int argc, char** argv) {
                   base, part[i].first, static_cast<int>(i)));
               rb[part[i].second].push_back(static_cast<int>(i));
             }
-            const auto m = flbgeo::MeasurePartitionLayout(base, a, blocks, rb, ov);
+            const auto m =
+                flbgeo::MeasurePartitionLayout(base, a, blocks, rb, ov);
             std::size_t sumR = 0;
             for (std::size_t v : m.RankActive) sumR += v;
             if (sumR != m.TotalActive || m.Blocks != R) continue;
@@ -376,10 +229,14 @@ int main(int argc, char** argv) {
       for (std::size_t i = 0; i < cases.size(); ++i) {
         const auto& sc = cases[i];
         const auto p = configParams(cfgName, sc.R, 1, sc.ov);
-        const auto plan = flbgeo::PlanPartition<double, 3>(sc.base, sc.active, p);
-        const bool ok = verifyLayout(sc.base, sc.active, plan.Blocks,
-                                     plan.RankBlocks,
-                                     static_cast<std::size_t>(sc.R));
+        const auto plan =
+            flbgeo::PlanPartition<double, 3>(sc.base, sc.active, p);
+        std::string layoutError;
+        flbgeo::MeasurePartitionLayout(sc.base, sc.active, plan.Blocks,
+                                       plan.RankBlocks, sc.ov, &layoutError);
+        const bool ok = layoutError.empty() &&
+                        plan.RankBlocks.size() ==
+                            static_cast<std::size_t>(sc.R);
         if (!ok) {
           ++invalid;
           if (csv) csv << cfgName << ',' << sc.R << ',' << sc.ov << ",0,0,0\n";
@@ -449,13 +306,15 @@ int main(int argc, char** argv) {
               .count();
 
       const auto& m = plan.Metrics;
-      const bool ok = verifyLayout(base, active, plan.Blocks, plan.RankBlocks,
-                                   static_cast<std::size_t>(cs.R));
+      std::string layoutError;
+      flbgeo::MeasurePartitionLayout(base, active, plan.Blocks,
+                                     plan.RankBlocks, cs.ov, &layoutError);
+      const bool ok = layoutError.empty();
       if (!ok) ++invalid;
       if (m.MaxActiveRatio > 1.05) ++over105;
       if (ci % 20 == 0) {
         const auto again = flbgeo::PlanPartition<double, 3>(base, active, p);
-        if (!sameLayout(plan, again)) ++detFail;
+        if (!samePlanLayout(plan, again)) ++detFail;
       }
 
       if (cfgName == "default") defaultCosts.push_back(m.Cost);

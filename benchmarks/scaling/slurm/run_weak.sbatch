@@ -53,51 +53,19 @@ if [ -z "${SLURM_JOB_ID:-}" ] && [ -z "${SLURM_JOBID:-}" ]; then
   exit 2
 fi
 
-SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || true)
-CANDS=("${FREELB_DIR:-}" "${SLURM_SUBMIT_DIR:-}")
-[ -n "$SCRIPT_DIR" ] && CANDS+=("$SCRIPT_DIR/../../..")
-CANDS+=("$PWD")
-REPO=
-for cand in "${CANDS[@]}"; do
-  if [ -n "$cand" ] && [ -f "$cand/benchmarks/scaling/3d/Makefile" ]; then
-    REPO=$(cd "$cand" && pwd)
-    break
-  fi
-done
-if [ -z "$REPO" ]; then
-  echo "run_weak.sbatch: cannot locate repo root (set FREELB_DIR=/path/to/FreeLB)" >&2
-  exit 2
-fi
-cd "$REPO"
+# shellcheck disable=SC1091
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh" 2>/dev/null ||
+  source "${FREELB_DIR:-${SLURM_SUBMIT_DIR:-$PWD}}/benchmarks/scaling/slurm/common.sh" ||
+  { echo "run_weak.sbatch: cannot locate benchmarks/scaling/slurm/common.sh" >&2; exit 2; }
 
-GCC_VER=${GCC_VER:-13.3.0}
-export GCC_VER
-if ! source benchmarks/scaling/slurm/env.sh; then
+flb_find_repo run_weak.sbatch || exit 2
+REPO=$PWD
+
+if ! flb_source_env; then
   echo "== env.sh could not put g++ ${GCC_VER} in PATH" >&2
   exit 2
 fi
-
-TRANSPORT=${TRANSPORT:-ib}
-case "$TRANSPORT" in
-  ucx) ;;
-  ib)
-    # Forced, not inherited: a login shell on this cluster exports the
-    # four-device list and sbatch propagates it, which is what times out.
-    export UCX_NET_DEVICES=${UCX_NET_DEVICES_FORCE:-mlx5_0:1}
-    ;;
-  rc)
-    export UCX_TLS=rc
-    export UCX_NET_DEVICES=${UCX_NET_DEVICES:-mlx5_0:1}
-    ;;
-  tcp)
-    export OMPI_MCA_pml=ob1
-    export OMPI_MCA_btl=tcp,self
-    ;;
-  *)
-    echo "unknown TRANSPORT=$TRANSPORT (use ib, ucx, rc or tcp)" >&2
-    exit 2
-    ;;
-esac
+flb_setup_transport || exit 2
 
 NODES=${SLURM_NNODES:-${SLURM_JOB_NUM_NODES:-4}}
 NTASKS=${SLURM_NTASKS:-$(( NODES * ${SLURM_NTASKS_PER_NODE:-32} ))}
@@ -146,14 +114,13 @@ fi
 # tracked make dependency, so a stale executable would otherwise write rows
 # that look identical to the previous precision.
 SCALAR=-; CCVER=-
-if [ -x "$EXE" ]; then
-  desc=$("$EXE" --describe 2>/dev/null || true)
+desc=$(flb_describe_raw "$EXE")
+if [ -n "$desc" ]; then
   echo "== binary: $desc"
-  SCALAR=$(printf '%s\n' "$desc" | sed -n 's/.*scalar=\([0-9]*\).*/\1/p' | head -1)
-  CCVER=$(printf '%s\n' "$desc" | sed -n 's/.*cc=\([^ ]*\).*/\1/p' | head -1)
+  read -r SCALAR CCVER <<<"$(flb_describe_fields "$desc")"
+  SCALAR=${SCALAR:--}
+  CCVER=${CCVER:--}
 fi
-
-is_pow2() { [ "$1" -gt 0 ] && [ $(( $1 & ($1 - 1) )) -eq 0 ]; }
 
 run_weak_sweep() {
   local csv=$1 sweep_steps=$STEPS sweep_reps=$REPS

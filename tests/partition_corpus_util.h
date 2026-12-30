@@ -22,14 +22,21 @@
 #pragma once
 
 // Deterministic active masks shared by the partition_planner unit test and
-// offline benchmark. Families: 0 random box union, 1 slanted tube, 2 hollow
-// shell, 3 L shape, 4 periodic slabs, 5 sparse speckles, 6 U shape, 7 thin slab.
+// offline benchmark, plus the exact small-instance guillotine helpers and
+// layout comparison used by both. Families: 0 random box union, 1 slanted
+// tube, 2 hollow shell, 3 L shape, 4 periodic slabs, 5 sparse speckles, 6 U
+// shape, 7 thin slab.
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <random>
+#include <unordered_map>
+#include <utility>
 #include <vector>
+
+#include "freelb.h"
+#include "freelb.hh"
 
 inline std::vector<std::uint8_t> makeCorpusMask(int shape, int trial, int nx, int ny,
                                               int nz) {
@@ -105,3 +112,137 @@ inline std::vector<std::uint8_t> makeCorpusMask(int shape, int trial, int nx, in
   }
   return a;
 }
+
+// Load-guarded cost used by the exact-small optimality comparison.
+inline double guardedCost(const flbgeo::PartitionMetrics& m) {
+  const double over = std::max(0.0, m.MaxActiveRatio - 1.03);
+  return m.Cost + 100.0 * over * over;
+}
+
+template <typename T>
+inline bool samePlanLayout(const flbgeo::PartitionPlan<T, 3>& a,
+                           const flbgeo::PartitionPlan<T, 3>& b) {
+  if (a.Blocks.size() != b.Blocks.size() || a.RankBlocks != b.RankBlocks)
+    return false;
+  for (std::size_t i = 0; i < a.Blocks.size(); ++i) {
+    for (int d = 0; d < 3; ++d) {
+      if (a.Blocks[i].getIdxBlock().getMin()[d] !=
+              b.Blocks[i].getIdxBlock().getMin()[d] ||
+          a.Blocks[i].getMesh()[d] != b.Blocks[i].getMesh()[d]) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+using SmallLeaves = std::vector<std::pair<flbgeo::PartitionBox<3>, int>>;
+
+template <typename T>
+inline std::vector<SmallLeaves> smallGuillotine(
+    const flbgeo::PartitionGrid<T, 3>& grid, flbgeo::PartitionBox<3> box,
+    int parts) {
+  if (!flbgeo::TrimBoxToActive(grid, box)) return {};
+  if (parts <= 1) return {{{box, 0}}};
+  std::vector<SmallLeaves> out;
+  const std::size_t total = grid.sumBox(box.Lo, box.Hi);
+  for (int axis = 0; axis < 3; ++axis) {
+    const int lo = box.Lo[axis];
+    const int hi = box.Hi[axis];
+    if (hi - lo + 1 < 2) continue;
+    for (int c = lo + 1; c <= hi; ++c) {
+      flbgeo::PartitionBox<3> l = box, r = box;
+      l.Hi[axis] = c - 1;
+      r.Lo[axis] = c;
+      const std::size_t la = grid.sumBox(l.Lo, l.Hi);
+      const std::size_t ra = total - la;
+      if (la == 0 || ra == 0) continue;
+      for (int lp = 1; lp <= parts - 1; ++lp) {
+        if (static_cast<int>(la) < lp ||
+            static_cast<int>(ra) < parts - lp) {
+          continue;
+        }
+        const auto Ls = smallGuillotine(grid, l, lp);
+        const auto Rs = smallGuillotine(grid, r, parts - lp);
+        for (const auto& L : Ls) {
+          for (const auto& R : Rs) {
+            SmallLeaves comb = L;
+            for (auto pr : R) {
+              pr.second += lp;
+              comb.push_back(pr);
+            }
+            out.push_back(std::move(comb));
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+inline uint64_t packKey(const flbgeo::PartitionBox<3>& b, int parts) {
+  uint64_t k = 0;
+  int shift = 0;
+  for (int d = 0; d < 3; ++d) {
+    k |= static_cast<uint64_t>(b.Lo[d]) << shift;
+    shift += 5;
+  }
+  for (int d = 0; d < 3; ++d) {
+    k |= static_cast<uint64_t>(b.Hi[d]) << shift;
+    shift += 5;
+  }
+  k |= static_cast<uint64_t>(parts) << shift;
+  return k;
+}
+
+template <typename T>
+struct ExactGuillotine {
+  const flbgeo::PartitionGrid<T, 3>& grid;
+  std::unordered_map<uint64_t, std::vector<SmallLeaves>> memo;
+
+  std::vector<SmallLeaves> solve(flbgeo::PartitionBox<3> box, int parts) {
+    if (!flbgeo::TrimBoxToActive(grid, box)) return {};
+    const uint64_t key = packKey(box, parts);
+    const auto it = memo.find(key);
+    if (it != memo.end()) return it->second;
+    std::vector<SmallLeaves> out;
+    if (parts <= 1) {
+      out = {{{box, 0}}};
+      memo.emplace(key, out);
+      return out;
+    }
+    const std::size_t total = grid.sumBox(box.Lo, box.Hi);
+    for (int axis = 0; axis < 3; ++axis) {
+      const int lo = box.Lo[axis], hi = box.Hi[axis];
+      if (hi - lo + 1 < 2) continue;
+      for (int c = lo + 1; c <= hi; ++c) {
+        flbgeo::PartitionBox<3> l = box, r = box;
+        l.Hi[axis] = c - 1;
+        r.Lo[axis] = c;
+        const std::size_t la = grid.sumBox(l.Lo, l.Hi);
+        const std::size_t ra = total - la;
+        if (la == 0 || ra == 0) continue;
+        for (int lp = 1; lp <= parts - 1; ++lp) {
+          if (static_cast<int>(la) < lp ||
+              static_cast<int>(ra) < parts - lp) {
+            continue;
+          }
+          const std::vector<SmallLeaves> Ls = solve(l, lp);
+          const std::vector<SmallLeaves> Rs = solve(r, parts - lp);
+          for (const auto& L : Ls) {
+            for (const auto& R : Rs) {
+              SmallLeaves comb = L;
+              for (auto pr : R) {
+                pr.second += lp;
+                comb.push_back(pr);
+              }
+              out.push_back(std::move(comb));
+            }
+          }
+        }
+      }
+    }
+    memo.emplace(key, out);
+    return out;
+  }
+};

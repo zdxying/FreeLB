@@ -27,7 +27,6 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -40,13 +39,14 @@
 #include "freelb.h"
 #include "freelb.hh"
 #include "legacy_comm.h"
+#include "../../tests/test_sim.h"
 
 namespace plaincomm {
 
-constexpr std::uint8_t VoidFlag = std::uint8_t(1);
-constexpr std::uint8_t AABBFlag = std::uint8_t(2);
-constexpr std::uint8_t BouncebackFlag = std::uint8_t(4);
-constexpr std::uint8_t BBMovingWallFlag = std::uint8_t(8);
+using flbtest::AABBFlag;
+using flbtest::BBMovingWallFlag;
+using flbtest::BouncebackFlag;
+using flbtest::VoidFlag;
 
 // Lid-driven cavity on a fixed block grid, same setup as the other benchmarks.
 template <int Dim>
@@ -73,12 +73,12 @@ struct Sim {
   BlockLatticeManager<T, LatSet, FIELDS>* Lattice;
 
   Sim(int N, int b, bool rcb)
-      : cavity(makeCavity(N)),
-        toplid(makeToplid(N)),
+      : cavity(flbtest::boxDomain<T, Dim>(N, N, N)),
+        toplid(makeToplid(cavity, N)),
         GeoHelper(makeGeoHelper(N, cavity)),
         Geo(nullptr),
         FlagFM(nullptr),
-        Conv(LatSet::cs2),
+        Conv(flbtest::makeCavityConverter<LatSet>(N)),
         Lattice(nullptr) {
     if constexpr (Dim == 2) {
       GeoHelper.CreateBlocks(b, b);
@@ -87,22 +87,12 @@ struct Sim {
     }
     GeoHelper.LoadBalancing(mpi().getSize(), rcb);
     Geo = new GeoT(GeoHelper);
-    Conv.ConvertFromRT(T(1), T(0.56), T(0.001), T(N), T(0.1), T(0.02));
     FlagFM = new BlockFieldManager<FLAG, T, LatSet::d>(*Geo, VoidFlag);
-    FlagFM->forEach(cavity,
-                    [&](FLAG& field, std::size_t id) { field.SetField(id, AABBFlag); });
-    FlagFM->template SetupBoundary<LatSet>(cavity, BouncebackFlag);
-    FlagFM->forEach(toplid, [&](FLAG& field, std::size_t id) {
-      if (util::isFlag(field.get(id), BouncebackFlag))
-        field.SetField(id, BBMovingWallFlag);
-    });
+    flbtest::initCavityFlags<LatSet>(*FlagFM, cavity, toplid);
     ValuePack<T, Vector<T, LatSet::d>, T> iv(Conv.getLatRhoInit(),
                                              Vector<T, LatSet::d>{}, T{});
     Lattice = new BlockLatticeManager<T, LatSet, FIELDS>(*Geo, iv, Conv);
-    Vector<T, LatSet::d> LatU_Wall = Conv.getLatticeU(wallVelocity());
-    Lattice->template getField<VELOCITY<T, LatSet::d>>().forEach(
-      toplid, *FlagFM, BBMovingWallFlag,
-      [&](auto& field, std::size_t id) { field.SetField(id, LatU_Wall); });
+    flbtest::setLidVelocity<LatSet>(*Lattice, *FlagFM, toplid, Conv);
   }
   ~Sim() {
     delete Lattice;
@@ -113,19 +103,13 @@ struct Sim {
   std::size_t ownedCells() { return GeoHelper.getTotalBaseCellNum(); }
 
  private:
-  static AABB<T, Dim> makeCavity(int N) {
+  static AABB<T, Dim> makeToplid(const AABB<T, Dim>& cavity, int N) {
     if constexpr (Dim == 2) {
-      return AABB<T, Dim>(Vector<T, Dim>{}, Vector<T, Dim>{T(N), T(N)});
-    } else {
-      return AABB<T, Dim>(Vector<T, Dim>{}, Vector<T, Dim>{T(N), T(N), T(N)});
-    }
-  }
-  static AABB<T, Dim> makeToplid(int N) {
-    if constexpr (Dim == 2) {
+      // Historic 2-D lid box, kept bit-for-bit so the benchmark checksum does
+      // not change; it differs from flbtest::movingLid(cavity, 1).
       return AABB<T, Dim>(T(1), T(N - 1), T(N - 1), T(N));
     } else {
-      return AABB<T, Dim>(Vector<T, Dim>{T(1), T(1), T(N - 1)},
-                          Vector<T, Dim>{T(N - 1), T(N - 1), T(N)});
+      return flbtest::movingLid(cavity, 2);
     }
   }
   static GeoHelperT makeGeoHelper(int N, const AABB<T, Dim>& cav) {
@@ -133,13 +117,6 @@ struct Sim {
       return GeoHelperT(N, N, cav, T(1), 20);
     } else {
       return GeoHelperT(N, N, N, cav, T(1), 20);
-    }
-  }
-  static Vector<T, Dim> wallVelocity() {
-    if constexpr (Dim == 2) {
-      return Vector<T, Dim>{T(0.1), T(0)};
-    } else {
-      return Vector<T, Dim>{T(0.1), T(0), T(0)};
     }
   }
 };

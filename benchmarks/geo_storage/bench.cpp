@@ -39,6 +39,9 @@
 using T = FLOAT;
 using LatSet = D3Q19<T>;
 
+constexpr std::size_t FieldBytes =
+  LatSet::q * sizeof(T) + sizeof(T) + LatSet::d * sizeof(T);
+
 int Thread_Num = 1;
 
 namespace {
@@ -95,14 +98,6 @@ std::size_t seamCells(const BlockGeometry3D<T>& geo) {
     for (const SharedComm& link : comm.Comm.Comms) {
       cells += link.SendRecvCells.size() / 2;
     }
-#ifdef MPI_ENABLED
-    for (const DistributedComm& link : comm.MPIComm.Recvs) {
-      cells += link.Cells.size();
-    }
-    for (const DistributedComm& link : comm.MPIComm.Sends) {
-      cells += link.Cells.size();
-    }
-#endif
   }
   return cells;
 }
@@ -154,10 +149,8 @@ BrickEstimate estimateBricks(const flbgeo::VoxelGeometry<T>& record,
       }
     }
   }
-  const std::size_t fieldBytes = LatSet::q * sizeof(T) + sizeof(T) +
-                                 LatSet::d * sizeof(T);
   est.cells = est.bricks * static_cast<std::size_t>(b) * b * b;
-  est.bytes = est.cells * fieldBytes;
+  est.bytes = est.cells * FieldBytes;
   est.seamBytes = faces * static_cast<std::size_t>(b) * b * LatSet::q * sizeof(T);
   est.fill = est.cells ? static_cast<double>(active) / est.cells : 0.;
   return est;
@@ -175,7 +168,8 @@ struct Metrics {
   std::size_t peakRss{};
 };
 
-Metrics runDense(const flbgeo::VoxelGeometry<T>& record, int maxBlocks) {
+Metrics run(const flbgeo::VoxelGeometry<T>& record, int maxBlocks,
+             bool compact) {
   BlockGeometryHelper3D<T> helper(
     record.getNx(), record.getNy(), record.getNz(), record.getDomain(),
     record.getVoxelSize(), 8, 1, 0, false);
@@ -187,6 +181,7 @@ Metrics runDense(const flbgeo::VoxelGeometry<T>& record, int maxBlocks) {
   BlockGeometry3D<T> geo(helper);
   BlockFieldManager<FLAG, T, 3> flagFM(geo, VoidFlag);
   flbgeo::writeVoxelFlags(record, flagFM, BulkFlag, VoidFlag);
+  if (compact) geo.InitVoxelMap(flagFM, VoidFlag);
 
   BaseConverter<T> conv(LatSet::cs2);
   conv.SimplifiedConverterFromRT(record.getNx(), T(0.1), T(0.56));
@@ -209,68 +204,22 @@ Metrics runDense(const flbgeo::VoxelGeometry<T>& record, int maxBlocks) {
   m.allocated = geo.getTotalCellNum();
   m.owned = geo.getTotalOwnedCellNum(flagFM, VoidFlag);
   m.seam = seamCells(geo);
-  const std::size_t fieldBytes =
-    LatSet::q * sizeof(T) + sizeof(T) + LatSet::d * sizeof(T);
-  m.denseBytes = m.allocated * fieldBytes;
+  m.denseBytes = m.allocated * FieldBytes;
   m.slotBytes = 0;
-  m.rss = flbmem::currentRssBytes();
-  m.peakRss = flbmem::peakRssBytes();
-  const double seconds =
-    std::chrono::duration<double>(t1 - t0).count();
-  m.mlups = seconds > 0. ? m.owned * Steps / seconds / 1e6 : 0.;
-  return m;
-}
-
-Metrics runCompact(const flbgeo::VoxelGeometry<T>& record, int maxBlocks) {
-  BlockGeometryHelper3D<T> helper(
-    record.getNx(), record.getNy(), record.getNz(), record.getDomain(),
-    record.getVoxelSize(), 8, 1, 0, false);
-  helper.getFlagField().Init(record, BulkFlag, VoidFlag);
-  helper.CreateBlocks(2, 2, 2);
-  helper.FillAwareDecomposition(maxBlocks, T(0), false);
-  helper.LoadBalancing(1);
-
-  BlockGeometry3D<T> geo(helper);
-  BlockFieldManager<FLAG, T, 3> flagFM(geo, VoidFlag);
-  flbgeo::writeVoxelFlags(record, flagFM, BulkFlag, VoidFlag);
-  geo.InitVoxelMap(flagFM, VoidFlag);
-
-  BaseConverter<T> conv(LatSet::cs2);
-  conv.SimplifiedConverterFromRT(record.getNx(), T(0.1), T(0.56));
-  ValuePack initValues(conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
-  BlockLatticeManager<T, LatSet, FIELDS> lattice(geo, initValues, conv);
-
-  for (int step = 0; step < 2; ++step) {
-    lattice.Stream();
-    lattice.ApplyCellDynamicsWithHiddenComm<NSTask>(flagFM);
+  if (compact) {
+    std::size_t aabb = 0;
+    std::size_t vox = 0;
+    for (const Block3D<T>& block : geo.getBlocks()) {
+      const VoxelMap& map = block.getVoxelMap();
+      if (!map.isInitialized()) continue;
+      aabb += map.getAabbNum();
+      vox += map.getVoxNum();
+    }
+    // First-order active-slot footprint: active slots for the fields, plus the
+    // forward int32 map and the reverse size_t/owned arrays.
+    m.slotBytes = vox * FieldBytes + aabb * sizeof(std::int32_t) +
+                  vox * (sizeof(std::size_t) + sizeof(std::uint8_t));
   }
-  const auto t0 = std::chrono::steady_clock::now();
-  for (int step = 0; step < Steps; ++step) {
-    lattice.Stream();
-    lattice.ApplyCellDynamicsWithHiddenComm<NSTask>(flagFM);
-  }
-  const auto t1 = std::chrono::steady_clock::now();
-
-  Metrics m;
-  m.blocks = geo.getBlockNum();
-  m.allocated = geo.getTotalCellNum();
-  m.owned = geo.getTotalOwnedCellNum(flagFM, VoidFlag);
-  m.seam = seamCells(geo);
-  const std::size_t fieldBytes =
-    LatSet::q * sizeof(T) + sizeof(T) + LatSet::d * sizeof(T);
-  m.denseBytes = m.allocated * fieldBytes;
-  std::size_t aabb = 0;
-  std::size_t vox = 0;
-  for (const Block3D<T>& block : geo.getBlocks()) {
-    const VoxelMap& map = block.getVoxelMap();
-    if (!map.isInitialized()) continue;
-    aabb += map.getAabbNum();
-    vox += map.getVoxNum();
-  }
-  // First-order active-slot footprint: active slots for the fields, plus the
-  // forward int32 map and the reverse size_t/owned arrays.
-  m.slotBytes = vox * fieldBytes + aabb * sizeof(std::int32_t) +
-                vox * (sizeof(std::size_t) + sizeof(std::uint8_t));
   m.rss = flbmem::currentRssBytes();
   m.peakRss = flbmem::peakRssBytes();
   const double seconds =
@@ -308,9 +257,9 @@ int main() {
     const BrickEstimate b4 = estimateBricks(record, active, 4);
     const BrickEstimate b8 = estimateBricks(record, active, 8);
 
-    const Metrics dense = runDense(record, 24);
+    const Metrics dense = run(record, 24, false);
     report(fixture, "dense", dense, b4, b8);
-    const Metrics compact = runCompact(record, 24);
+    const Metrics compact = run(record, 24, true);
     report(fixture, "compact", compact, b4, b8);
   }
   return 0;

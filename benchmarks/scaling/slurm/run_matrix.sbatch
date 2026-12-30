@@ -36,8 +36,13 @@ if [ -z "${SLURM_JOB_ID:-}" ]; then
   echo "run_matrix.sbatch must run inside a Slurm allocation" >&2
   exit 2
 fi
-REPO=${FREELB_DIR:-${SLURM_SUBMIT_DIR:-$PWD}}
-cd "$REPO"
+# shellcheck disable=SC1091
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh" 2>/dev/null ||
+  source "${FREELB_DIR:-${SLURM_SUBMIT_DIR:-$PWD}}/benchmarks/scaling/slurm/common.sh" ||
+  { echo "run_matrix.sbatch: cannot locate benchmarks/scaling/slurm/common.sh" >&2; exit 2; }
+
+flb_find_repo run_matrix.sbatch || exit 2
+REPO=$PWD
 
 N=${N:-512}
 B=${B:-8}
@@ -73,8 +78,7 @@ mpirun -np "$NTASKS" hostname | sort | uniq -c | head -5 || echo "WARNING: launc
 # The probe needs a binary; every phase rebuilds anyway, so this build is not
 # wasted work beyond one compiler pass.
 GCC_VER=13.3.0
-export GCC_VER
-source benchmarks/scaling/slurm/env.sh || { echo "== env.sh failed" >&2; exit 2; }
+flb_source_env || { echo "== env.sh failed" >&2; exit 2; }
 make -s -C benchmarks/scaling/3d clean
 make -s -C benchmarks/scaling/3d FLOAT_TYPE=double || { echo "== probe build failed" >&2; exit 1; }
 
@@ -106,7 +110,7 @@ else
 fi
 
 describe() {  # -> "scalar cc"
-  "$BENCH" --describe 2>/dev/null | sed -n 's/.*scalar=\([0-9]*\) cc=\(.*\)$/\1 \2/p'
+  flb_describe_fields "$(flb_describe_raw "$BENCH")"
 }
 
 run_phase() {  # gcc_ver float_type expected_scalar
@@ -114,9 +118,7 @@ run_phase() {  # gcc_ver float_type expected_scalar
   echo
   echo "== phase $label: $(date +%H:%M:%S)"
   GCC_VER=$ver
-  export GCC_VER
-  # shellcheck disable=SC1090
-  if ! source benchmarks/scaling/slurm/env.sh; then
+  if ! flb_source_env; then
     echo "== phase $label FAILED: env.sh could not put g++ ${ver} in PATH" >&2
     return 1
   fi

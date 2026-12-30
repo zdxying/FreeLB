@@ -43,6 +43,7 @@
 
 #include "freelb.h"
 #include "freelb.hh"
+#include "../../../tests/test_sim.h"
 
 using T = FLOAT;
 using LatSet = D3Q19<T>;
@@ -60,28 +61,32 @@ static constexpr int kMpiBuild = 1;
 static constexpr int kMpiBuild = 0;
 #endif
 
-static constexpr std::uint8_t VoidFlag = std::uint8_t(1);
-static constexpr std::uint8_t AABBFlag = std::uint8_t(2);
-static constexpr std::uint8_t BouncebackFlag = std::uint8_t(4);
-static constexpr std::uint8_t BBMovingWallFlag = std::uint8_t(8);
+using flbtest::AABBFlag;
+using flbtest::BBMovingWallFlag;
+using flbtest::BouncebackFlag;
+using flbtest::VoidFlag;
 
 enum class Decomp { Blocks, Rcb, Planner, Adaptive };
+
+void addCornerSolids(flbgeo::VoxelGeometryBuilder<T>& builder, int N) {
+  const T h = T(N / 2);
+  builder.addBox(AABB<T, 3>(Vector<T, 3>{h, T(0), T(0)},
+                            Vector<T, 3>{T(N), T(N), T(N)}),
+                 2, 2, flbgeo::VoxelRole::Solid);
+  builder.addBox(AABB<T, 3>(Vector<T, 3>{T(0), h, T(0)},
+                            Vector<T, 3>{h, T(N), T(N)}),
+                 2, 2, flbgeo::VoxelRole::Solid);
+  builder.addBox(AABB<T, 3>(Vector<T, 3>{T(0), T(0), h},
+                            Vector<T, 3>{h, h, T(N)}),
+                 2, 2, flbgeo::VoxelRole::Solid);
+}
 
 flbgeo::VoxelGeometry<T> makeRecord(int N, const std::string& geom) {
   const AABB<T, 3> domain(Vector<T, 3>{}, Vector<T, 3>{T(N), T(N), T(N)});
   flbgeo::VoxelGeometryBuilder<T> builder(N, N, N, domain, T(1), T(1.5));
   builder.addBox(domain, 1, 1, flbgeo::VoxelRole::Domain);
   if (geom == "corner") {
-    const T h = T(N / 2);
-    builder.addBox(AABB<T, 3>(Vector<T, 3>{h, T(0), T(0)},
-                              Vector<T, 3>{T(N), T(N), T(N)}),
-                   2, 2, flbgeo::VoxelRole::Solid);
-    builder.addBox(AABB<T, 3>(Vector<T, 3>{T(0), h, T(0)},
-                              Vector<T, 3>{h, T(N), T(N)}),
-                   2, 2, flbgeo::VoxelRole::Solid);
-    builder.addBox(AABB<T, 3>(Vector<T, 3>{T(0), T(0), h},
-                              Vector<T, 3>{h, h, T(N)}),
-                   2, 2, flbgeo::VoxelRole::Solid);
+    addCornerSolids(builder, N);
   } else if (geom == "slab") {
     const T hx = T(N / 2);
     const T hz = T(N / 4);
@@ -92,16 +97,7 @@ flbgeo::VoxelGeometry<T> makeRecord(int N, const std::string& geom) {
                               Vector<T, 3>{hx, T(N), T(N)}),
                    2, 2, flbgeo::VoxelRole::Solid);
   } else if (geom == "shell") {
-    const T h = T(N / 2);
-    builder.addBox(AABB<T, 3>(Vector<T, 3>{h, T(0), T(0)},
-                              Vector<T, 3>{T(N), T(N), T(N)}),
-                   2, 2, flbgeo::VoxelRole::Solid);
-    builder.addBox(AABB<T, 3>(Vector<T, 3>{T(0), h, T(0)},
-                              Vector<T, 3>{h, T(N), T(N)}),
-                   2, 2, flbgeo::VoxelRole::Solid);
-    builder.addBox(AABB<T, 3>(Vector<T, 3>{T(0), T(0), h},
-                              Vector<T, 3>{h, h, T(N)}),
-                   2, 2, flbgeo::VoxelRole::Solid);
+    addCornerSolids(builder, N);
     // Off-centre, anisotropic cavity: axes trade cut-face area against
     // trimmed-box halo, which makes the planner weights observable.
     builder.addBox(AABB<T, 3>(Vector<T, 3>{T(N / 8), T(N / 8), T(N / 8)},
@@ -137,31 +133,27 @@ struct Sim {
   LatMgr* Lattice;
   std::size_t owned;
   flbgeo::PartitionMetrics partitionMetrics;
-  Decomp decomp;
-  std::string geom;
 
   Sim(int N, int b, Decomp decompIn, const std::string& geomIn,
       int plannerThreads = 1, double crossWeight = 0.5,
       double overlapWeight = 0.5)
-      : cavity(Vector<T, 3>{}, Vector<T, 3>{T(N), T(N), T(N)}),
-        toplid(Vector<T, 3>{T(1), T(1), T(N - 1)}, Vector<T, 3>{T(N - 1), T(N - 1), T(N)}),
+      : cavity(flbtest::boxDomain<T, 3>(N, N, N)),
+        toplid(flbtest::movingLid(cavity, 2)),
         GeoHelper(N, N, N, cavity, T(1), 20),
         Geo(nullptr),
         FlagFM(nullptr),
-        Conv(LatSet::cs2),
+        Conv(flbtest::makeCavityConverter<LatSet>(N)),
         Lattice(nullptr),
-        owned(0),
-        decomp(decompIn),
-        geom(geomIn) {
+        owned(0) {
     // The active-cell flag field is the input of the active-aware
     // decompositions (RCB median, planner, adaptive) and of the partition
     // metrics; an uninitialised field is all void and would yield empty blocks.
-    const flbgeo::VoxelGeometry<T> record = makeRecord(N, geom);
+    const flbgeo::VoxelGeometry<T> record = makeRecord(N, geomIn);
     GeoHelper.getFlagField().Init(record, AABBFlag, VoidFlag);
-    if (decomp == Decomp::Rcb) {
+    if (decompIn == Decomp::Rcb) {
       GeoHelper.RCBOptimization(mpi().getSize());
       GeoHelper.LoadBalancing(mpi().getSize());
-    } else if (decomp == Decomp::Planner) {
+    } else if (decompIn == Decomp::Planner) {
       flbgeo::PartitionParams p;
       p.Ranks = mpi().getSize();
       p.Threads = plannerThreads;
@@ -169,7 +161,7 @@ struct Sim {
       p.Weights.CrossRankCut = crossWeight;
       p.Weights.Overlap = overlapWeight;
       GeoHelper.RankFirstDecomposition(p, false);
-    } else if (decomp == Decomp::Adaptive) {
+    } else if (decompIn == Decomp::Adaptive) {
       GeoHelper.CreateBlocks(1, 1, 1);
       GeoHelper.AdaptiveOptimization(mpi().getSize());
       GeoHelper.LoadBalancing(mpi().getSize());
@@ -180,7 +172,6 @@ struct Sim {
     partitionMetrics = GeoHelper.MeasurePartition(GeoHelper.getOverlap());
 
     Geo = new BlockGeometry3D<T>(GeoHelper);
-    Conv.ConvertFromRT(T(1), T(0.56), T(0.001), T(N), T(0.1), T(0.02));
     FlagFM = new FlagMgr(*Geo, VoidFlag);
     flbgeo::writeVoxelFlags(record, *FlagFM, AABBFlag, VoidFlag);
     // Flag-domain walls: bulk cells adjacent to void become bounce-back, and
@@ -198,10 +189,7 @@ struct Sim {
 
     ValuePack<T, Vector<T, LatSet::d>, T> iv(Conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
     Lattice = new LatMgr(*Geo, iv, Conv);
-    Vector<T, LatSet::d> LatU_Wall = Conv.getLatticeU(Vector<T, 3>{T(0.1), T(0), T(0)});
-    Lattice->getField<VELOCITY<T, LatSet::d>>().forEach(
-      toplid, *FlagFM, BBMovingWallFlag,
-      [&](auto& field, std::size_t id) { field.SetField(id, LatU_Wall); });
+    flbtest::setLidVelocity<LatSet>(*Lattice, *FlagFM, toplid, Conv);
   }
 
   ~Sim() {
