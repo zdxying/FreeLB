@@ -26,7 +26,9 @@ two sets together: the two cancon directories differ in compiler (GCC 9.3.0 vs
 the compiler-alone delta is +8.9–11.1% in double from the precision/compiler
 matrix in the GCC 13.3.0 `README.md`.
 
-Slurm scripts write `cancon_3d_*.csv` into this directory unless given a campaign
-directory via `RES` or a file path via `OUT`; set `RES`/`OUT` for a campaign so the
-sets do not mix here. `scaling.sh` itself defaults to
+`run_scaling.sbatch`/`run_weak.sbatch` write `cancon_3d_*.csv` into this directory
+unless given a campaign directory via `RES` or a file path via `OUT`;
+`run_matrix.sbatch` writes `matrix_N512_*_j<job>.csv` into
+`cancon_2026-11_gcc13.3/`. Set `RES`/`OUT` for a campaign so the sets do not mix
+here. `scaling.sh` defaults to
 `results/scaling_3d_<engine>_<timestamp>.csv`.

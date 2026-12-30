@@ -121,7 +121,7 @@ void checkBulk() {
   // split a table to work from; max_blocks bounds the result.
   for (int maxBlocks : {8, 16, 24, 32}) {
     const DecompResult r =
-      measureDecomp(geometry, 2, 2, 2, maxBlocks, T(0), false);
+      measureDecomp(geometry, 2, 2, 2, maxBlocks);
     std::cout << "[feature/geo_fixtures] bulk max_blocks=" << maxBlocks
               << " blocks=" << r.blocks << " allocated=" << r.allocated
               << " owned=" << r.owned << " owned_fill=" << r.fill
@@ -142,8 +142,8 @@ void checkBulk() {
   // The layout is a function of the geometry and the limits, not the call
   // order: two independent helpers must produce the same table.
   {
-    const DecompResult a = measureDecomp(geometry, 2, 2, 2, 16, T(0));
-    const DecompResult b = measureDecomp(geometry, 2, 2, 2, 16, T(0));
+    const DecompResult a = measureDecomp(geometry, 2, 2, 2, 16);
+    const DecompResult b = measureDecomp(geometry, 2, 2, 2, 16);
     CHECK(a.layout == b.layout);
   }
 }

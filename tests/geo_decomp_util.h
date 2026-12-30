@@ -54,14 +54,13 @@ struct DecompResult {
 
 template <typename T>
 inline DecompResult measureDecomp(const flbgeo::VoxelGeometry<T>& geometry, int bx,
-                                  int by, int bz, int maxBlocks, T target = T(0),
-                                  bool verbose = false) {
+                                  int by, int bz, int maxBlocks) {
   BlockGeometryHelper3D<T> helper(
     geometry.getNx(), geometry.getNy(), geometry.getNz(), geometry.getDomain(),
     geometry.getVoxelSize(), 8, 1, 0, false);
   helper.getFlagField().Init(geometry, kDecompBulkFlag, kDecompVoidFlag);
   helper.CreateBlocks(bx, by, bz);
-  helper.FillAwareDecomposition(maxBlocks, target, verbose);
+  helper.FillAwareDecomposition(maxBlocks, T(0), false);
   helper.LoadBalancing(1);
 
   BlockGeometry3D<T> blockgeo(helper);

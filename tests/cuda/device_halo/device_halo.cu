@@ -21,7 +21,9 @@
 // device_halo.cu
 //
 // Same-rank multi-block, one process, through CuDevMultiBlockStep.
-// `no-comm` is timed only; it is not a correct multi-block solution.
+// Modes: all (default: local + lifetime), local and lifetime compare against
+// the host reference, bench times the variants.  `no-comm` is timed only; it
+// is not a correct multi-block solution.
 
 #include <algorithm>
 #include <array>
@@ -97,17 +99,13 @@ struct Sim {
     ValuePack<T, Vector<T, LatSet::d>, T> initValues(
       Conv.getLatRhoInit(), Vector<T, LatSet::d>{}, T{});
     Lattice = new BlockLatticeManager<T, LatSet, FIELDS>(*Geo, initValues, Conv);
-    applyTopLid();
+    setLidVelocity<LatSet>(*Lattice, *FlagFM, toplid, Conv);
   }
 
   ~Sim() {
     delete Lattice;
     delete FlagFM;
     delete Geo;
-  }
-
-  void applyTopLid() {
-    setLidVelocity<LatSet>(*Lattice, *FlagFM, toplid, Conv);
   }
 
   void upload() {

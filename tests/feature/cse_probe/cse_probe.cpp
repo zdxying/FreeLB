@@ -42,11 +42,7 @@ template <typename T, typename LatSet, typename TypePack, typename POPPOLICY, bo
 struct matched<moment::rhoUImpl<moment::CELL<T, LatSet, TypePack, POPPOLICY>, WriteToField>>
     : std::true_type {};
 
-#ifdef __CUDA_ARCH__
-using SampleCell = cudev::Cell<float, D2Q9<float>, DummyTypePack, DummyPolicy>;
-#else
 using SampleCell = Cell<float, D2Q9<float>, DummyTypePack, DummyPolicy>;
-#endif
 
 static_assert(matched<moment::rhoUImpl<SampleCell, false>>::value,
               "generated CSE specialization does not match the Cell template pattern");

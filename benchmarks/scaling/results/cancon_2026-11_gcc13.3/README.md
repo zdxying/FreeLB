@@ -14,8 +14,8 @@ directory stays as the GCC 9.3.0 baseline; the two are not comparable point for 
   GCC 9.3.0 build; `mpicxx` calls whatever `g++` is in PATH, so only our code is 13.3.0).
 - Both engines: `-O3 -march=native -mtune=native -DFLOAT_TYPE=double -DMPI_ENABLED -std=c++17 -flto`,
   one thread per rank. Each CSV header records `scalar=<sizeof(FLOAT)>` and `cc=<compiler>` from
-  the binary itself (`--describe`); `scalar=8` is double, `4` is float, `-` is the hidden
-  benchmark, which has no `--describe`.
+  the binary itself (`--describe`); `scalar=8` is double, `4` is float, `-` marks the pre-unification
+  hidden benchmark, which had no `--describe`.
 
 Jobs (script names at submission time): `128765410` (`run_weak_soak.sbatch`, three weak
 sweeps + soak; current equivalent `run_weak.sbatch` with `SWEEPS=3 SOAK_STEPS=1000`),
